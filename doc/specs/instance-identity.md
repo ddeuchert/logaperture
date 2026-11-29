@@ -1,6 +1,6 @@
 # Instance identity: which instance `logctl` is talking to
 
-Status: **signed off 2026-11-28, decisions I1 to I7 all agreed.** Release `1.2.0`.
+Status: **signed off 2026-11-28, decisions I1 to I7 all agreed.** Implemented. Release `1.1.0` (moved from 1.2.0 on 2026-11-28).
 Issue: [#260](https://github.com/ddeuchert/logaperture/issues/260).
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.7 (audit), §11.1 (component
 versioning: the MXBean and `--json` surface is additive-only within a major), §18.6 (the container
@@ -77,7 +77,9 @@ Worked out once at start, in this order. The first that gives a name wins:
    when it is set.
 4. Otherwise there is no instance name.
 
-Each name carries where it came from: `azure-app-service`, `kubernetes` or `configured`.
+Each name carries where it came from: `azure-app-service`, `kubernetes` or `configured`. The text
+output names the source in brackets after the name: `Azure App Service`, `Kubernetes pod` or
+`logaperture.instanceId`.
 
 ### Values that can't be shown as they are (I6)
 

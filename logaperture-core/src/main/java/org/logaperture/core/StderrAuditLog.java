@@ -38,14 +38,22 @@ public final class StderrAuditLog implements AuditLog {
     private static final String FILE_PROPERTY = "logaperture.audit.file";
 
     private final PrintStream out;
+    /** doc/specs/instance-identity.md I4: printed last as {@code instance=}; {@code null} for none. */
+    private final String instance;
 
     public StderrAuditLog() {
-        this(resolveTarget());
+        this(resolveTarget(), InstanceName.current().map(InstanceName::name).orElse(null));
     }
 
     /** Exposed for tests; production code should rely on the no-arg constructor. */
     StderrAuditLog(PrintStream out) {
+        this(out, null);
+    }
+
+    /** Exposed for tests: {@code instance} is the name the line ends with, or {@code null}. */
+    StderrAuditLog(PrintStream out, String instance) {
         this.out = out;
+        this.instance = instance;
     }
 
     @Override
@@ -58,7 +66,8 @@ public final class StderrAuditLog implements AuditLog {
                 + " previous=" + record.previousValue()
                 + " new=" + record.newValue()
                 + " reason=" + (record.reason() == null ? "" : record.reason())
-                + (record.origin() == null ? "" : " origin=" + record.origin()));
+                + (record.origin() == null ? "" : " origin=" + record.origin())
+                + (instance == null ? "" : " instance=" + instance));
     }
 
     private static PrintStream resolveTarget() {

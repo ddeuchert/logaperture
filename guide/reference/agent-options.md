@@ -49,6 +49,13 @@ argument is skipped with a warning in the log; the agent still starts.
     started from; two JVMs started from the same directory need different names, or the second
     can't keep `sticky` changes.
 
+    It also names the instance in `logctl status`, `logctl env` and the [audit trail](audit-log.md),
+    but only where the platform gives no name of its own. On Azure App Service the instance id
+    (`WEBSITE_INSTANCE_ID`) is used, and in a Kubernetes pod the pod name (`HOSTNAME`); both win over
+    this option, which is often set the same on every instance. A pod spec that sets its own
+    `hostname` shows that instead of the pod name. Spaces and control characters in the name are
+    shown as `_`.
+
 `-Dlogaperture.recipes=<dir>`
 :   The recipes folder. Default `<logaperture.home>/recipes`. See [Use recipes](../how-to/recipes.md).
 

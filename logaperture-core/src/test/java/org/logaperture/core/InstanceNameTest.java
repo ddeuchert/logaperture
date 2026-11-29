@@ -1,0 +1,93 @@
+/*
+ * Copyright 2026 David Deuchert
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.logaperture.core;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** Where the instance name comes from -- doc/specs/instance-identity.md I1, I2, I6. */
+class InstanceNameTest {
+
+    private static Optional<InstanceName> resolve(Map<String, String> environment, Map<String, String> properties) {
+        return InstanceName.resolve(environment::get, properties::get);
+    }
+
+    @Test
+    void appService_givesItsInstanceId() {
+        assertEquals(Optional.of(new InstanceName("5c9d1ea07f", InstanceName.AZURE_APP_SERVICE)),
+                resolve(Map.of("WEBSITE_INSTANCE_ID", "5c9d1ea07f"), Map.of()));
+    }
+
+    @Test
+    void kubernetes_givesThePodName() {
+        assertEquals(Optional.of(new InstanceName("orders-7d9f6c5b8-x2lqp", InstanceName.KUBERNETES)),
+                resolve(Map.of("KUBERNETES_SERVICE_HOST", "10.0.0.1", "HOSTNAME", "orders-7d9f6c5b8-x2lqp"), Map.of()));
+    }
+
+    @Test
+    void hostnameOutsideKubernetes_isNotAName() {
+        assertEquals(Optional.empty(), resolve(Map.of("HOSTNAME", "build-box"), Map.of()));
+    }
+
+    @Test
+    void kubernetesWithoutHostname_fallsThroughToTheProperty() {
+        assertEquals(Optional.of(new InstanceName("node-a", InstanceName.CONFIGURED)),
+                resolve(Map.of("KUBERNETES_SERVICE_HOST", "10.0.0.1"), Map.of("logaperture.instanceId", "node-a")));
+    }
+
+    /** I1: the property is often the same on every instance, so a platform name wins over it. */
+    @Test
+    void aPlatformName_winsOverTheProperty() {
+        assertEquals(InstanceName.AZURE_APP_SERVICE,
+                resolve(Map.of("WEBSITE_INSTANCE_ID", "5c9d"), Map.of("logaperture.instanceId", "orders")).orElseThrow().source());
+        assertEquals(InstanceName.KUBERNETES,
+                resolve(Map.of("KUBERNETES_SERVICE_HOST", "10.0.0.1", "HOSTNAME", "pod-1"),
+                        Map.of("logaperture.instanceId", "orders")).orElseThrow().source());
+    }
+
+    @Test
+    void appService_winsOverKubernetes() {
+        assertEquals(InstanceName.AZURE_APP_SERVICE, resolve(Map.of("WEBSITE_INSTANCE_ID", "5c9d",
+                "KUBERNETES_SERVICE_HOST", "10.0.0.1", "HOSTNAME", "pod-1"), Map.of()).orElseThrow().source());
+    }
+
+    @Test
+    void theProperty_namesTheInstanceWhenNoPlatformDoes() {
+        assertEquals(Optional.of(new InstanceName("wildfly-a", InstanceName.CONFIGURED)),
+                resolve(Map.of(), Map.of("logaperture.instanceId", "wildfly-a")));
+    }
+
+    @Test
+    void nothing_givesNoName() {
+        assertEquals(Optional.empty(), resolve(Map.of(), Map.of()));
+        assertEquals(Optional.empty(), resolve(Map.of("WEBSITE_INSTANCE_ID", "  "), Map.of("logaperture.instanceId", "")));
+    }
+
+    /** I6: one token for the audit line. */
+    @Test
+    void spacesAndControlCharacters_becomeUnderscores() {
+        assertEquals("my_node_a_b", InstanceName.display(" my node\ta\u0007b "));
+    }
+
+    @Test
+    void aLongName_isCutTo253Characters() {
+        assertEquals(253, InstanceName.display("x".repeat(400)).length());
+    }
+}

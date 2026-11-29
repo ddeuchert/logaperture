@@ -43,18 +43,23 @@ public final class EnvironmentReportData {
     private final String vendorDefaultsPath;
     private final String vendorDefaultsStatus;
     private final String delivery;
+    private final String instance;
+    private final String instanceSource;
 
     /**
-     * Every field, including {@code delivery} (doc/specs/quarkus-extension.md #7); the narrower
+     * Every field, including the instance pair (doc/specs/instance-identity.md I3); the narrower
      * constructors below stay annotated for older agents' data (logaperture-spec.md §11.1).
      */
     @ConstructorProperties({"agentVersion", "javaVersion", "javaVendor", "osName", "osVersion", "osArch",
             "backendName", "backendVersion", "containerName", "containerVersion", "diagnosticsLevel",
-            "stateFilePath", "vendorDefaultsPath", "vendorDefaultsStatus", "delivery"})
+            "stateFilePath", "vendorDefaultsPath", "vendorDefaultsStatus", "delivery", "instance",
+            "instanceSource"})
     public EnvironmentReportData(String agentVersion, String javaVersion, String javaVendor, String osName,
             String osVersion, String osArch, String backendName, String backendVersion, String containerName,
             String containerVersion, String diagnosticsLevel, String stateFilePath, String vendorDefaultsPath,
-            String vendorDefaultsStatus, String delivery) {
+            String vendorDefaultsStatus, String delivery, String instance, String instanceSource) {
+        this.instance = instance;
+        this.instanceSource = instanceSource;
         this.delivery = delivery;
         this.vendorDefaultsPath = vendorDefaultsPath;
         this.vendorDefaultsStatus = vendorDefaultsStatus;
@@ -72,6 +77,19 @@ public final class EnvironmentReportData {
         this.stateFilePath = stateFilePath;
     }
 
+    /** Every field but the instance pair: an agent from before doc/specs/instance-identity.md. */
+    @ConstructorProperties({"agentVersion", "javaVersion", "javaVendor", "osName", "osVersion", "osArch",
+            "backendName", "backendVersion", "containerName", "containerVersion", "diagnosticsLevel",
+            "stateFilePath", "vendorDefaultsPath", "vendorDefaultsStatus", "delivery"})
+    public EnvironmentReportData(String agentVersion, String javaVersion, String javaVendor, String osName,
+            String osVersion, String osArch, String backendName, String backendVersion, String containerName,
+            String containerVersion, String diagnosticsLevel, String stateFilePath, String vendorDefaultsPath,
+            String vendorDefaultsStatus, String delivery) {
+        this(agentVersion, javaVersion, javaVendor, osName, osVersion, osArch, backendName, backendVersion,
+                containerName, containerVersion, diagnosticsLevel, stateFilePath, vendorDefaultsPath,
+                vendorDefaultsStatus, delivery, null, null);
+    }
+
     /** Every field but {@code delivery}: an agent from before doc/specs/quarkus-extension.md. */
     @ConstructorProperties({"agentVersion", "javaVersion", "javaVendor", "osName", "osVersion", "osArch",
             "backendName", "backendVersion", "containerName", "containerVersion", "diagnosticsLevel",
@@ -82,7 +100,7 @@ public final class EnvironmentReportData {
             String vendorDefaultsStatus) {
         this(agentVersion, javaVersion, javaVendor, osName, osVersion, osArch, backendName, backendVersion,
                 containerName, containerVersion, diagnosticsLevel, stateFilePath, vendorDefaultsPath,
-                vendorDefaultsStatus, null);
+                vendorDefaultsStatus, null, null, null);
     }
 
     @ConstructorProperties({"agentVersion", "javaVersion", "javaVendor", "osName", "osVersion", "osArch",
@@ -92,7 +110,7 @@ public final class EnvironmentReportData {
             String osVersion, String osArch, String backendName, String backendVersion, String containerName,
             String containerVersion, String diagnosticsLevel, String stateFilePath) {
         this(agentVersion, javaVersion, javaVendor, osName, osVersion, osArch, backendName, backendVersion,
-                containerName, containerVersion, diagnosticsLevel, stateFilePath, null, null, null);
+                containerName, containerVersion, diagnosticsLevel, stateFilePath, null, null, null, null, null);
     }
 
     /** The vendor defaults file's absolute path, or {@code null} if none was configured. */
@@ -121,7 +139,23 @@ public final class EnvironmentReportData {
                 report.stateFilePath(),
                 report.vendorDefaultsPath(),
                 report.vendorDefaultsStatus(),
-                report.delivery());
+                report.delivery(),
+                report.instance(),
+                report.instanceSource());
+    }
+
+    /**
+     * Which instance of a clustered application this is: the App Service instance id, the Kubernetes
+     * pod name, or {@code logaperture.instanceId} (doc/specs/instance-identity.md); {@code null} when
+     * there is none, or from an agent older than that spec.
+     */
+    public String getInstance() {
+        return instance;
+    }
+
+    /** {@code "azure-app-service"}, {@code "kubernetes"} or {@code "configured"}; {@code null} with no instance. */
+    public String getInstanceSource() {
+        return instanceSource;
     }
 
     /**

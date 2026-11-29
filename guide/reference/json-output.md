@@ -139,9 +139,14 @@ logctl status --json
     "changedAt": null,
     "tier": "SESSION",
     "expiresAt": null
-  }
+  },
+  "instance": null,
+  "instanceSource": null
 }
 ```
+
+`instance` and `instanceSource` name the instance of a clustered application, as in
+[`env`](#env); both are `null` when there is none.
 
 ### set logger
 
@@ -549,7 +554,39 @@ reports `agent` for it. From the extension on Quarkus:
   "stateFilePath": "/tmp/logaperture/instances/e7e1b29c1dd098b2-cap.state.yaml",
   "vendorDefaultsPath": null,
   "vendorDefaultsStatus": "not configured",
-  "delivery": "extension"
+  "delivery": "extension",
+  "instance": null,
+  "instanceSource": null
+}
+```
+
+From 1.1 the object ends with `instance` and `instanceSource`: which instance of a clustered
+application this is, and where the name came from. `instanceSource` is `azure-app-service` (the
+App Service instance id), `kubernetes` (the pod name) or `configured`
+([`-Dlogaperture.instanceId`](agent-options.md#system-properties)). Both are `null` on a server
+with no instance name, and from an agent older than 1.1. From a Logback application in a
+Kubernetes pod:
+
+```json
+{
+  "agentVersion": "1.1.0-SNAPSHOT",
+  "cliVersion": "1.1.0-SNAPSHOT",
+  "javaVersion": "21.0.12",
+  "javaVendor": "Eclipse Adoptium",
+  "osName": "Linux",
+  "osVersion": "7.3.4-300.fc45.x86_64",
+  "osArch": "amd64",
+  "backendName": "Logback",
+  "backendVersion": "1.5.38",
+  "containerName": null,
+  "containerVersion": null,
+  "diagnosticsLevel": null,
+  "stateFilePath": "/tmp/logaperture/instances/32e75fc8b88244df-app.state.yaml",
+  "vendorDefaultsPath": null,
+  "vendorDefaultsStatus": "not configured",
+  "delivery": "agent",
+  "instance": "orders-7d9f6c5b8-x2lqp",
+  "instanceSource": "kubernetes"
 }
 ```
 

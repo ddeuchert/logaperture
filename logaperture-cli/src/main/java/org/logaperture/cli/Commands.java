@@ -149,6 +149,11 @@ final class Commands {
                 out.println(Json.status(active, handlerOverrides, rules, report, stormDetection));
                 return CliError.OK;
             }
+            // doc/specs/instance-identity.md: first, because it says what everything below applies to.
+            if (report.getInstance() != null) {
+                out.println("Instance: " + report.getInstance() + " (" + instanceSourceLabel(report) + ")");
+                out.println();
+            }
             // doc/specs/vendor-defaults.md "Surfaces" (Decision M5): one line, only when a file was configured.
             if (report.getVendorDefaultsPath() != null) {
                 out.println("Vendor defaults: " + report.getVendorDefaultsPath() + " — "
@@ -936,6 +941,11 @@ final class Commands {
                 rows.add(List.of("Framework/container",
                         nameAndVersion(report.getContainerName(), report.getContainerVersion())));
             }
+            // doc/specs/instance-identity.md: only when there is a name, shown in full so it can be
+            // pasted into `az webapp ssh --instance`.
+            if (report.getInstance() != null) {
+                rows.add(List.of("Instance", report.getInstance() + "  (" + instanceSourceLabel(report) + ")"));
+            }
             // Decision #5: shown either way, including "not set" -- the next
             // question in most support threads, closed in the same paste.
             rows.add(List.of("Diagnostics level",
@@ -951,6 +961,20 @@ final class Commands {
                     : orDash(report.getVendorDefaultsStatus())));
             out.println(Format.table(rows));
             return CliError.OK;
+        };
+    }
+
+    /** How {@code status} and {@code env} name where an instance name came from (doc/specs/instance-identity.md). */
+    static String instanceSourceLabel(EnvironmentReportData report) {
+        String source = report.getInstanceSource();
+        if (source == null) {
+            return "unknown source";
+        }
+        return switch (source) {
+            case "azure-app-service" -> "Azure App Service";
+            case "kubernetes" -> "Kubernetes pod";
+            case "configured" -> "logaperture.instanceId";
+            default -> source;
         };
     }
 

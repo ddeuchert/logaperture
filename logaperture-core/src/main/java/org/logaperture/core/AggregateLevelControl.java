@@ -140,6 +140,12 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
     /** The detected container's display name — doc/specs/environment-report.md; {@code null} for {@code none}. */
     private final String containerName;
     /**
+     * doc/specs/instance-identity.md: worked out once, when this engine is built (I7) -- a Quarkus
+     * dev-mode reload builds a new one, so a changed setting is picked up then. {@code null} when there
+     * is no instance name.
+     */
+    private final InstanceName instance = InstanceName.current().orElse(null);
+    /**
      * Its best-effort version — a <em>supplier</em>, re-invoked fresh on
      * every {@link #environmentReport()} call, deliberately not resolved
      * once and cached. {@code WildFlyContainerIntegration.version()}'s own
@@ -1003,7 +1009,9 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
                 stateFilePath,
                 vendorDefaults.source().orElse(null),
                 vendorDefaultsStatusLine(),
-                System.getProperty(DELIVERY_PROPERTY));
+                System.getProperty(DELIVERY_PROPERTY),
+                instance == null ? null : instance.name(),
+                instance == null ? null : instance.source());
     }
 
     /**

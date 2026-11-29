@@ -26,9 +26,16 @@ One line per change:
 | `previous`, `new` | The value before and after. For a rule, its id, action and options. `<inherited>` means the logger has no level of its own. |
 | `reason` | The `--reason` given, or empty. |
 | `origin` | Only on a change made by a recipe (which one), or on a default handler that started following a `set logger` (`follows <logger>`). |
+| `instance` | Only in a clustered application: which instance the change was made on. The Azure App Service instance id, the Kubernetes pod name, or [`-Dlogaperture.instanceId`](agent-options.md#system-properties). Always last on the line. |
 
 The target labels let you search for one kind of change: `grep 'handler='` finds every handler
 change without matching a logger that happens to share a name.
+
+`instance=` lets you tell instances apart when audit trails from several of them end up together,
+for example in one `-Dlogaperture.audit.file` on App Service's shared `/home`:
+`grep 'instance=orders-7d9f6c5b8-x2lqp'` finds the changes made on that pod. `reason=` is free text
+and may contain spaces, so a script that splits the line should take `instance=` from the end of the
+line, not assume every field is one word.
 
 ## Examples
 
@@ -45,6 +52,12 @@ A rule added, changed and removed:
 [logaperture-audit] 2026-10-09T05:12:24.572167230Z action=MUTATION principal=jboss source=jmx logger=io.undertow.request previous=null new=r1 (drop) reason=
 [logaperture-audit] 2026-10-09T05:12:25.905395437Z action=MUTATION principal=jboss source=jmx logger=io.undertow.request previous=r1 (drop) --message-contains "Matched default" --below ERROR --sample-full 5m [FOR until 2026-10-09T09:12:24.572167230Z, 0 hits] new=r1 (drop) --message-contains "Matched default" --below WARN --sample-full 5m [FOR until 2026-10-09T09:12:24.572167230Z] reason=
 [logaperture-audit] 2026-10-09T05:12:28.630269369Z action=REVERSION principal=jboss source=jmx logger=io.undertow.request previous=r1 (drop) new=null reason=
+```
+
+A level change in a Kubernetes pod:
+
+```
+[logaperture-audit] 2026-11-29T04:06:50.240579002Z action=MUTATION principal=app source=jmx logger=org.acme previous=DEBUG new=TRACE reason= instance=orders-7d9f6c5b8-x2lqp
 ```
 
 Storm detection switched on:
