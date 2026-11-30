@@ -2113,7 +2113,7 @@ still works, and wins over the property here.</p>
 <td><code>quarkus.logaperture.instance-id</code></td>
 <td>the working directory</td>
 <td><code>-Dlogaperture.instanceId</code></td>
-<td>Names this application's state file. Two applications started from the same directory need different names.</td>
+<td>Names this application's state file. Two applications started from the same directory need different names. Also names the instance in <code>logctl status</code>, <code>env</code> and the audit trail where Azure App Service or Kubernetes gives no name of its own.</td>
 </tr>
 <tr>
 <td><code>quarkus.logaperture.recipes</code></td>

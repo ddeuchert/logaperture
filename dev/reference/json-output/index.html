@@ -2729,9 +2729,13 @@ vendor defaults file if any, and storm detection's state.</p>
 <span class="w">    </span><span class="nt">"changedAt"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"tier"</span><span class="p">:</span><span class="w"> </span><span class="s2">"SESSION"</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">"expiresAt"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
-<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"instance"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
 <span class="p">}</span>
 </code></pre></div>
+<p><code>instance</code> and <code>instanceSource</code> name the instance of a clustered application, as in
+<a href="#env"><code>env</code></a>; both are <code>null</code> when there is none.</p>
 <h3 id="set-logger">set logger<a class="headerlink" href="#set-logger" title="Permanent link">&para;</a></h3>
 <p>The overrides made (several for a pattern target or <code>--force</code>), the handlers whose level would
 hide the new output (<code>warnings</code>), the descendants <code>--force</code> reached, the default handlers that
@@ -3059,7 +3063,36 @@ reports <code>agent</code> for it. From the extension on Quarkus:</p>
 <span class="w">  </span><span class="nt">"stateFilePath"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/tmp/logaperture/instances/e7e1b29c1dd098b2-cap.state.yaml"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"vendorDefaultsPath"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"vendorDefaultsStatus"</span><span class="p">:</span><span class="w"> </span><span class="s2">"not configured"</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">"delivery"</span><span class="p">:</span><span class="w"> </span><span class="s2">"extension"</span>
+<span class="w">  </span><span class="nt">"delivery"</span><span class="p">:</span><span class="w"> </span><span class="s2">"extension"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instance"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>From 1.1 the object ends with <code>instance</code> and <code>instanceSource</code>: which instance of a clustered
+application this is, and where the name came from. <code>instanceSource</code> is <code>azure-app-service</code> (the
+App Service instance id), <code>kubernetes</code> (the pod name) or <code>configured</code>
+(<a href="../agent-options/#system-properties"><code>-Dlogaperture.instanceId</code></a>). Both are <code>null</code> on a server
+with no instance name, and from an agent older than 1.1. From a Logback application in a
+Kubernetes pod:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"agentVersion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.1.0-SNAPSHOT"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"cliVersion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.1.0-SNAPSHOT"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"javaVersion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"21.0.12"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"javaVendor"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Eclipse Adoptium"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"osName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Linux"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"osVersion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"7.3.4-300.fc45.x86_64"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"osArch"</span><span class="p">:</span><span class="w"> </span><span class="s2">"amd64"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"backendName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Logback"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"backendVersion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.5.38"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"containerName"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"containerVersion"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"diagnosticsLevel"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"stateFilePath"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/tmp/logaperture/instances/32e75fc8b88244df-app.state.yaml"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"vendorDefaultsPath"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"vendorDefaultsStatus"</span><span class="p">:</span><span class="w"> </span><span class="s2">"not configured"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"delivery"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instance"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orders-7d9f6c5b8-x2lqp"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="s2">"kubernetes"</span>
 <span class="p">}</span>
 </code></pre></div>
 <h2 id="attaching">Attaching<a class="headerlink" href="#attaching" title="Permanent link">&para;</a></h2>

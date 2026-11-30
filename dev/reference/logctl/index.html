@@ -2615,6 +2615,7 @@ logctl<span class="w"> </span>list<span class="w"> </span>loggers<span class="w"
 <div class="highlight"><pre><span></span><code>logctl status
 </code></pre></div>
 <p>Shows the loggers and handlers with an override, and the rules, plus a line naming the vendor defaults file when there is one. A vendor rule is shown only once it is altered or switched off. Read-only.</p>
+<p>In a clustered application, the first line names the instance it applies to: the Azure App Service instance, the Kubernetes pod, or <code>-Dlogaperture.instanceId</code>.</p>
 <p><strong>Examples</strong></p>
 <div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>status
 logctl<span class="w"> </span>status<span class="w"> </span>--json
@@ -2893,7 +2894,7 @@ logctl<span class="w"> </span>attach<span class="w"> </span><span class="m">1234
 <p>Print facts for a bug report.</p>
 <div class="highlight"><pre><span></span><code>logctl env
 </code></pre></div>
-<p>Prints one block to paste into a bug report: agent and <code>logctl</code> versions, Java, the operating system, the detected logging backend, and the detected application framework or container. Read-only.</p>
+<p>Prints one block to paste into a bug report: agent and <code>logctl</code> versions, Java, the operating system, the detected logging backend, the detected application framework or container, and the instance in a clustered application. Read-only.</p>
 <p><strong>Examples</strong></p>
 <div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>env
 </code></pre></div>

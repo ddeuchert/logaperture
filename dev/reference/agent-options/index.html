@@ -2138,9 +2138,20 @@ its state under the system temp directory instead and says so in the application
 system may clear it, so set this option to make it last. A directory you set is always used as
 given.</dd>
 <dt><code>-Dlogaperture.instanceId=&lt;name&gt;</code></dt>
-<dd>Names this JVM's state file. By default the state file is named after the directory the JVM was
+<dd>
+<p>Names this JVM's state file. By default the state file is named after the directory the JVM was
 started from; two JVMs started from the same directory need different names, or the second
-can't keep <code>sticky</code> changes.</dd>
+can't keep <code>sticky</code> changes.</p>
+<p>It also names the instance in <code>logctl status</code>, <code>logctl env</code> and the <a href="../audit-log/">audit trail</a>,
+but only where the platform gives no name of its own. On Azure App Service the instance id
+(<code>WEBSITE_INSTANCE_ID</code>) is used, and in a Kubernetes pod the pod name (<code>HOSTNAME</code>, or
+<code>COMPUTERNAME</code> in a Windows container); both win over this option, which is often set the same on
+every instance. A pod spec that sets its own <code>hostname</code> shows that instead of the pod name. Spaces,
+control characters and invisible characters in the name are shown as <code>_</code>.</p>
+<p>Setting this option on a single server, for example to tell apart two JVMs started from one
+directory, therefore also adds an <code>Instance:</code> line to <code>logctl status</code> and <code>instance=&lt;name&gt;</code> to
+the end of every audit line.</p>
+</dd>
 <dt><code>-Dlogaperture.recipes=&lt;dir&gt;</code></dt>
 <dd>The recipes folder. Default <code>&lt;logaperture.home&gt;/recipes</code>. See <a href="../../how-to/recipes/">Use recipes</a>.</dd>
 <dt><code>-Dlogaperture.audit.file=&lt;path&gt;</code></dt>
