@@ -237,7 +237,9 @@ final class Json {
                         .str("expiresAt", stormDetection.getExpiresAt()).toString();
         return statusObj(loggerOverrides, handlerOverrides).raw("rules", rulesArray(rules))
                 .raw("vendorDefaults", vendorDefaults)
-                .raw("stormDetection", storms).toString();
+                .raw("stormDetection", storms)
+                .str("instance", report.getInstance())
+                .str("instanceSource", report.getInstanceSource()).toString();
     }
 
     private static Obj statusObj(List<LoggerInfoData> loggerOverrides, List<HandlerLevelOverrideData> handlerOverrides) {
@@ -736,6 +738,8 @@ final class Json {
                 .str("vendorDefaultsPath", report.getVendorDefaultsPath())
                 .str("vendorDefaultsStatus", report.getVendorDefaultsStatus())
                 .str("delivery", Commands.delivery(report))
+                .str("instance", report.getInstance())
+                .str("instanceSource", report.getInstanceSource())
                 .toString();
     }
 

@@ -79,7 +79,19 @@ public record EnvironmentReport(
         String stateFilePath,
         String vendorDefaultsPath,
         String vendorDefaultsStatus,
-        String delivery) {
+        String delivery,
+        String instance,
+        String instanceSource) {
+
+    /** Every field but the instance pair -- the shape before doc/specs/instance-identity.md. */
+    public EnvironmentReport(String agentVersion, String javaVersion, String javaVendor, String osName,
+            String osVersion, String osArch, String backendName, String backendVersion, String containerName,
+            String containerVersion, String diagnosticsLevel, String stateFilePath, String vendorDefaultsPath,
+            String vendorDefaultsStatus, String delivery) {
+        this(agentVersion, javaVersion, javaVendor, osName, osVersion, osArch, backendName, backendVersion,
+                containerName, containerVersion, diagnosticsLevel, stateFilePath, vendorDefaultsPath,
+                vendorDefaultsStatus, delivery, null, null);
+    }
 
     /** Every field but {@code delivery} -- the shape before doc/specs/quarkus-extension.md. */
     public EnvironmentReport(String agentVersion, String javaVersion, String javaVendor, String osName,

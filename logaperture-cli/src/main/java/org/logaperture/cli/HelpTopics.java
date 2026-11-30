@@ -108,7 +108,9 @@ final class HelpTopics {
                     List.of("logctl status"),
                     List.of("Shows the loggers and handlers with an override, and the rules, plus a line naming "
                             + "the vendor defaults file when there is one. A vendor rule is shown only once it is "
-                            + "altered or switched off. Read-only."),
+                            + "altered or switched off. Read-only.",
+                            "In a clustered application, the first line names the instance it applies to: the "
+                            + "Azure App Service instance, the Kubernetes pod, or `-Dlogaperture.instanceId`."),
                     List.of(),
                     List.of("logctl status", "logctl status --json")),
 
@@ -340,8 +342,8 @@ final class HelpTopics {
             new HelpTopic("env", "Print facts for a bug report.",
                     List.of("logctl env"),
                     List.of("Prints one block to paste into a bug report: agent and `logctl` versions, Java, the "
-                            + "operating system, the detected logging backend, and the detected application "
-                            + "framework or container. Read-only."),
+                            + "operating system, the detected logging backend, the detected application "
+                            + "framework or container, and the instance in a clustered application. Read-only."),
                     List.of(),
                     List.of("logctl env")),
 

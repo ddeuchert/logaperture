@@ -43,6 +43,23 @@ class StderrAuditLogTest {
         return new AuditRecord(NOW, "david", "jmx", target, "INFO", "DEBUG", "INC-1", AuditRecord.Action.MUTATION);
     }
 
+    /** doc/specs/instance-identity.md I4: last on the line, only when there is a name. */
+    @Test
+    void anInstanceName_endsTheLine() {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        new StderrAuditLog(new PrintStream(bytes, true, StandardCharsets.UTF_8), "orders-7d9f6c5b8-x2lqp")
+                .record(record("com.acme.Worker"));
+
+        assertTrue(bytes.toString(StandardCharsets.UTF_8).strip().endsWith(" reason=INC-1 instance=orders-7d9f6c5b8-x2lqp"),
+                bytes.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void noInstanceName_leavesTheLineUnchanged() {
+        assertTrue(lineFor(record("com.acme.Worker")).endsWith(" reason=INC-1"), lineFor(record("com.acme.Worker")));
+        assertFalse(lineFor(record("com.acme.Worker")).contains("instance="));
+    }
+
     @Test
     void defaultConstructor_writesToTheStreamDiagnosticsWritesTo() {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

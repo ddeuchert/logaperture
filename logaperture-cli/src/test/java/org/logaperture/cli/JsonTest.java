@@ -228,7 +228,8 @@ class JsonTest {
                         + "\"backendVersion\":\"3.1.1.Final\",\"containerName\":\"WildFly\","
                         + "\"containerVersion\":\"34.0.1.Final\",\"diagnosticsLevel\":\"INFO\","
                         + "\"stateFilePath\":\"/home/alice/.logaperture/instances/abc123-app.state.yaml\","
-                        + "\"vendorDefaultsPath\":null,\"vendorDefaultsStatus\":null,\"delivery\":\"agent\"}",
+                        + "\"vendorDefaultsPath\":null,\"vendorDefaultsStatus\":null,\"delivery\":\"agent\","
+                        + "\"instance\":null,\"instanceSource\":null}",
                 Json.env(report, "0.1.0-alpha.2"));
     }
 
@@ -240,7 +241,19 @@ class JsonTest {
                 "JBoss LogManager", "3.2.2.Final", "Quarkus", "3.39.5", null, null, null, "not configured",
                 "extension");
 
-        assertTrue(Json.env(extension, "1.1.0").endsWith(",\"delivery\":\"extension\"}"), Json.env(extension, "1.1.0"));
+        assertTrue(Json.env(extension, "1.1.0").contains(",\"delivery\":\"extension\","), Json.env(extension, "1.1.0"));
+    }
+
+    /** instance-identity.md: the instance and where it came from, last; {@code null} when there is none. */
+    @Test
+    void envNamesTheInstance() {
+        EnvironmentReportData pod = new EnvironmentReportData(
+                "1.2.0", "21.0.4", "Eclipse Adoptium", "Linux", "6.10.3", "x86_64",
+                "JBoss LogManager", "3.2.2.Final", "Quarkus", "3.39.5", null, null, null, "not configured",
+                "agent", "orders-7d9f6c5b8-x2lqp", "kubernetes");
+
+        assertTrue(Json.env(pod, "1.2.0").endsWith(
+                ",\"instance\":\"orders-7d9f6c5b8-x2lqp\",\"instanceSource\":\"kubernetes\"}"), Json.env(pod, "1.2.0"));
     }
 
     @Test

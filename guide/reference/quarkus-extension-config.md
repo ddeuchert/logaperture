@@ -21,7 +21,7 @@ still works, and wins over the property here.
 | `quarkus.logaperture.bundled-vendor-defaults` | `true` | none | `false` starts the application without the vendor defaults file [bundled in it](../vendors/vendor-defaults.md#in-a-quarkus-application) at `META-INF/logaperture/vendor-defaults.yaml`. |
 | `quarkus.logaperture.storm-detection` | `false` | `--storm-detection=` | Whether storm detection starts on. A `sticky` `logctl enable storms` or `disable storms` wins. See [Log storms](../how-to/storms.md). |
 | `quarkus.logaperture.home` | `~/.logaperture` | `-Dlogaperture.home` | Where the state files are kept, and where the recipes folder is looked for. Set it when the application's user has no writable home directory, as in many containers. |
-| `quarkus.logaperture.instance-id` | the working directory | `-Dlogaperture.instanceId` | Names this application's state file. Two applications started from the same directory need different names. |
+| `quarkus.logaperture.instance-id` | the working directory | `-Dlogaperture.instanceId` | Names this application's state file. Two applications started from the same directory need different names. Also names the instance in `logctl status`, `env` and the audit trail where Azure App Service or Kubernetes gives no name of its own. |
 | `quarkus.logaperture.recipes` | `<home>/recipes` | `-Dlogaperture.recipes` | The recipes folder. See [Use recipes](../how-to/recipes.md). |
 | `quarkus.logaperture.audit.file` | standard error | `-Dlogaperture.audit.file` | Append the [audit trail](audit-log.md) to this file. |
 | `quarkus.logaperture.diagnostics.level` | `WARN` | `-Dlogaperture.diagnostics.level` | How much LogAperture says about itself: `ERROR`, `WARN`, `INFO` or `DEBUG`. |

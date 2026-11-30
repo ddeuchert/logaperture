@@ -207,6 +207,64 @@ class CommandsTest {
         assertEquals("Storm detection: enabled\n\nNo active overrides.", output().strip().replace("\r\n", "\n"));
     }
 
+    // --- instance identity (doc/specs/instance-identity.md) ---------------------------------------
+
+    private static org.logaperture.control.jmx.EnvironmentReportData reportForInstance(String instance, String source) {
+        return new org.logaperture.control.jmx.EnvironmentReportData(
+                "1.2.0", "21.0.4", "Eclipse Adoptium", "Linux", "6.10.3", "x86_64",
+                "JBoss LogManager", "3.2.2.Final", "Quarkus", "3.39.5", null, null, null, "not configured",
+                "agent", instance, source);
+    }
+
+    @Test
+    void status_namesTheInstanceFirst() {
+        mbean.environmentReport = reportForInstance("5c9d1ea07f", "azure-app-service");
+        mbean.loggers = List.of(new LoggerInfoData("a", "INFO", "INFO", false, null, null, null, null));
+
+        assertEquals(CliError.OK, run(Commands.status(false)));
+
+        assertTrue(output().replace("\r\n", "\n").startsWith("Instance: 5c9d1ea07f (Azure App Service)\n\n"), output());
+    }
+
+    @Test
+    void status_withNoInstance_printsNoInstanceLine() {
+        mbean.loggers = List.of(new LoggerInfoData("a", "INFO", "INFO", false, null, null, null, null));
+
+        run(Commands.status(false));
+
+        assertFalse(output().contains("Instance:"), output());
+    }
+
+    @Test
+    void status_json_carriesTheInstance() {
+        mbean.environmentReport = reportForInstance("orders-7d9f6c5b8-x2lqp", "kubernetes");
+
+        run(Commands.status(true));
+
+        assertTrue(output().contains("\"instance\":\"orders-7d9f6c5b8-x2lqp\",\"instanceSource\":\"kubernetes\""),
+                output());
+    }
+
+    @Test
+    void env_namesThePodInFull() {
+        mbean.environmentReport = reportForInstance("orders-7d9f6c5b8-x2lqp", "kubernetes");
+
+        run(Commands.env(false));
+
+        assertTrue(output().contains("Instance") && output().contains("orders-7d9f6c5b8-x2lqp  (Kubernetes pod)"), output());
+    }
+
+    @Test
+    void env_fromAnOlderAgent_printsNoInstanceRow() {
+        mbean.environmentReport = new org.logaperture.control.jmx.EnvironmentReportData(
+                "1.1.0", "21.0.4", "Eclipse Adoptium", "Linux", "6.10.3", "x86_64",
+                null, null, null, null, null, null, null, "not configured", "agent");
+
+        run(Commands.env(false));
+
+        assertFalse(output().contains("Instance"), output());
+    }
+
     // --- storm detection on and off (doc/specs/storm-detection-toggle.md) ---------------------------
 
     @Test

@@ -124,6 +124,9 @@ EnvironmentReport {
     diagnosticsLevel: String?          // -Dlogaperture.diagnostics.level, pending Decision #5
     stateFilePath: String?             // fully-qualified StateStore location, null if degraded
                                         // to session-only or this store names no single file
+    instance: String?                  // which instance of a clustered application this is, null
+                                        // when none (doc/specs/instance-identity.md, issue #260)
+    instanceSource: String?            // "azure-app-service", "kubernetes" or "configured"
 }
 ```
 

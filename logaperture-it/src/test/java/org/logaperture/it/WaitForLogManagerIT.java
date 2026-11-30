@@ -114,10 +114,13 @@ class WaitForLogManagerIT {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         assertNotNull(compiler, "these tests need a JDK");
         assertEquals(0, compiler.run(null, null, null, "-cp", classPath, "-d", classes.toString(), source.toString()));
-        return new ProcessBuilder(javaExecutable(), "-javaagent:" + agentJar + "=--wait-for-log-manager=on",
+        ProcessBuilder builder = new ProcessBuilder(javaExecutable(), "-javaagent:" + agentJar + "=--wait-for-log-manager=on",
                 "-Dlogaperture.home=" + scratch.resolve("target-home"),
                 "-cp", classes + File.pathSeparator + classPath, "LateManagerFixture")
-                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+                .redirectErrorStream(true).redirectOutput(output.toFile());
+        // The platform variables would name an instance (issue #260); a build inside a pod must not change the output.
+        builder.environment().keySet().removeAll(List.of("WEBSITE_INSTANCE_ID", "KUBERNETES_SERVICE_HOST"));
+        return builder.start();
     }
 
     private void sendLine(String line) throws IOException {
