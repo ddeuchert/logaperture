@@ -35,6 +35,10 @@ on:
       - 'logaperture-core/src/main/java/org/logaperture/core/RuleGate.java'
       - '.github/workflows/log4j2-nightly.yml'
 
+# Checkout is all either job needs from the repository (issue #432).
+permissions:
+  contents: read
+
 jobs:
   versions:
     runs-on: ubuntu-latest
