@@ -35,7 +35,7 @@ release. The cost of splitting is lowest now — `develop` is two commits ahead 
 | Branch | Carries | Version while open |
 |---|---|---|
 | `release/1.0` | 1.0.0 GA and 1.0.x patches. Fixes only; no enhancements. | `1.0.0-beta.4-SNAPSHOT` until 1.0.0 is cut, then `1.0.1-SNAPSHOT` |
-| `develop` | 1.1.0 and later. The default target for new work. | `1.1.0-SNAPSHOT` |
+| `develop` | 1.1.0 and later. The default target for new work. | `1.1.0-SNAPSHOT`; after a 1.1.0 pre-release, the next one's snapshot (`1.1.0-alpha.2-SNAPSHOT` after `1.1.0-alpha.1`) |
 
 A release line is named `release/<major>.<minor>`. When 1.1.0 ships, `release/1.1` is cut from
 `develop` the same way, if a 1.1.x patch line is needed; this spec does not require it.
@@ -85,7 +85,9 @@ the same tree as the tagged release commit. The head of that pull request is now
 **Pre-releases of a later minor.** `main` moves only for releases of the current line (above).
 A pre-release of a later minor — `1.1.0-alpha.1` while 1.0 is still shipping — is tagged on
 `develop` and does **not** get a pull request into `main`: set the version in a release commit on
-`develop`, run the Central dry run on `develop`, push the tag, then bump back to `1.1.0-SNAPSHOT`.
+`develop`, run the Central dry run on `develop`, push the tag, then bump `develop` to the next
+pre-release's snapshot: `1.1.0-alpha.2-SNAPSHOT` after `1.1.0-alpha.1` (decided 2026-11-30), so a
+snapshot build says which pre-release it leads to.
 `release.yml` needs no change (it checks only the tag against the POM, and marks `-alpha`, `-beta`
 and `-rc` as GitHub pre-releases). Merge `release/1.0` into `develop` first, so the pre-release
 carries the latest 1.0 fixes. When 1.1.0 itself ships it goes `develop` → `main` like any other
