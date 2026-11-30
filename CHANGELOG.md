@@ -12,7 +12,9 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 - **Which instance `logctl` is talking to.** In a clustered application, `logctl status` opens with the
   instance it applies to, `logctl env` shows it, and every audit line ends with `instance=`: the Azure App
   Service instance id, the Kubernetes pod name, or `-Dlogaperture.instanceId` where the platform gives
-  none. On a single server nothing changes (issue #260; `doc/specs/instance-identity.md`).
+  none. On a single server nothing changes unless `-Dlogaperture.instanceId` is set: if it is, it now
+  names the instance too, so `status` opens with an `Instance:` line and audit lines end with
+  `instance=` (issue #260; `doc/specs/instance-identity.md`).
 - **An application can keep its own `LogManager`.** On a plain JVM, an application that set
   `java.util.logging.manager` in its code could get Java's default manager once the agent was added. Start it
   with `-javaagent:logaperture-agent.jar=--wait-for-log-manager=on` and the agent opens the connection

@@ -258,7 +258,10 @@ ${logaperture.home}/instances/<instanceHash>-<slug>.state.yaml
   the identity computation; two directories that happen to share a final segment still get
   different hashes and different files.
 - `logaperture.instanceId`, per §6.4, is the escape hatch for the case the default can't
-  disambiguate on its own (below).
+  disambiguate on its own (below). Since #260 it also names the instance in `logctl status`,
+  `logctl env` and the audit line where Azure App Service or Kubernetes gives no name of its own
+  ([`instance-identity.md`](instance-identity.md) I1). That is display only: the hash still uses the
+  value exactly as given.
 
 ### The same-working-directory collision
 

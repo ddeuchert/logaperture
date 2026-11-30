@@ -26,7 +26,7 @@ One line per change:
 | `previous`, `new` | The value before and after. For a rule, its id, action and options. `<inherited>` means the logger has no level of its own. |
 | `reason` | The `--reason` given, or empty. |
 | `origin` | Only on a change made by a recipe (which one), or on a default handler that started following a `set logger` (`follows <logger>`). |
-| `instance` | Only in a clustered application: which instance the change was made on. The Azure App Service instance id, the Kubernetes pod name, or [`-Dlogaperture.instanceId`](agent-options.md#system-properties). Always last on the line. |
+| `instance` | Only when the instance has a name: which instance the change was made on. The Azure App Service instance id, the Kubernetes pod name, or [`-Dlogaperture.instanceId`](agent-options.md#system-properties) when it is set, on a single server too. Always last on the line. |
 
 The target labels let you search for one kind of change: `grep 'handler='` finds every handler
 change without matching a logger that happens to share a name.
@@ -35,7 +35,8 @@ change without matching a logger that happens to share a name.
 for example in one `-Dlogaperture.audit.file` on App Service's shared `/home`:
 `grep 'instance=orders-7d9f6c5b8-x2lqp'` finds the changes made on that pod. `reason=` is free text
 and may contain spaces, so a script that splits the line should take `instance=` from the end of the
-line, not assume every field is one word.
+line, not assume every field is one word. A script that took everything after `reason=` as the reason
+now also gets ` instance=…` wherever the instance has a name.
 
 ## Examples
 

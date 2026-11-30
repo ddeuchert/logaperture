@@ -210,6 +210,8 @@ class CliEndToEndIT {
                 "-cp", System.getProperty("java.class.path"),
                 mainClass);
         builder.redirectErrorStream(true);
+        // The platform variables would name an instance (issue #260); a build inside a pod must not change the output.
+        builder.environment().keySet().removeAll(List.of("WEBSITE_INSTANCE_ID", "KUBERNETES_SERVICE_HOST"));
         Process process = builder.start();
         fixtures.add(process);
         return process;

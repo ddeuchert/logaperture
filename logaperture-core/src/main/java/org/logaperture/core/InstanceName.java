@@ -24,7 +24,8 @@ import java.util.function.UnaryOperator;
  * {@code logctl status}, {@code logctl env} and the audit line; worked out once when the agent or the
  * Quarkus extension starts (I7).
  *
- * <p>Order (I1, I2): the Azure App Service instance id, then the Kubernetes pod name, then the
+ * <p>Order (I1, I2): the Azure App Service instance id, then the Kubernetes pod name ({@code HOSTNAME},
+ * or {@code COMPUTERNAME} in a Windows container), then the
  * {@code logaperture.instanceId} system property, which otherwise only names the state file
  * ({@link InstanceIdentity}). A platform name wins over the property because the property is often the
  * same on every instance.
@@ -45,6 +46,8 @@ public record InstanceName(String name, String source) {
     static final String APP_SERVICE_VARIABLE = "WEBSITE_INSTANCE_ID";
     static final String KUBERNETES_MARKER_VARIABLE = "KUBERNETES_SERVICE_HOST";
     static final String HOSTNAME_VARIABLE = "HOSTNAME";
+    /** What a Windows container sets in place of {@code HOSTNAME}: the pod name on a Windows node. */
+    static final String WINDOWS_HOSTNAME_VARIABLE = "COMPUTERNAME";
 
     public InstanceName {
         Objects.requireNonNull(name, "name");
@@ -65,9 +68,14 @@ public record InstanceName(String name, String source) {
         if (present(appService)) {
             return Optional.of(new InstanceName(display(appService), AZURE_APP_SERVICE));
         }
-        String hostname = environment.apply(HOSTNAME_VARIABLE);
-        if (present(environment.apply(KUBERNETES_MARKER_VARIABLE)) && present(hostname)) {
-            return Optional.of(new InstanceName(display(hostname), KUBERNETES));
+        if (present(environment.apply(KUBERNETES_MARKER_VARIABLE))) {
+            String hostname = environment.apply(HOSTNAME_VARIABLE);
+            if (!present(hostname)) {
+                hostname = environment.apply(WINDOWS_HOSTNAME_VARIABLE);
+            }
+            if (present(hostname)) {
+                return Optional.of(new InstanceName(display(hostname), KUBERNETES));
+            }
         }
         String configured = properties.apply(InstanceIdentity.INSTANCE_ID_PROPERTY);
         if (present(configured)) {
@@ -76,13 +84,25 @@ public record InstanceName(String name, String source) {
         return Optional.empty();
     }
 
-    /** I6: one token for the audit line, whatever was configured. Display only; the state file hashes the raw value. */
+    /**
+     * I6: one token for the audit line, whatever was configured, at most {@value #MAX_LENGTH} characters
+     * (counted as Unicode code points). Display only; the state file hashes the raw value.
+     */
     static String display(String raw) {
         String trimmed = raw.strip();
         StringBuilder shown = new StringBuilder(Math.min(trimmed.length(), MAX_LENGTH));
-        trimmed.codePoints().limit(MAX_LENGTH).forEach(c ->
-                shown.appendCodePoint(Character.isWhitespace(c) || Character.isISOControl(c) ? '_' : c));
+        trimmed.codePoints().limit(MAX_LENGTH).forEach(c -> shown.appendCodePoint(unsafe(c) ? '_' : c));
         return shown.toString();
+    }
+
+    /**
+     * A character that would split the token or change how the line reads: whitespace, including the
+     * no-break spaces {@link Character#isWhitespace} leaves out; control characters; and invisible format
+     * characters such as a zero-width space or a bidi override.
+     */
+    private static boolean unsafe(int c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c)
+                || Character.getType(c) == Character.FORMAT;
     }
 
     private static boolean present(String value) {

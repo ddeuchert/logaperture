@@ -255,6 +255,8 @@ class QuarkusExtensionIT {
             ProcessBuilder builder = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(outputFile.toFile()));
+            // The platform variables would name an instance (issue #260); a build inside a pod must not change the output.
+            builder.environment().keySet().removeAll(List.of("WEBSITE_INSTANCE_ID", "KUBERNETES_SERVICE_HOST"));
             builder.environment().put("QUARKUS_LOGAPERTURE_HOME", home.toString());
             builder.environment().put("QUARKUS_LOGAPERTURE_INSTANCE_ID", "quarkus-extension-it");
             builder.environment().putAll(env);

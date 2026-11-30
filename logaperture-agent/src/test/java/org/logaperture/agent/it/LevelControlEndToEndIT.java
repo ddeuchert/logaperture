@@ -572,6 +572,8 @@ class LevelControlEndToEndIT {
                 "org.logaperture.agent.it.FixtureApp"));
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectErrorStream(true);
+        // The platform variables would name an instance (issue #260); a build inside a pod must not change the output.
+        builder.environment().keySet().removeAll(List.of("WEBSITE_INSTANCE_ID", "KUBERNETES_SERVICE_HOST"));
         builder.redirectOutput(output);
         Process process = builder.start();
         fixtureProcesses.add(process);

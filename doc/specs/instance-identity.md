@@ -23,6 +23,8 @@ After this feature, the user will be able to:
 - Name an instance themselves with the existing `-Dlogaperture.instanceId` (or
   `quarkus.logaperture.instance-id`) where the platform provides no name.
 - Notice no difference on a single server: nothing new is printed when there is no instance name.
+  A single server that already sets `-Dlogaperture.instanceId` (two JVMs started from one directory,
+  say) now has a name, and shows it like any other.
 
 Guide pages changed: [`logctl` reference](../../guide/reference/logctl.md) (generated),
 [audit log](../../guide/reference/audit-log.md), [JSON output](../../guide/reference/json-output.md),
@@ -71,8 +73,9 @@ Worked out once at start, in this order. The first that gives a name wins:
    `az webapp list-instances` reports and `az webapp ssh --instance` takes, so the name `logctl`
    shows is the one an operator types to reach that instance (to confirm on the ASE before
    implementation).
-2. **Kubernetes:** when `KUBERNETES_SERVICE_HOST` is set, the `HOSTNAME` environment variable. In a
-   pod that is the pod name, unless the pod spec sets its own `hostname`.
+2. **Kubernetes:** when `KUBERNETES_SERVICE_HOST` is set, the `HOSTNAME` environment variable, or
+   `COMPUTERNAME` when `HOSTNAME` is not set (a Windows container sets only `COMPUTERNAME`). In a pod
+   that is the pod name, unless the pod spec sets its own `hostname`.
 3. **Configured:** the `logaperture.instanceId` system property (or `quarkus.logaperture.instance-id`),
    when it is set.
 4. Otherwise there is no instance name.
@@ -84,8 +87,9 @@ output names the source in brackets after the name: `Azure App Service`, `Kubern
 ### Values that can't be shown as they are (I6)
 
 A name is printed as one token in the audit line, so it must contain no spaces. Every character
-that is whitespace or a control character becomes `_`, and the name is cut to 253 characters (the
-longest DNS name, which is what a pod name is). The state file still hashes the configured value
+that is whitespace (including no-break spaces), a control character or an invisible format character
+(a zero-width space, a bidi override) becomes `_`, and the name is cut to 253 characters, counted as
+Unicode code points (the longest DNS name, which is what a pod name is). The state file still hashes the configured value
 exactly as given: this changes only how the name is shown.
 
 ### `logctl env`
@@ -125,8 +129,10 @@ Followed by a blank line, as the vendor defaults and storm detection lines are. 
 [logaperture-audit] 2026-12-02T10:14:03.511Z action=MUTATION principal=app source=jmx logger=org.acme previous=INFO new=DEBUG reason= instance=orders-7d9f6c5b8-x2lqp
 ```
 
-It goes at the end so that a line from an instance without a name, and every existing search or
-parser, is unchanged.
+It goes at the end so that a line from an instance without a name is unchanged, and a search for an
+existing field still matches. A parser that read everything after `reason=` as the reason sees
+` instance=` there once the instance has a name, which includes a single server that sets
+`logaperture.instanceId`; the audit-log guide page says so.
 
 ### On the control surface (I3)
 
@@ -140,9 +146,9 @@ are absent, and `logctl` prints neither line.
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | I1 | How the name relates to the existing `logaperture.instanceId` | (a) No new property. `logaperture.instanceId` keeps naming the state file and also names the instance **when no platform name is found**; a platform name wins over it. (b) A new property, `logaperture.instance`, for the name only, which wins over everything. (c) `logaperture.instanceId` wins over a platform name. | **(a).** One property instead of two with near-identical names. A platform name wins because `instanceId` is set for the state file and is often the same on every instance (one App Service setting serves them all), so it would hide the name that tells them apart. (b) can be added later if someone needs to override a platform name. **Agreed 2026-11-28: (a).** |
-| I2 | Which platforms are detected | (a) App Service (`WEBSITE_INSTANCE_ID`) and Kubernetes (`HOSTNAME` when `KUBERNETES_SERVICE_HOST` is set). (b) (a) plus the host name everywhere else. (c) (a) plus other platforms now (Cloud Run, ECS, Container Apps…). | **(a).** These are the two first targets. (b) would print a line on every single server, which the issue rules out, and a host name on a plain server says little. (c) adds platforms nobody has asked for yet; each one later is a few lines. **Agreed 2026-11-28: (a).** A pod spec that sets its own `hostname` shows that instead of the pod name; this is documented in the guide, not special-cased. |
+| I2 | Which platforms are detected | (a) App Service (`WEBSITE_INSTANCE_ID`) and Kubernetes (`HOSTNAME` when `KUBERNETES_SERVICE_HOST` is set). (b) (a) plus the host name everywhere else. (c) (a) plus other platforms now (Cloud Run, ECS, Container Apps…). | **(a).** These are the two first targets. (b) would print a line on every single server, which the issue rules out, and a host name on a plain server says little. (c) adds platforms nobody has asked for yet; each one later is a few lines. **Agreed 2026-11-28: (a).** A pod spec that sets its own `hostname` shows that instead of the pod name; this is documented in the guide, not special-cased. Amended 2026-11-29 (code review): a Windows container sets `COMPUTERNAME` instead of `HOSTNAME`, so Kubernetes detection falls back to it. |
 | I3 | Where the fields live on the MXBean | (a) Two fields on `EnvironmentReportData`. (b) A new attribute on `LevelControlMXBean`. | **(a).** It is a fact about the environment, `status` already reads that report, and it follows the `delivery` precedent. Additive under §11.1 either way. **Agreed 2026-11-28: (a).** |
-| I4 | Where `instance=` goes in the audit line | (a) At the end, only when there is a name. (b) Right after the timestamp. (c) Always, `instance=` empty when there is none. | **(a).** Existing lines and searches stay the same, and a line from a single server is unchanged. **Agreed 2026-11-28: (a).** `reason=` is free text and may contain spaces, so the audit-log guide page says a parser must not treat a later `instance=` as unambiguous. |
+| I4 | Where `instance=` goes in the audit line | (a) At the end, only when there is a name. (b) Right after the timestamp. (c) Always, `instance=` empty when there is none. | **(a).** Existing lines and searches stay the same, and a line from an instance without a name is unchanged. **Agreed 2026-11-28: (a).** `reason=` is free text and may contain spaces, so the audit-log guide page says a parser must not treat a later `instance=` as unambiguous. |
 | I5 | Whether the startup line names the instance | (a) No. (b) Yes. | **(a).** The startup line was kept short on purpose ([`quieter-output.md`](quieter-output.md)), and the platform's own log collection already tags it with the pod or instance. `logctl env` shows the name when asked. **Agreed 2026-11-28: (a).** |
 | I6 | Names that contain spaces or control characters | (a) Replace each with `_`, cut to 253 characters, for display only. (b) Refuse such a configured value, with a warning. | **(a).** Platform names never contain them. A configured value keeps working for the state file as before, and the display can't break the audit line. **Agreed 2026-11-28: (a).** |
 | I7 | When the name is worked out | (a) Once at start. (b) On every read. | **(a).** Environment variables and system properties don't change while the JVM runs. Under the Quarkus extension "start" is the extension's start, so in `quarkus dev` a changed `quarkus.logaperture.instance-id` is picked up on the next live reload, like the other `quarkus.logaperture.*` settings. **Agreed 2026-11-28: (a).** |
@@ -150,7 +156,8 @@ are absent, and `logctl` prints neither line.
 ## Testing
 
 - **Unit (core):** detection order with an injected environment and properties: App Service,
-  Kubernetes, configured, none; a Kubernetes variable without `HOSTNAME`; I6 replacement and length.
+  Kubernetes, configured, none; a Kubernetes variable without `HOSTNAME`; `COMPUTERNAME` in a Windows
+  pod; I6 replacement (including no-break spaces and format characters) and length.
 - **Unit (CLI):** the `env` and `status` lines and `--json` fields, present and absent; an
   `EnvironmentReportData` from an older agent without the fields.
 - **Unit (audit):** `instance=` at the end of the line when there is a name, the line unchanged when

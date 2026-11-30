@@ -261,10 +261,12 @@ class QuarkusIT {
                     "-Dquarkus.log.handler.file.\"ROOTB\".path=" + logFile.resolveSibling("rootb.log"),
                     "-Dquarkus.log.handlers=ROOTA,ROOTB",
                     "-jar", runJar.toString());
-            process = new ProcessBuilder(command)
+            ProcessBuilder builder = new ProcessBuilder(command)
                     .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.appendTo(outputFile.toFile()))
-                    .start();
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(outputFile.toFile()));
+            // The platform variables would name an instance (issue #260); a build inside a pod must not change the output.
+            builder.environment().keySet().removeAll(List.of("WEBSITE_INSTANCE_ID", "KUBERNETES_SERVICE_HOST"));
+            process = builder.start();
             assertTrue(pollUntil(Duration.ofSeconds(90), () -> process.isAlive() && ready()),
                     "the application did not become ready:\n" + output());
             assertTrue(pollUntil(Duration.ofSeconds(60), () -> logctl(this, "status").exitCode() == 0),

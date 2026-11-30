@@ -41,6 +41,24 @@ class InstanceNameTest {
                 resolve(Map.of("KUBERNETES_SERVICE_HOST", "10.0.0.1", "HOSTNAME", "orders-7d9f6c5b8-x2lqp"), Map.of()));
     }
 
+    /** A Windows container sets COMPUTERNAME, not HOSTNAME. */
+    @Test
+    void kubernetesOnWindows_givesThePodNameFromComputerName() {
+        assertEquals(Optional.of(new InstanceName("orders-win-5f7c9", InstanceName.KUBERNETES)),
+                resolve(Map.of("KUBERNETES_SERVICE_HOST", "10.0.0.1", "COMPUTERNAME", "orders-win-5f7c9"), Map.of()));
+    }
+
+    @Test
+    void hostnameWinsOverComputerName() {
+        assertEquals("pod-1", resolve(Map.of("KUBERNETES_SERVICE_HOST", "10.0.0.1", "HOSTNAME", "pod-1",
+                "COMPUTERNAME", "other"), Map.of()).orElseThrow().name());
+    }
+
+    @Test
+    void computerNameOutsideKubernetes_isNotAName() {
+        assertEquals(Optional.empty(), resolve(Map.of("COMPUTERNAME", "DESKTOP-1"), Map.of()));
+    }
+
     @Test
     void hostnameOutsideKubernetes_isNotAName() {
         assertEquals(Optional.empty(), resolve(Map.of("HOSTNAME", "build-box"), Map.of()));
@@ -84,6 +102,12 @@ class InstanceNameTest {
     @Test
     void spacesAndControlCharacters_becomeUnderscores() {
         assertEquals("my_node_a_b", InstanceName.display(" my node\ta\u0007b "));
+    }
+
+    /** Characters that look like a space, or are invisible, would make the token misleading. */
+    @Test
+    void noBreakSpacesAndFormatCharacters_becomeUnderscores() {
+        assertEquals("a_b_c_d_e_f", InstanceName.display("a\u00A0b\u2007c\u202Fd\u200Be\u202Ef"));
     }
 
     @Test
