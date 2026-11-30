@@ -156,6 +156,11 @@ python3 -m venv .venv-docs
 .venv-docs/bin/mkdocs build --strict # what CI runs: fails on broken links
 ```
 
+A venv belongs to the Python that made it. After an OS upgrade moves `python3` to a new version,
+`.venv-docs/bin/mkdocs` fails with `ModuleNotFoundError: No module named 'mkdocs'`: delete the
+venv (`rm -rf .venv-docs`) and run the first two commands again. The pinned versions keep the site
+the same as CI's, which builds on Python 3.12.
+
 Run `OFFLINE=true .venv-docs/bin/mkdocs build` before `mvn package` to get the copy the release
 zip ships: the next `logaperture-dist` build puts `site/` into the zip's `docs/` folder. Without
 `site/`, the zip still builds, with a `docs/README.md` pointing at the website.
