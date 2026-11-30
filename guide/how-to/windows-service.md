@@ -49,8 +49,8 @@ Attach to which? (a number from the list, or a PID; Enter to cancel)
 >
 
 F:\wildfly-dev\logaperture\bin>logctl attach 4484
-LogAperture 1.1.0-SNAPSHOT is active in PID 4484 (JBoss LogManager 2.1.18.Final).
-  Agent jar: C:\Users\<you>\.logaperture\agent\logaperture-agent-1.1.0-SNAPSHOT-2857a059712b.jar (the agent jar carried inside this logctl)
+LogAperture 1.1.0-alpha.1 is active in PID 4484 (JBoss LogManager 2.1.18.Final).
+  Agent jar: C:\Users\<you>\.logaperture\agent\logaperture-agent-1.1.0-alpha.1-2857a059712b.jar (the agent jar carried inside this logctl)
   This lasts until PID 4484 stops. To keep it, add -javaagent:<agent jar> to its launch line.
 
 F:\wildfly-dev\logaperture\bin>logctl status --pid 4484

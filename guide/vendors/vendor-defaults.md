@@ -119,7 +119,7 @@ and rebuild. It then applies wherever the application runs, with no property, vo
 Everything above holds for it, and it is named by where it is bundled:
 
 ```
-[logaperture] LogAperture 1.1.0-SNAPSHOT active (Quarkus extension): vendor defaults bundled:META-INF/logaperture/vendor-defaults.yaml (1 logger)
+[logaperture] LogAperture 1.1.0-alpha.1 active (Quarkus extension): vendor defaults bundled:META-INF/logaperture/vendor-defaults.yaml (1 logger)
 ```
 
 - **A mistake stops the build.** The extension checks the file when the application is built, and

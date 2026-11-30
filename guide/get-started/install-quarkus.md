@@ -90,13 +90,13 @@ The application's output has one line from LogAperture, before Quarkus's own ban
 extension it says `Quarkus extension`; with the agent, `Quarkus`:
 
 ```
-[logaperture] LogAperture 1.1.0-SNAPSHOT active (Quarkus extension)
+[logaperture] LogAperture 1.1.0-alpha.1 active (Quarkus extension)
 ```
 
 Then run `logctl env`:
 
 ```
-LogAperture extension  1.1.0-SNAPSHOT  (logctl 1.1.0-SNAPSHOT)
+LogAperture extension  1.1.0-alpha.1  (logctl 1.1.0-alpha.1)
 Java                   21.0.12  Eclipse Adoptium
 OS                     Linux 7.2.10-200.fc44.x86_64  amd64
 Logging backend        JBoss LogManager 3.2.2.Final
@@ -257,7 +257,7 @@ If the application has the extension and is also started with the agent, the age
 extension starts nothing. This holds for an agent from 1.0 too. The application's output says so:
 
 ```
-[logaperture] LogAperture 1.1.0-SNAPSHOT active (Quarkus)
+[logaperture] LogAperture 1.1.0-alpha.1 active (Quarkus)
 [logaperture] The LogAperture agent is running in this JVM; the Quarkus extension starts nothing.
 ```
 
