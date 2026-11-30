@@ -2414,10 +2414,10 @@ LogAperture's state at a writable place: <code>-Dlogaperture.home=/tmp/logapertu
 <h2 id="check-it-works">Check it works<a class="headerlink" href="#check-it-works" title="Permanent link">&para;</a></h2>
 <p>The application's output has one line from LogAperture, before Quarkus's own banner. With the
 extension it says <code>Quarkus extension</code>; with the agent, <code>Quarkus</code>:</p>
-<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-SNAPSHOT active (Quarkus extension)
+<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.1 active (Quarkus extension)
 </code></pre></div>
 <p>Then run <code>logctl env</code>:</p>
-<div class="highlight"><pre><span></span><code>LogAperture extension  1.1.0-SNAPSHOT  (logctl 1.1.0-SNAPSHOT)
+<div class="highlight"><pre><span></span><code>LogAperture extension  1.1.0-alpha.1  (logctl 1.1.0-alpha.1)
 Java                   21.0.12  Eclipse Adoptium
 OS                     Linux 7.2.10-200.fc44.x86_64  amd64
 Logging backend        JBoss LogManager 3.2.2.Final
@@ -2539,7 +2539,7 @@ needs neither.</p>
 <h2 id="agent-and-extension-together">Agent and extension together<a class="headerlink" href="#agent-and-extension-together" title="Permanent link">&para;</a></h2>
 <p>If the application has the extension and is also started with the agent, the agent runs and the
 extension starts nothing. This holds for an agent from 1.0 too. The application's output says so:</p>
-<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-SNAPSHOT active (Quarkus)
+<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.1 active (Quarkus)
 [logaperture] The LogAperture agent is running in this JVM; the Quarkus extension starts nothing.
 </code></pre></div>
 <p>Remove one of them.</p>
