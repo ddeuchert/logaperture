@@ -7,6 +7,13 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ## [Unreleased]
 
+## [1.1.0-alpha.1] — 2026-11-30
+
+The first build of 1.1.0 to try. It adds Log4j 2 (2.20 and later: a plain JVM, a Spring Boot fat jar,
+a Tomcat webapp and a WildFly deployment with its own `log4j-core`), Quarkus (the extension and JVM mode
+with `-javaagent`), plain-JVM `java.util.logging`, and `logctl attach` for a JVM started without the
+agent. Pre-release: not for production.
+
 ### Added
 
 - **Which instance `logctl` is talking to.** In a clustered application, `logctl status` opens with the
@@ -736,7 +743,8 @@ store's on-disk format may still change between builds without a migration path.
   `/subsystem=logging` reconfiguration
   ([#31](https://github.com/ddeuchert/logaperture/issues/31)).
 
-[Unreleased]: https://github.com/ddeuchert/logaperture/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/ddeuchert/logaperture/compare/v1.1.0-alpha.1...HEAD
+[1.1.0-alpha.1]: https://github.com/ddeuchert/logaperture/releases/tag/v1.1.0-alpha.1
 [1.0.0]: https://github.com/ddeuchert/logaperture/releases/tag/v1.0.0
 [1.0.0-beta.4]: https://github.com/ddeuchert/logaperture/releases/tag/v1.0.0-beta.4
 [1.0.0-beta.3]: https://github.com/ddeuchert/logaperture/releases/tag/v1.0.0-beta.3

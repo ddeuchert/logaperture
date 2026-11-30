@@ -539,8 +539,8 @@ reports `agent` for it. From the extension on Quarkus:
 
 ```json
 {
-  "agentVersion": "1.1.0-SNAPSHOT",
-  "cliVersion": "1.1.0-SNAPSHOT",
+  "agentVersion": "1.1.0-alpha.1",
+  "cliVersion": "1.1.0-alpha.1",
   "javaVersion": "21.0.12",
   "javaVendor": "Eclipse Adoptium",
   "osName": "Linux",
@@ -569,8 +569,8 @@ Kubernetes pod:
 
 ```json
 {
-  "agentVersion": "1.1.0-SNAPSHOT",
-  "cliVersion": "1.1.0-SNAPSHOT",
+  "agentVersion": "1.1.0-alpha.1",
+  "cliVersion": "1.1.0-alpha.1",
   "javaVersion": "21.0.12",
   "javaVendor": "Eclipse Adoptium",
   "osName": "Linux",
