@@ -1,7 +1,9 @@
 # Spike — State Configuration Service
 
 Status: **in progress.** Questions 4 (round trip), 5 (TLS and token) and 6 (SCS unreachable) are
-answered as far as one machine allows. Question 8 (OpAMP) is answered. Questions 1–3, 7 and 9 are open.
+answered as far as one machine allows. Question 8 (OpAMP) is answered, and question 9 (sharing the
+client with the Quarkus extension) is answered from the code. Question 3 is partly answered: the
+images are checked, the platforms are not. Questions 1, 2 and 7 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
 (no outbound connections, to be amended with the SCS spec and code, not by this spike), §9.10 (the
@@ -43,15 +45,102 @@ Numbered as in the issue, which has the full wording.
 |---|---|---|
 | 1 | Connecting out from an App Service Environment instance | Open; needs Azure |
 | 2 | Connecting out from an AKS pod, including under a NetworkPolicy | Open; needs Azure |
-| 3 | `java.net.http` availability; long-poll or WebSocket | Open; image check is local, platform checks need Azure |
+| 3 | `java.net.http` availability; long-poll or WebSocket | **Partly answered** (2026-11-30): the module is in all nine images checked; long-poll chosen provisionally; timeouts and proxies need Azure |
 | 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | **Answered locally: it works** (2026-11-30); network latency needs Azure |
 | 5 | TLS with a pinned server key and a fleet token | **Mechanism answered locally: it works** (2026-11-30); Kubernetes secrets and App Service settings not tested |
 | 6 | Behaviour when the SCS is unreachable | **Answered locally** (2026-11-30), except taking the fleet state on reconnect (S4) |
 | 7 | Hosting the SCS, and how an operator reaches it | Open; draft locally, confirm on Azure |
 | 8 | OpAMP: adopt the protocol, or borrow its shape? | **Answered: borrow the shape** (agreed 2026-11-30) |
-| 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | Open; code reading |
+| 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | **Answered from the code: yes** (2026-11-30); not run inside Quarkus |
 
 ## Findings
+
+### Question 3. `java.net.http` is in the images checked; long-poll is the provisional choice
+
+#### The module is there
+
+Quarkus's source (3.33.4 and 4.0.1) shows two sources of a default JVM image:
+
+- **The Jib container-image extension** uses `ContainerImages.getDefaultJvmImage`. In 3.33.4 that is
+  `ubi9/openjdk-{17,21,25}-runtime:1.24`, and in 4.0.1 `ubi10/openjdk-{21,25}-runtime:1.24`.
+- **A generated project's `Dockerfile.jvm`** falls back to `ubi8/openjdk-<version>:1.23` in both
+  versions. The template lets other data override that. The resolved value was not checked.
+
+The Microsoft images are an App Service Java image, `azure-app-service/java:21.0.13.1-r261118`, and
+the distroless image of Microsoft's OpenJDK build. The registry does not say which tag App Service
+runs for an app, so check the real one. All nine were pulled on 2026-11-30 and run as containers
+with **no network**. The probe listed the modules, then made an HTTPS request over loopback with a
+pinned elliptic-curve key, as in question 5.
+
+| Image | JDK | `java.net.http` | `jdk.httpserver` | Pinned HTTPS (TLS 1.3) |
+|---|---|---|---|---|
+| `ubi8/openjdk-17:1.23` | 17.0.21.1 | Yes | Yes | Works |
+| `ubi8/openjdk-21:1.23` | 21.0.13.1 | Yes | Yes | Works |
+| `ubi9/openjdk-17-runtime:1.24` | 17.0.21.1 | Yes | Yes | Works |
+| `ubi9/openjdk-21-runtime:1.24` | 21.0.13.1 | Yes | Yes | Works |
+| `ubi9/openjdk-25-runtime:1.24` | 25.0.5.1 | Yes | Yes | Works, without a `jdk.crypto.ec` module |
+| `ubi10/openjdk-21-runtime:1.24` | 21.0.13.1 | Yes | Yes | Works |
+| `ubi10/openjdk-25-runtime:1.24` | 25.0.5.1 | Yes | Yes | Works, without a `jdk.crypto.ec` module |
+| `azure-app-service/java:21.0.13.1-r261118` | 21.0.13.1 | Yes | Yes | Works |
+| `openjdk/jdk:21-distroless` (Microsoft) | 21.0.13.1 | Yes | Yes | Works |
+
+The `ubi*` images are from `registry.access.redhat.com`, and the last two from
+`mcr.microsoft.com`. `java.management`, `jdk.management.agent` and `jdk.attach` were in all nine.
+Creating a WebSocket builder also worked in each, but no WebSocket connection was made. As a
+control, running the probe on this machine's JDK with
+`--limit-modules java.base,java.management` reported the module missing and failed with
+`NoClassDefFoundError`.
+
+**A runtime can still lack it.** A custom `jlink` runtime includes only the modules it was built
+with, and an application started as a module might not load this one (neither was tested). The agent
+should check for it before loading any client code. If it is missing, the agent should say so once,
+let `doctor` report it, and otherwise work normally.
+
+#### What Azure's documentation says about timeouts
+
+Read on 2026-11-30. Links are under "Sources".
+
+- **App Service requests:** an app that doesn't respond in time causes a timeout at about **240
+  seconds on Linux and 230 on Windows**. The page attributes this to Azure Load Balancer's default
+  four-minute idle timeout. It mentions neither WebSockets nor App Service Environments.
+- **Azure Load Balancer:** the default TCP idle timeout is four minutes, and by default it **drops
+  idle flows silently**. TCP resets can be turned on per rule. Load-balancer rules allow 4–100
+  minutes and outbound rules 4–120. The page recommends application-layer keepalives "when the
+  connection is proxied somewhere in the path". Whether a load balancer is in our path, and how it
+  is set up, depends on the environment.
+- **App Service "Web sockets" setting:** the page doesn't say whether it applies to Linux or what
+  its default is.
+- **Always On:** it is off by default, and an app with no **incoming** requests for 20 minutes is
+  then unloaded. Presumably an agent's outgoing polls don't count, so an idle app could be unloaded
+  and its node would disappear. If the SCS runs as an App Service app (question 7), the nodes' polls
+  are incoming requests to it.
+
+Nothing was found for AKS ingress. Search results also included Q&A answers about a WebSocket idle
+setting. They are not official reference documentation and are not relied on here.
+
+For either transport:
+
+- **Use heartbeats in the protocol.** A silently dropped connection looks like the frozen server in
+  question 6: only a time limit of our own reveals it.
+- **Keep each long-poll well under the limit.** About 25–30 seconds is a reasonable starting point,
+  and it should be configurable.
+
+#### Long-poll or WebSocket
+
+**Provisional decision (2026-11-30): start with long-poll.** The Azure checks could still change it.
+
+| | Long-poll | WebSocket |
+|---|---|---|
+| Latency, one command at a time (question 4) | About one network round trip | About the same |
+| Server without dependencies | Yes: the JDK's `jdk.httpserver` | No: a full server must be written and maintained, or added as a dependency |
+| Revoked token (question 5) | Refused from the next request | The server must track and close open connections |
+| Platform timeouts | Each request can finish well inside the limit | One connection must stay open through every proxy; no official limit found |
+| Costs | One command per poll in the prototype, so overlapping commands may wait; each waiting poll holds a thread on `jdk.httpserver` | Heartbeats and reconnects on a long-lived connection |
+
+The long-poll costs look manageable: one response could carry several commands, and an SCS on JDK 21
+or later could use virtual threads. Neither was tried. Keeping the messages independent of the
+transport would let WebSocket be added later if the Azure checks call for it. An SCS on
+`jdk.httpserver` needs `nodelay` set (question 4).
 
 ### Question 4. A full round trip works, with `logctl` unchanged
 
@@ -401,9 +490,87 @@ These are proposals for the prototype and the spec to work out.
 The transport (question 3) and the message encoding stay open. Not adopting OpAMP means protobuf
 isn't required; it doesn't select JSON or any other format.
 
+### Question 9. The agent and the Quarkus extension can share one client
+
+From reading the code, plus a small test of stopping a client. The client was not built into
+LogAperture or run inside Quarkus.
+
+**Both routes already meet in one place.** The agent and the extension publish the control surface
+through `EngineStartup` in `logaperture-startup`, which registers the MBean and then sets the
+`logaperture.version` marker. A client started after that point would:
+
+- work the same for both routes;
+- start only after publication, including when `--wait-for-log-manager` delays it on the agent
+  (#279). The extension publishes after Quarkus has set up logging;
+- run only once per JVM, because `logaperture.delivery` lets only one route own it. If both are
+  present at start-up, the agent wins.
+
+The surface can also be published before any logging context exists
+([`surface-on-bind-failure.md`](../specs/surface-on-bind-failure.md)). The client must treat that as
+"connected, no logging context yet", and must not assume that commands will work.
+
+**Proposed shape:**
+
+- **A module of its own,** used by `logaperture-startup`, with no dependency on the agent or Quarkus.
+  The build already stops `core` and `startup` from depending on the agent, and the new module
+  should have the same rule. `core` should not depend on the new module either, so an embedder of
+  the engine doesn't get network code. The extension shades engine modules into its jar and lists
+  them as `optional` dependencies, so its packaging must include the new one. The module's name must
+  not contain "SCS" (a working name).
+- **Settings passed in as an object.** The agent fills it from its arguments and properties, and the
+  extension from `quarkus.logaperture.*`. **The token must not follow the extension's usual path:**
+  `applyAsSystemProperties` copies settings into `-Dlogaperture.*` system properties, which other
+  code in the JVM and anyone allowed to attach can read. Pass the token file's path, or give the
+  value directly to the client.
+- **Commands go through the same control surface as `logctl`'s,** so they reach the same policy
+  checks. **Naming the operator needs a change in the shared engine.** Today the principal and
+  `source=jmx` are fixed when services are created, so one call cannot carry its own. The audit
+  finding in question 4 therefore needs a per-call identity, for both routes.
+
+**The extension also has to stop the client.** Quarkus dev mode runs the extension's stop and start
+on each reload in one JVM, whereas the agent normally runs until the JVM exits. The client should be
+stopped **first**, before `withdrawControlSurface`, so that no command arrives while the engine is
+shutting down. Like the other steps, a failure must not prevent the rest. The goodbye message to the
+SCS needs a short time limit, so shutdown never waits on the network.
+
+**It can be stopped cleanly on JDK 17**, where `HttpClient` has no `close()` or `shutdownNow()`
+(JDK 21 has both). The test loaded a client in a new class loader five times, each with a long-poll
+request waiting, over plain HTTP:
+
+| JDK | Left running: loaders freed, threads, open connections (after 15 s) | Stopped: the same (after 2 s) |
+|---|---|---|
+| 17 | 0 of 5, 24, 5 | 5 of 5, 0, 0 |
+| 21 | 0 of 5, 23, 5 | 5 of 5, 0, 0 |
+| 25 | 0 of 5, 24, 5 | 5 of 5, 0, 0 |
+
+Stopping it means: signal and interrupt its thread, cancel the waiting request, shut down its
+executor, and drop the reference to the `HttpClient`. All connections had closed by the first check
+after the fifth reload. 5–7 client threads remained then, and were gone within 2 seconds with
+garbage collection requested. The client must supply its own executor, use daemon threads, and not
+keep the application's class loader as its threads' context class loader. The test set it to `null`.
+If it isn't stopped, **every reload leaks threads, a connection and a class loader**, and a real
+client could keep answering commands for an engine that has stopped.
+
+**Decided (2026-11-30): in Quarkus dev and test mode the client stays off unless it is turned on
+explicitly for that mode.** A developer's machine must not join a real fleet just because it shares
+the application's configuration. The spec chooses the setting.
+
+For the spec to settle:
+
+- Whether a reload keeps the node's id. If each start creates a new one, the goodbye message keeps
+  the old one from lingering until it expires.
+
+Native image is not a factor, because the extension doesn't support it.
+
 ## Not established
 
-- Questions 1–3, 7 and 9.
+- Questions 1, 2 and 7.
+- **From question 3:** real timeouts and proxies in an App Service Environment and on AKS, including
+  WebSocket idle limits; the image App Service runs for the real app; the app's actual image if it
+  is not one of those tested; custom `jlink` runtimes and applications started as modules; a
+  WebSocket connection in the images; several commands in one poll; many waiting polls.
+- **From question 9:** the client inside a real Quarkus application, in production or through a
+  dev-mode reload; stopping it over TLS or WebSocket, or in the middle of a command; packaging.
 - **From question 4:** real network latency, proxies and idle timeouts; fan-out to more than seven
   nodes; several operators or commands at once; WildFly, Quarkus and Log4j 2 nodes; Windows; the
   prototype on any JDK but 21; a result of realistic size (the test app has very few loggers);
@@ -437,7 +604,13 @@ directory. They are not committed.
 - **Up to seven registered nodes** for the behaviour checks, plus one that was refused. The latency
   runs had ten, with one or three targeted at a time.
 
-Questions 5 and 6 reused that setup. The relay and nodes ran on Temurin 21.0.12, with the client as
+Question 3 used a single-class probe, compiled for Java 17 and mounted read-only into each image
+with Podman 6.2.1 and `--network none`. Question 9 used a small client and harness on Temurin
+17.0.20, 21.0.12 and 25.0.4. Manifest digests of the images, in the order of the table in question 3
+(first 12 hex digits): `a891115ec40d`, `72cab60d310a`, `7e54d9a7aba1`, `d79bcd0b2c52`,
+`5d4dfb7d58e0`, `f6bbd27d73c4`, `3f1186e2a371`, `f5f06473969f`, `725846831f2a`.
+
+Questions 5 and 6 reused question 4's setup. The relay and nodes ran on Temurin 21.0.12, with the client as
 a second `-javaagent`. Only the `java.util.logging` checks also used JDK 17 and 25. Keys and tokens
 were generated for the test and used only on loopback. Two script faults affected question 6, and
 its results here come from reruns:
@@ -461,3 +634,13 @@ For question 8, read on 2026-11-30:
 - Maven Central metadata for `io.opentelemetry.contrib:opentelemetry-opamp-client`.
 - The [OpenTelemetry community README](https://github.com/open-telemetry/community) (meeting
   schedule).
+
+For question 3, read on 2026-11-30:
+
+- Quarkus [3.33.4](https://github.com/quarkusio/quarkus/tree/3.33.4) and
+  [4.0.1](https://github.com/quarkusio/quarkus/tree/4.0.1): `ContainerImages.java`,
+  `JibProcessor.java` and the `tooling/dockerfiles` codestart.
+- [Web request times out in App Service](https://learn.microsoft.com/en-us/troubleshoot/azure/app-service/web-request-times-out-app-service),
+  [Load Balancer TCP reset and idle timeout](https://learn.microsoft.com/azure/load-balancer/load-balancer-tcp-reset)
+  and [Configure an App Service app](https://learn.microsoft.com/en-us/azure/app-service/configure-common).
+- The public tag lists and images at `registry.access.redhat.com` and `mcr.microsoft.com`.
