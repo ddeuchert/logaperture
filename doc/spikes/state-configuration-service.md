@@ -5,7 +5,8 @@ answered as far as one machine allows. Questions 8 (OpAMP) and 9 (sharing the cl
 Quarkus extension) are answered, and question 9's prototype was run inside Quarkus. The rules for
 managed nodes and fleet state (S4 and S6) are agreed and prototyped, including two additions to #12
 from the Quarkus run (the first is not built). Question 3 is partly answered: the images are checked, the platforms are
-not. Questions 1, 2 and 7 are open.
+not. Question 7 (hosting) is agreed (Q7.1–Q7.8), based on documentation. It is not checked on Azure.
+Questions 1 and 2 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
 (no outbound connections, to be amended with the SCS spec and code, not by this spike), §9.10 (the
@@ -72,7 +73,7 @@ Numbered as in the issue, which has the full wording.
 | 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | **Answered locally: it works** (2026-11-30); network latency needs Azure |
 | 5 | TLS with a pinned server key and a fleet token | **Mechanism answered locally: it works** (2026-11-30); Kubernetes secrets and App Service settings not tested |
 | 6 | Behaviour when the SCS is unreachable | **Answered locally** (2026-11-30), except taking the fleet state on reconnect (S4) |
-| 7 | Hosting the SCS, and how an operator reaches it | Open; draft locally, confirm on Azure |
+| 7 | Hosting the SCS, and how an operator reaches it | **Agreed from documentation** (Q7.1–Q7.8, 2026-12-01); nothing run on Azure |
 | 8 | OpAMP: adopt the protocol, or borrow its shape? | **Answered: borrow the shape** (agreed 2026-11-30) |
 | 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | **Answered: yes** (2026-11-30); run in Quarkus, in production, dev and test mode |
 
@@ -432,6 +433,194 @@ For the spec:
   for managed nodes. Changes made meanwhile must be
   reconciled with the fleet state on reconnect. The prototype has no fleet state, so this part of S4
   was not tested.
+
+### Question 7. Where the SCS runs, and how an operator reaches it
+
+**Status: the maintainer agreed to Q7.1–Q7.8 on 2026-12-01. Nothing was run on Azure.** The Azure
+checks could still change them. The
+platform facts come from Microsoft's and Kubernetes' documentation, read on 2026-12-01 (links under
+"Sources"). One small local check is described under Q7.4.
+
+#### What a host must provide
+
+| Need | Why |
+|---|---|
+| **TLS goes all the way to the SCS** | Agents pin the SCS's own key (S2). If a proxy ends TLS, agents see the proxy's key instead. |
+| **At most one running SCS for each set of stored state** | #8. Two with different states could switch nodes back and forth. |
+| **Durable storage with a lock that works** | #4 and #8. This is the only lasting copy of the fleet state (S6.2). |
+| **A stable private address** | It is fixed in each node's start-up options (S6). |
+| **A shell as the SCS's own account, or root, with a JDK to run `logctl`** | `logctl` attaches locally (§9.8), once, not on each node. |
+
+Short outages are acceptable: nodes keep their settings (#5). **So the SCS needs to be safe more than
+highly available. The first release should run one SCS, with no standby.**
+
+#### How the options compare
+
+| Option | TLS to the SCS | Only one running | Storage and lock | Operator access | Verdict |
+|---|---|---|---|---|---|
+| **Linux VM** in the virtual network | Yes, if nothing in between ends TLS | One service; a second on the same VM is stopped by the lock | Managed disk with a local file system | SSH, for example through Azure Bastion, which needs no public IP | **Supported. Simplest for the App Service Environment.** |
+| **AKS, StatefulSet with an Azure Disk** | Yes, with a `Service` and no TLS-ending ingress or service mesh | One replica; see the limits below | Azure Disk, attached to one node at a time | `kubectl exec` | **Supported. Simplest for AKS.** |
+| AKS with Azure Files | As above | No protection from the storage | Shared between nodes; see below | `kubectl exec` | **Not supported** |
+| App Service app, including in an App Service Environment | **No.** Clients' TLS connections go to the front ends | **No guarantee,** see below | `/home` is shared across instances by default on Linux containers | `az webapp exec` (preview) or the portal | **Not supported under S2 and #8** |
+| Azure Container Apps | HTTP ingress ends TLS. For TCP ingress, the pages read do not say. | **No.** By default, the old revision stays active until the new one is ready | The persistent option is Azure Files (SMB or NFS) | `az containerapp exec` | **Not supported** |
+| Azure Container Instances | Not reviewed | Not reviewed | Not reviewed | Not reviewed | Not considered for now |
+
+This differs from the issue in two ways. It suggested an AKS **Deployment**, but a StatefulSet is
+safer. It also suggested an App Service app for the App Service Environment, but a VM is needed, or an
+SCS on AKS that the environment can reach. A custom container on App Service has the same front end.
+
+#### The facts that decide it
+
+- **App Service and TLS.** Clients connect to the front ends over TLS. The link from the front end to
+  the worker is a **separate** connection. The "end-to-end TLS" setting encrypts that second
+  connection. It does **not** give the client a TLS connection straight to the app. Agents could pin
+  the front end's key instead, but they would then trust the platform's endpoint, not the SCS's key,
+  and a certificate renewal could change that key. This would weaken S2, and the points below would
+  still apply.
+- **App Service and a single instance.** `WEBSITE_DISABLE_OVERLAPPED_RECYCLING=1` affects only worker
+  recycling on one VM instance. Microsoft says that it does **not** guarantee a single instance
+  during scaling or platform maintenance.
+- **Azure Files and locks.** Microsoft's table says that SMB shares do **not** support advisory
+  byte-range locks but do support mandatory ones. NFS shares are the other way round. Microsoft's AKS
+  examples for SMB mount the share with **`nobrl`**, which stops lock requests from reaching the
+  server. **A lock could then succeed on two nodes at once and protect nothing,** although this has
+  not been tried. NFS locks might work, but they depend on the network and lease recovery. Azure Disk
+  is a simpler choice for the first release.
+- **AKS, Deployment or StatefulSet.** A Deployment's default rolling update can run both versions at
+  once. `Recreate` stops the old pods first, but only for upgrades. If a pod is deleted by hand, its
+  replacement starts at once, even while the old one is still stopping. For an "at most one" guarantee,
+  Kubernetes points to a StatefulSet. It is not absolute: **force-deleting a pod can leave two
+  running.**
+- **Azure Disk access.** `ReadWriteOnce` limits the disk to one **node**, not one pod, so two pods on
+  the same node could both use it. Our file lock should stop the second one. `ReadWriteOncePod` limits
+  it to one pod. It has been stable since Kubernetes 1.29, for CSI volumes, but the AKS pages read do
+  not mention it, so it must be tested.
+- **If an AKS node fails,** a StatefulSet pod can stay in `Terminating` until the node comes back, its
+  `Node` object is deleted, or an operator steps in. Once they have **confirmed that the node is
+  off**, they can mark it `out-of-service`, so that the pod and its disk can move. Kubernetes can also
+  **force-detach** the disk if a pod's deletion has not finished after 6 minutes and the node is
+  unhealthy at that point. The old process may still be running then, and neither a file lock nor
+  Azure Disk would stop it from **answering nodes from memory** (reasoned, not tested). Q7.5 covers
+  this.
+- **Availability zones.** From Kubernetes 1.29, AKS's built-in storage classes use zone-redundant
+  disks in multi-zone clusters, except Premium SSD v2. A locally redundant disk does not protect
+  against losing its zone.
+- **Network.** An AKS internal load balancer gives the SCS a private address. It can be reached from
+  the same virtual network or a peered one, so ASE nodes could use it if routing and rules allow. Its
+  idle timeout is another reason for 25–30 s polls (question 3).
+
+#### Decisions (agreed)
+
+**Q7.1. Support two hosts in the first release: a Linux VM and an AKS StatefulSet with an Azure Disk.**
+Both use the same program, stored format and commands. Neither is preferred (#18). Choose whichever
+one the nodes can reach. One SCS can serve both platforms, if their networks connect. *Alternative:*
+also support App Service, which would mean weakening S2 and #8.
+
+**Q7.2. TLS must end at the SCS itself, with no ingress, gateway, service mesh or other proxy ending
+it.** Agents can use a certificate that is self-signed or has a different host name, because they
+check the pinned key (question 5). **Back up the SCS's private key, and give nodes a spare key's pin
+from the start.** Keep the spare key somewhere else. Otherwise, if the SCS loses its key, every node
+needs new start-up options and a restart.
+
+**Q7.3. On AKS, use a StatefulSet with one replica, an Azure Disk and `ReadWriteOncePod`** (if the
+cluster supports it; otherwise `ReadWriteOnce`). Set the volume's reclaim policy to `Retain`, so that
+deleting the claim does not delete the disk. Never scale above one replica, and never force-delete the
+pod until its node is confirmed to be off. Use a `ClusterIP` service inside the cluster, or an
+internal load balancer for nodes outside it. *Alternative:* a Deployment with `Recreate`, which is
+more familiar but gives less protection when a pod is deleted by hand.
+
+**Q7.4. Refuse to use known network file systems** (such as `cifs`, `smb3`, `nfs` and `nfs4`), with a
+clear error. A lock test within one SCS cannot show whether the lock works between nodes. Java can
+report the type: `Files.getFileStore(path).type()` gave `ext4`, `tmpfs` and `proc` on JDK 17, 21 and
+25. **It was not checked on a network mount.** The spec must decide how to handle types that it does
+not know, such as FUSE. *Alternative:* a warning, which is easy to miss.
+
+**Q7.5. An SCS that can no longer use its storage stops answering nodes.** At startup it takes the
+lock, and then saves a random owner id. Before each save, and regularly in between, it checks that id
+and makes a small durable write. If either fails, or is too slow, it stops answering nodes, which keep
+their settings (#5). This is meant to **limit** how long an old SCS keeps answering after its disk is
+detached. A read alone is not enough, because it may come from memory. **It is not a second lock:**
+checking an id and then saving is not one atomic step, so it does not make shared storage safe. There
+is still a gap until the next check. If storage calls can hang, the time limit must be checked on a
+separate thread. *Alternative:* rely only on the lock and Kubernetes, which leaves the case above
+uncovered.
+
+**Q7.6. Start in a maintenance state instead of refusing to start, so the SCS can be repaired. This
+changed #16.** The earlier rule was safe, but hard to use on AKS. If the process exits, the pod keeps
+restarting, so `kubectl exec` and `logctl` have nothing stable to connect to. First-time setup has the
+same problem. Now, if storage is not set up, or the fleet list is missing or does not match the
+state files, the SCS starts **without answering nodes**. It allows only local `logctl` commands that
+show the problem, set up storage, or restore or repair state. Nodes see an outage and keep their
+settings.
+
+- **It never sets up storage by itself.** That would hide the loss of a volume. An operator must ask
+  for setup, after seeing a warning about what an empty SCS means for nodes that still hold settings.
+- **It still exits** if another SCS holds the lock, or if the file system is refused (Q7.4).
+- **It can also be asked to start this way,** to see what an outside restore, such as a disk snapshot,
+  would change **before** any node follows it. This helps with #8's trade-off, but only if the
+  operator remembers to do it. It has to be turned on before the restored SCS starts.
+- **On AKS, do not let a health check restart it in this state.** The liveness check should pass, so
+  the pod stays up, and the readiness check should fail. One unavailable fleet (#8) must not fail
+  either check, because the other fleets still need the SCS.
+
+*Alternative:* keep refusing to start, and use a separate repair pod. With `ReadWriteOncePod`, the SCS
+must first be scaled to zero.
+
+**Q7.7. Operators reach the SCS host, not the nodes.**
+
+| | VM | AKS |
+|---|---|---|
+| How | SSH, then run `logctl` as the SCS's account, for example with `sudo -u` | `kubectl exec` into the pod, where `logctl` runs as the container's user |
+| Who can control **every fleet** on it | Anyone who can become the SCS's account or root | Anyone with `pods/exec` on it, or who can otherwise control its pod, node or storage |
+| What it needs | A JDK (`jdk.attach`) | An image with a JDK, `logctl` and a shell, and a writable `/tmp` for attach |
+
+**On AKS, put the SCS in its own namespace with its own access rules.** Otherwise, anyone who can
+`exec` into pods in an application's namespace might also control every fleet (#18). Anyone who can
+create pods in the SCS's namespace may be able to mount its secrets or storage. Kubernetes secrets
+belong to one namespace, so the join token must be copied to each application's namespace, but **the
+SCS's private key must not be**. *Limit:* LogAperture's audit records show the SCS's account, not the
+person (question 4). Azure or Kubernetes logs may show who connected if they are turned on, but not
+always what they ran.
+
+**Q7.8. Ship a Java program with examples, and don't publish a container image yet.** The examples are
+a `systemd` unit, a Dockerfile, and AKS manifests that follow Q7.2–Q7.7. The SCS needs a JDK where
+`logctl` runs, not just a JRE. Publishing an image would also mean keeping its base image patched. That
+can come later. *Alternative:* publish one from the first release.
+
+**Backups.** Back up the state, the fleet list and the private key, and protect the key more strictly
+than the state. Prefer the SCS's own backup and restore commands, because its restore shows what
+would change (#8). Files copied while it runs, or a disk snapshot, might contain changes to one file
+but not another. Such a copy might need repair, or might be valid but out of date. The spec must add a
+**backup** command, because only restore has been described so far.
+
+#### What must be checked on Azure
+
+Use a test environment and a fleet that does not matter. **Do not simulate a node failure in
+production.** These checks also give questions 1–3 somewhere to connect to. "Pass" is what to expect
+if the decision holds.
+
+| # | Check | Pass |
+|---|---|---|
+| **A1** | Where are the ASE, AKS and any VM? Are they in the same virtual network or peered? What do the NSGs, routes, firewall and DNS allow? | Nodes can reach the chosen private address and port |
+| **A2** | From an ASE instance and an AKS pod, get the SCS's certificate with a tool such as `openssl s_client`, and compare its **public key** with the pin | It is the SCS's own key, so nothing in between ended TLS (Q7.2) |
+| **A3** | Poll for at least 30 minutes, with 25–30 s polls, from both platforms. Include quiet periods, and Always On both on and off. | No unexpected disconnects. Always On's effect is known (question 3). |
+| **A4** | AKS version, and whether an Azure Disk claim with `ReadWriteOncePod` binds and a second pod using it is refused | Refused; otherwise use `ReadWriteOnce` (Q7.3) |
+| **A5** | On a `ReadWriteOnce` disk, start a second SCS on the **same node** | The lock stops it |
+| **A6** | Update and delete the pod normally, and drain its node. Log when each SCS starts and stops answering. | Never two at once. Record how long nodes are without an SCS. |
+| **A7** | In a disposable cluster: make a node unreachable while its SCS is still running, then follow the recovery steps. Once Q7.5 is built, repeat with it on. | The old SCS stops answering within the agreed time. Record how long recovery takes and any time both answer. |
+| **A8** | Check the disk's redundancy and zones, its reclaim policy, and `fsync` time | They match the docs and the availability needed |
+| **A9** | On Azure Files mounted over SMB, with and without `nobrl`, and over NFS if it is an option: take the lock from two nodes. Check the file-system type in Java. | Q7.4 refuses each type. The lock results are only evidence, because these are not supported. |
+| **A10** | Who can use `pods/exec`, create pods or read secrets in the planned namespace? Who can use SSH and `sudo` on the VM? What do the platform's logs record? | Only the intended operators have access, and the audit gap is understood |
+| **A11** | Will the cluster's Pod Security rules allow the pod to run as a non-root user, with a writable `/tmp` and a JDK image? Can `logctl` attach? | `logctl` works from `kubectl exec` |
+| **A12** | Once Q7.6 is built: start with storage that is not set up, with the list missing, and after restoring a snapshot | The pod stays up, nodes are not answered, and `logctl` can show and repair the problem |
+
+A1, the cluster version and its Pod Security rules, and A10 need only read access. The rest need a
+test deployment. A2 and A3 can use a small test server. A5–A7 need an SCS, and the current prototype
+is enough for a first run. A7's repeat and A12 need code that does not exist yet.
+
+**The answer that most affects the choice: can the App Service Environment reach the AKS network
+privately?** If so, one SCS on either host could serve both. If not, each side needs its own, or the
+networks must be connected.
 
 ### Question 8. OpAMP: borrow the shape, do not adopt the protocol
 
@@ -964,14 +1153,15 @@ healthy but does not get the intended fleet's settings. These safeguards make th
 A node cannot switch to another fleet within a session. If production and non-production share an
 SCS, they need different fleet names (#18).
 
-**Storage is set up once for each SCS.** An SCS refuses to start if its storage has not been set up.
-Otherwise, if it lost its storage, every fleet would look new, and nodes would remove all their
-fleet settings (#8). The SCS also keeps a durable list of
-the fleets with saved settings, and reports any whose file is missing. The list and the new file must
-be saved so that a crash between the two steps can be detected. Set-up creates an empty list. **The
-SCS refuses to start if the list is missing, or if a state file is not in it.** Deleting a fleet
-removes its file before its list entry. One bad list therefore stops every fleet on a shared SCS, but
-nodes keep their settings meanwhile.
+**Storage is set up once for each SCS, by an operator.** The SCS never sets it up by itself.
+Otherwise, if it lost its storage, every fleet would look new, and nodes would remove all their fleet
+settings (#8). The SCS also keeps a durable list of the fleets with saved settings, and reports any
+whose file is missing. The list and the new file must be saved so that a crash between the two steps
+can be detected. Set-up creates an empty list. Deleting a fleet removes its file before its list
+entry. **If storage is not set up, the list is missing, or a state file is not in the list, the SCS
+starts in a maintenance state and does not answer nodes** (revised and agreed on 2026-12-01, Q7.6).
+Until then, the rule was to refuse to start. One bad list still stops every fleet on a shared SCS,
+but nodes keep their settings meanwhile.
 
 **Because of the join token (S2.1), each SCS is the security boundary.** Anyone with the token can
 join any fleet on that SCS, see its settings (including any text in its rules), pose as a new node,
@@ -1161,7 +1351,8 @@ whatever the SCS sends. **The maintainer agreed to all three on 2026-11-30:**
    older, valid file. Under #8, nodes should follow that file.
 3. **Check the fleet list against the state files at startup (#16).** In the controls, when the list
    was missing or emptied but the state files were still there, the fleet looked new and **the node
-   removed its `DEBUG`**. *Agreed:* refuse to start if the list is missing, or if a state file is
+   removed its `DEBUG`**. *Agreed then (Q7.6 later replaced
+   refusing to start with a maintenance state):* refuse to start if the list is missing, or if a state file is
    not in it. Set-up creates an empty list, and deleting a fleet removes its file before its list
    entry. Both checks worked. Once the list was put back, the node was in sync again.
 
@@ -1200,7 +1391,10 @@ log for each start, and the script now stops unless `DEBUG` is on first. Only th
 
 ## Not established
 
-- Questions 1, 2 and 7.
+- Questions 1 and 2.
+- **From question 7:** everything on Azure (see its checklist). Only Java's file-system type was
+  checked, and only on local file systems. The maintenance state and the owner check were not built.
+  Azure Container Instances was not reviewed properly.
 - **From question 3:** real timeouts and proxies in an App Service Environment and on AKS, including
   WebSocket idle limits; the image App Service runs for the real app; the app's actual image if it
   is not one of those tested; custom `jlink` runtimes and applications started as modules; a
@@ -1315,3 +1509,26 @@ For question 3, read on 2026-11-30:
   [Load Balancer TCP reset and idle timeout](https://learn.microsoft.com/azure/load-balancer/load-balancer-tcp-reset)
   and [Configure an App Service app](https://learn.microsoft.com/en-us/azure/app-service/configure-common).
 - The public tag lists and images at `registry.access.redhat.com` and `mcr.microsoft.com`.
+
+Read on 2026-12-01 for question 7:
+
+- App Service: [TLS](https://learn.microsoft.com/en-us/azure/app-service/overview-tls),
+  [app settings](https://learn.microsoft.com/en-us/azure/app-service/reference-app-settings) and
+  [shell access](https://learn.microsoft.com/en-us/azure/app-service/configure-linux-open-ssh-session)
+- Azure Files: [planning, with the lock table](https://learn.microsoft.com/en-us/azure/storage/files/storage-files-planning),
+  [SMB on Linux (`nobrl`)](https://learn.microsoft.com/en-us/azure/storage/files/storage-how-to-use-files-linux)
+  and [on AKS](https://learn.microsoft.com/en-us/azure/aks/create-volume-azure-files)
+- AKS: [storage concepts](https://learn.microsoft.com/en-us/azure/aks/concepts-storage),
+  [Azure Disk](https://learn.microsoft.com/en-us/azure/aks/azure-csi-disk-storage-provision) and
+  [internal load balancer](https://learn.microsoft.com/en-us/azure/aks/internal-lb)
+- Azure: [disk redundancy](https://learn.microsoft.com/en-us/azure/virtual-machines/disks-redundancy)
+  and [Bastion](https://learn.microsoft.com/en-us/azure/bastion/bastion-overview)
+- Container Apps: [ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview),
+  [revisions](https://learn.microsoft.com/en-us/azure/container-apps/revisions),
+  [storage](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts) and
+  [console](https://learn.microsoft.com/en-us/azure/container-apps/container-console)
+- Kubernetes: [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/),
+  [force-deleting StatefulSet pods](https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/),
+  [node shutdown](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/),
+  [access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) and
+  [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)
