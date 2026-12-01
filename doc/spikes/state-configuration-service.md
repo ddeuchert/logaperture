@@ -1,7 +1,7 @@
 # Spike — State Configuration Service
 
-Status: **in progress.** Questions 4 (round trip, measured locally) and 8 (OpAMP) are answered.
-Questions 1–3, 5–7 and 9 are open.
+Status: **in progress.** Questions 4 (round trip), 5 (TLS and token) and 6 (SCS unreachable) are
+answered as far as one machine allows. Question 8 (OpAMP) is answered. Questions 1–3, 7 and 9 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
 (no outbound connections, to be amended with the SCS spec and code, not by this spike), §9.10 (the
@@ -45,8 +45,8 @@ Numbered as in the issue, which has the full wording.
 | 2 | Connecting out from an AKS pod, including under a NetworkPolicy | Open; needs Azure |
 | 3 | `java.net.http` availability; long-poll or WebSocket | Open; image check is local, platform checks need Azure |
 | 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | **Answered locally: it works** (2026-11-30); network latency needs Azure |
-| 5 | TLS with a pinned server key and a fleet token | Open; mechanism is local, App Service settings need Azure |
-| 6 | Behaviour when the SCS is unreachable | Open; local |
+| 5 | TLS with a pinned server key and a fleet token | **Mechanism answered locally: it works** (2026-11-30); Kubernetes secrets and App Service settings not tested |
+| 6 | Behaviour when the SCS is unreachable | **Answered locally** (2026-11-30), except taking the fleet state on reconnect (S4) |
 | 7 | Hosting the SCS, and how an operator reaches it | Open; draft locally, confirm on Azure |
 | 8 | OpAMP: adopt the protocol, or borrow its shape? | **Answered: borrow the shape** (agreed 2026-11-30) |
 | 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | Open; code reading |
@@ -196,6 +196,126 @@ property, or the client running inside WildFly or Quarkus.
   `logctl`'s do today, so they reach the same policy checks (§9.2). S3's limit on message text is
   not enforced by that and needs its own check.
 
+### Question 5. A pinned server key and a fleet token work with the JDK alone
+
+The question 4 prototype, with TLS on both transports. The client used a custom
+`X509ExtendedTrustManager`, passed to `java.net.http` in an `SSLContext`. It accepts a server only
+if the SHA-256 of its public key (SubjectPublicKeyInfo) is in a configured list. The token went in
+an `Authorization: Bearer` header, on every long-poll request and on the WebSocket handshake. The
+server compared tokens in constant time. Neither side needed a library beyond the JDK. Each case
+was run once.
+
+| Case | Transports | Result |
+|---|---|---|
+| Right key and token; certificate name (`proto.invalid`) doesn't match the address | Both | Connects. A fan-out reached both nodes. `logctl`, unchanged, read the WebSocket node's status through the relay. |
+| Server with a different key | Both | Handshake refused by the client. **No request reached the server's HTTP or WebSocket code, so the token was not sent.** |
+| Wrong token | Both | 401. After the node's token file was corrected, it connected on a later attempt **without a restart**. |
+| Nodes pin two keys; the server restarts with the second | Both | Both reconnect. |
+| Same key in a renewed, already expired certificate | Long-poll | Connects. |
+| Token removed from the server while nodes are connected | Both | Long-poll is refused within about 4 s. **The open WebSocket keeps working and accepted a new command.** |
+
+For the spec:
+
+- **Pin the public key, not the certificate, and allow more than one pin.** Renewing a certificate
+  with the same key then needs no change on the nodes. To change keys, first give every node both
+  pins, then move the server.
+- **The pin replaces the CA, host name and expiry checks.** The prototype makes none of those
+  checks. Expiry therefore cannot retire a lost key: its pin must be removed from every node. The
+  spec should state this choice.
+- **Revoking a token must also close connections that used it.** A WebSocket is authenticated only
+  at its handshake. The server needs to link each connection to its token and close it when that
+  token is revoked.
+- **Read the token from a file, again at each connection attempt.** That is what allowed the fix
+  without a restart. Let the server accept two tokens during a change. Its file format allows that,
+  but a run with two tokens at once was not done. A process's environment variables cannot be
+  changed from outside, so a new token supplied that way needs a restart.
+- **Never accept the token as an agent argument or `-D` property.** On the Linux test machine
+  `/proc/<pid>/cmdline` was readable by every user (mode 444), and `/proc/<pid>/environ` only by its
+  owner (mode 400). With the token in a file, it was not on the node's command line or in any
+  prototype log. App Service settings reach an app as environment variables, so that source is
+  still needed.
+- **A fleet token proves membership, not which node is calling** (S2.1). From reading the prototype:
+  a token holder can register any id, and one that knows another node's id can poll or reply as that
+  node over long-poll. A random secret issued at registration and tied to the id would protect an
+  existing session. It wouldn't stop a token holder from joining as a new node under a chosen name.
+  That needs an identity per node, such as the client certificates S2.1 leaves for later.
+
+**TLS did not start `java.util.logging` either.** This repeats question 4's side check with HTTPS.
+On Temurin 17.0.20, 21.0.12 and 25.0.4, no `java.util.logging` class loaded for an accepted or a
+refused handshake. The JDK's security event helper (`jdk.internal.event.EventHelper`) did load. The
+limits are the same, except that TLS is now covered: a successful WebSocket connection, and a client
+inside WildFly or Quarkus, were not checked.
+
+### Question 6. With the SCS unreachable, nodes carry on and reconnect
+
+The client was now a second `-javaagent`, so its effect on start-up could be measured. It works on
+daemon threads and waits for LogAperture's `logaperture.version` marker before it touches JMX. It
+retries after a random delay of up to 250 ms, doubling to a cap of 4 s. A refused token or key adds
+half the cap (2 s). The long-poll hold and the WebSocket heartbeat were both 3 s. These times are
+short to keep the tests quick and are not proposals.
+
+**Start-up does not wait.** Time from JVM start to `main()`, 10 interleaved runs each, with the
+LogAperture agent always loaded:
+
+| Client | Median | Range |
+|---|---|---|
+| None | 1003 ms | 981–1037 ms |
+| Port refuses connections (long-poll) | 1034 ms | 991–1061 ms |
+| Server frozen: the port is open but nothing answers (long-poll) | 1028 ms | 997–1063 ms |
+| The same (WebSocket) | 1020 ms | 988–1059 ms |
+
+The client's medians were 17–31 ms higher, with overlapping ranges. A frozen server did not slow
+start-up compared with a refused connection, where a blocking client would have waited for its
+5-second timeout. Every JVM also exited normally when `main()` returned. Host name lookups were not
+tested, because every address was an IP address.
+
+| Case | Result |
+|---|---|
+| Six nodes start before the server | All six connected 0.3–3.2 s after it was ready. |
+| Server killed with `kill -9`, back about 18 s later | All six reconnected 1.1–2.9 s after it was ready, with the same ids. |
+| Server frozen for 15 s (`SIGSTOP`) | Long-poll noticed after about 4 s and WebSocket after about 8 s, less than its limit of three missed heartbeats (9 s) because some of that time had passed before the freeze. Both were back within 50 ms of the server resuming, and a fan-out then reached both. |
+| Nodes frozen for 13 s | The server dropped both after about 9 s. Both registered again within 0.2 s of resuming. |
+| A `for 12s` override, with the server killed just after it was set | **It was still reverted.** Both nodes reverted it within 15 ms of a node with no client. The revert came about 15 s after the stated expiry, because the agent checks for expired overrides every 30 s. |
+
+The random delays spread out the reconnections, but six nodes don't show how a large fleet behaves.
+The fast return after the freeze was partly luck: a retry can be up to one delay away.
+
+**Nothing looped through logging.** For about 11 s the client retried against a refused port, with
+the cap lowered to 200 ms, Logback at `TRACE` and `java.util.logging` at `ALL`:
+
+| Run | Connection attempts (last sample, at about 10 s) | HTTP client or TLS log lines |
+|---|---|---|
+| No client | – | 0 |
+| Long-poll / WebSocket | 101 / 87 | **0 / 0** |
+| The same, with `-Djdk.httpclient.HttpClient.log=all` | 91 / 95 | 2,906 / 3,081 |
+
+- The client writes directly to stderr, and only when its state changes: one line in each run
+  despite about 90–100 attempts. The thread count stayed at 13 in the first and last samples.
+- **Turning on the JDK's HTTP client logging sends its output to the application's logging.** Total
+  log output rose from 335 lines to more than 13,000. It did not loop, since logging doesn't cause
+  more connection attempts. The property applies to the whole JVM, so an operator debugging the
+  application's own HTTP calls would get the agent's too. The spec should document this, or
+  `doctor` could report it. Avoiding it would take a client other than `java.net.http`.
+- With the property set, the HTTP client does use `java.util.logging`, so the start-up checks in
+  questions 4 and 5 don't cover that case. The client must not connect before the application's
+  logging is ready.
+
+For the spec:
+
+- **Both sides need their own time limits.** An open connection is not proof of life: the frozen
+  server's sockets stayed open. Clients also need a limit on each request, send and connection
+  attempt.
+- **Dropping a node must also close its connection.** From reading the prototype: it removes the
+  node from its list but leaves the WebSocket open, and a later heartbeat doesn't add the node back.
+  If the client had not noticed the break, it would think it was connected while the server ignored
+  it. In the test, both sides noticed, so this did not happen.
+- **Keep retrying after a refused token or key, but more slowly.** Stopping would mean restarting
+  every node after a mistake is fixed.
+- **Say how long an outage can hide changes.** Nodes keep their overrides while disconnected, and
+  timed overrides still revert. `logctl` on the node still works. Changes made meanwhile must be
+  reconciled with the fleet state on reconnect. The prototype has no fleet state, so this part of S4
+  was not tested.
+
 ### Question 8. OpAMP: borrow the shape, do not adopt the protocol
 
 OpAMP (Open Agent Management Protocol) is OpenTelemetry's protocol for managing a fleet of agents
@@ -283,12 +403,18 @@ isn't required; it doesn't select JSON or any other format.
 
 ## Not established
 
-- Questions 1–3, 5–7 and 9.
-- **From question 4:** real network latency, proxies and idle timeouts; TLS or tokens (question 5);
-  agents reconnecting or the SCS restarting (question 6); a network partition, as opposed to a
-  killed process; fan-out to more than seven nodes; several operators or commands at once; WildFly, Quarkus
-  and Log4j 2 nodes; Windows; the prototype on any JDK but 21; a result of realistic size (the test
-  app has very few loggers); relaying a policy refusal.
+- Questions 1–3, 7 and 9.
+- **From question 4:** real network latency, proxies and idle timeouts; fan-out to more than seven
+  nodes; several operators or commands at once; WildFly, Quarkus and Log4j 2 nodes; Windows; the
+  prototype on any JDK but 21; a result of realistic size (the test app has very few loggers);
+  relaying a policy refusal.
+- **From question 5:** tokens from a real Kubernetes secret or App Service setting; a proxy that
+  ends TLS, which would present its own key and so fail the pin (reasoned, not run); client
+  certificates; signed commands (S2); latency over TLS; two tokens accepted at once.
+- **From question 6:** taking or reconciling the fleet state (S4); a network partition, including
+  one that blocks only one direction; slow or failing DNS; a large fleet reconnecting at once; an
+  outage longer than about 20 s; a command in flight when the connection drops; the client inside
+  WildFly or Quarkus.
 - **The other prior art named in the issue:** Elastic APM central configuration and Datadog remote
   configuration. Neither design has been reviewed. Datadog's use of signed configuration is worth
   reading before S2's reserved signature field is specified.
@@ -310,6 +436,17 @@ directory. They are not committed.
   that the real #260 code named them. Each JVM had its own `user.home`.
 - **Up to seven registered nodes** for the behaviour checks, plus one that was refused. The latency
   runs had ten, with one or three targeted at a time.
+
+Questions 5 and 6 reused that setup. The relay and nodes ran on Temurin 21.0.12, with the client as
+a second `-javaagent`. Only the `java.util.logging` checks also used JDK 17 and 25. Keys and tokens
+were generated for the test and used only on loopback. Two script faults affected question 6, and
+its results here come from reruns:
+
+- A wait for "connected" also matched "disconnected", so the first late-start and outage runs
+  continued too early. The first outage run set no override at all.
+- A second outage run checked about 5 s after the override's expiry time, before the 30-second
+  check had run. The expiry result comes from a third run, which waited for the revert and added a
+  node with no client. The six-node reconnect times come from the second run.
 
 ## Sources
 
