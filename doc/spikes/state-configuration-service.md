@@ -25,17 +25,38 @@ The issue has the full description.
 not decided. The spec must settle it before it appears in anything a user sees or anything that
 would be hard to rename, such as a command, an option, a property, an artifact or the protocol.
 
-Decisions S1–S5, agreed on 2026-11-28, are inputs to this spike. In short:
+Decisions S1–S5, agreed on 2026-11-28, are inputs to this spike. S6 is the maintainer's model, added
+on 2026-11-30 after questions 3–6, 8 and 9 were written up. In short:
 
 - **S1.** Connecting out is opt-in, to one configured SCS. The agent never listens.
 - **S2.** Agents trust the SCS and verify it by a pinned server key over TLS. The command format
-  reserves a signature field. Nodes identify themselves with a fleet token (S2.1).
+  reserves a signature field.
+  - **S2.1 (revised by the maintainer on 2026-11-30).** All nodes of an SCS use **one join token for
+    that SCS**. It shows that a node may join the SCS. It does not prove which node it is or which
+    fleet it belongs to. This replaces a token for each fleet, so that fleets can be created on
+    demand (#16). Client certificates for each node can still come later.
 - **S3.** Logger names, levels and counts go through the SCS. Message text needs a capability that
   is off unless granted.
 - **S4.** A node starts at its configured levels, never waits for the SCS, and takes the fleet
   state once connected. Fleet state is not cached locally.
-- **S5.** One fleet per SCS at first, with a fleet id in registration, every command and every
-  reply from the start. Stored state, node credentials and audit records carry it too.
+- **S5 (revised by the maintainer on 2026-11-30).** **One SCS serves several independent fleets from
+  the first release.** A **fleet** is one group of nodes that share the same settings, normally all
+  the nodes of one service. Five `KeywordService` nodes are one fleet, and ten `SMTPService` nodes
+  are another. Fleets are like tenants of the SCS: a change to one never affects another. The fleet
+  id is in registration, every command and every reply. Stored state and audit records are kept per
+  fleet, but the join token is not (S2.1). `logctl` needs a way to choose a fleet (#17). The original S5 allowed
+  one fleet per SCS at first, next to that fleet, with several fleets and `--fleet` to come later.
+  Per-fleet operator permissions still come later (#18). **The operations team chooses how many SCSs
+  to run and which fleets share one.** One organisation may run a shared SCS for `KeywordService`
+  and `SMTPService`, and another may give each its own. Both are fully supported.
+- **S6.** A node is assigned to an SCS **when it starts**, for example with
+  `-javaagent:logaperture-agent.jar=--scs=https://<host>/?fleet=KeywordService`. On such a
+  **managed node**:
+  - **S6.1.** `logctl` cannot connect directly. It is refused with an error.
+  - **S6.2.** There is no local state file. The only state file is the fleet's shared one, which the
+    SCS maintains.
+
+  A node started without `--scs` works as it does today. `--scs` is a placeholder, like the name.
 
 ## Questions
 
@@ -323,7 +344,11 @@ For the spec:
   owner (mode 400). With the token in a file, it was not on the node's command line or in any
   prototype log. App Service settings reach an app as environment variables, so that source is
   still needed.
-- **A fleet token proves membership, not which node is calling** (S2.1). From reading the prototype:
+- **Changed later by S2.1:** this test used one token and one fleet. The design now uses one join token
+  per SCS, for all its fleets. The results above still apply, but changing or revoking the token
+  affects every fleet on that SCS. The server must therefore accept both the old and new tokens
+  during a change. Use of one token by several fleets has not been tested.
+- **A shared token proves membership, not which node is calling** (S2.1). From reading the prototype:
   a token holder can register any id, and one that knows another node's id can poll or reply as that
   node over long-poll. A random secret issued at registration and tied to the id would protect an
   existing session. It wouldn't stop a token holder from joining as a new node under a chosen name.
@@ -401,7 +426,8 @@ For the spec:
 - **Keep retrying after a refused token or key, but more slowly.** Stopping would mean restarting
   every node after a mistake is fixed.
 - **Say how long an outage can hide changes.** Nodes keep their overrides while disconnected, and
-  timed overrides still revert. `logctl` on the node still works. Changes made meanwhile must be
+  timed overrides still revert. In this test, `logctl` on the node still worked, but S6 rules that out
+  for managed nodes. Changes made meanwhile must be
   reconciled with the fleet state on reconnect. The prototype has no fleet state, so this part of S4
   was not tested.
 
@@ -555,12 +581,333 @@ client could keep answering commands for an engine that has stopped.
 explicitly for that mode.** A developer's machine must not join a real fleet just because it shares
 the application's configuration. The spec chooses the setting.
 
+**Changed by S6:** a managed node does not register its MBean on the platform server or set
+`logaperture.version`. The shared starting point in `EngineStartup` still works, but the client needs
+another start signal and must reach the engine inside the JVM (see "S4 and S6").
+
 For the spec to settle:
 
 - Whether a reload keeps the node's id. If each start creates a new one, the goodbye message keeps
   the old one from lingering until it expires.
 
 Native image is not a factor, because the extension doesn't support it.
+
+### S4 and S6. Managed nodes and the fleet state: agreed rules
+
+**Status: all the rules below were agreed by the maintainer on 2026-11-30. None has been prototyped
+yet.** "Recommended" marks the option that was agreed, and each "Alternative" was not chosen. The
+first draft assumed that managed nodes kept direct `logctl` access and local state, which S6
+removes. Rule numbers are kept: **#1, #2 and #11 are retired**. #12–#15 came with S6, and #16–#18
+with the revised S5. These numbers are not GitHub issues.
+
+#### What follows from S6 (from reading the code; nothing was run)
+
+- **No local state.** Both container modules choose the store when they start. They already fall
+  back to `StateStore.noOp()` if `FileStateStore` cannot be used, so a managed node would use that
+  from the start. It loads and saves nothing. This also fixes the conflict with S4: the test nodes
+  in question 4 saved relayed changes to their own state files and would have restored unexpired
+  timed changes and sticky ones at the next start.
+- **No separate fleet layer is needed.** Every override on a managed node comes from the SCS, so
+  fleet settings can use the engine's existing override slot. Applying a snapshot must be able to
+  replace and remove overrides, with the expiry rule in #6 and the source of each setting.
+- **Refusing `logctl`.** A managed node would not register `org.logaperture:type=LevelControl` on
+  the platform MBean server, so JConsole and similar tools would not find it either. It would not set
+  `logaperture.version`. A separate marker would let a new `logctl` stop **before** it starts the
+  JVM's management agent, say that the node is managed by an SCS, and exit non-zero. The message can
+  name the fleet and SCS address, but never the token. `logctl` from before this change would also be
+  refused, but less clearly: discovery would not find the node, and `--pid` would say that it has no
+  agent. Such a `logctl` would already have started the management agent by then.
+- **This prevents accidental local control; it is not a security boundary.** The operating system
+  still lets the JVM's own account and root attach (§9.8). Someone with that access could load
+  another agent or restart the JVM without `--scs`.
+- **`logctl attach` must be refused too.** Today, loading the agent again does nothing except log a
+  warning (`STARTED`), so `logctl attach` needs the same check and message. Attaching can't make a
+  running JVM managed: the mode is set at startup and then fixed, in line with §9.4.
+- **The client calls the engine inside the JVM.** The prototype called the platform MBean, which a
+  managed node won't have. One option is the same MBean on a private `MBeanServer`, which would keep
+  its operations and data types. The client can still start where `EngineStartup` publishes the
+  control surface today, but it must not use `logaperture.version` as its signal (question 9).
+- **`logctl` on the SCS host becomes the only way in.** It covers reading (`status`, `doctor`,
+  `list`) as well as changes. Anything the SCS does not support is **not available on managed nodes
+  at all** (#10). If a node can't reach the SCS, its own diagnostic output on stderr is the main
+  evidence. It must say clearly what is wrong, without repeating the same message on every retry.
+- **A restart during an SCS outage loses every override,** including `sticky` ones. A drop rule
+  holding back a log flood would be lost as well. The node runs at its configured levels, including
+  any vendor defaults, until it connects. This follows from S4 and S6.2. Vendor defaults still come
+  from the node's own file or, in Quarkus, from the application.
+- **The SCS has the only lasting copy of the fleet's overrides.** It needs durable storage and
+  backups (question 7).
+- **An SCS outage affects every fleet it serves.** Every node needs a network route to it, including
+  when one SCS serves both an ASE and AKS (questions 1, 2 and 7). The SCS needs limits per fleet, so
+  that a fleet whose nodes keep restarting cannot use up its connections or threads. It must be
+  sized for all the nodes of all its fleets, because each waiting long-poll holds a thread
+  (question 3).
+- **Issue #259 does not apply to managed nodes,** because they have no state file. It still applies
+  to nodes without an SCS.
+- **Exec fan-out (#429) does not work on managed nodes.** It runs `logctl` on each node, which is
+  refused. That conflicts with the agreed plan to keep it as the fallback when the SCS is down
+  (#13).
+
+**The example option:**
+
+- The standard JVM option is **`-javaagent:`**, with one dash.
+- Today's parser splits each option at its first `=`, and separates options only at a comma followed
+  by `--`. It would therefore keep `https://…/?fleet=KeywordService` as one value. Quote the whole
+  option in a shell, because `?` is a wildcard (and `&` is special if the URL ever contains one).
+- `172.168.65.10` is **not a private address**. Only `172.16.0.0`–`172.31.255.255` is private in that
+  range. If it was only an example, use an address from the real network. Otherwise, check it before
+  use. The pinned key (question 5) would stop an agent from sending its token to the wrong server.
+- **An older agent ignores an unknown `--scs` with a warning and starts unmanaged.** A misspelled
+  option name has the same effect. The agent cannot detect either case, so a rollout should check
+  that every expected node appears on the SCS. #12 covers a recognised `--scs` with a bad value.
+
+**Quarkus.** The extension needs an equivalent runtime setting. In dev and test mode, the agreed rule
+is that the client stays off unless it is turned on explicitly. While it is off, the application is
+an ordinary unmanaged node, even if an SCS is configured, so local `logctl` works.
+
+#### Decisions
+
+A **fleet setting** applies to every node in one fleet (S5). Every setting on a managed node is a
+fleet setting, kept only by the SCS. The **baseline** is as in §6.6.
+
+**#1, #2 and #11: retired.** They covered local overrides that conflict with fleet settings, clearing
+those overrides, and resetting them on the node. Managed nodes have no local overrides. A reset
+through the SCS removes the fleet setting it names.
+
+**#3. Every change applies to the whole fleet. AGREED (2026-11-30).** No setting can be made for only
+some of a fleet's nodes. Every node is therefore meant to have the same settings, and any difference
+is a problem to report: a node that is out of date, disconnected or partly applied. `DEBUG` for one
+node means `DEBUG` for its whole fleet, but not for other fleets. Results and `status` still show a
+row per node. Nodes still need unique ids, so that the SCS can match each reply to its node.
+**Also agreed:** commands that only read, such as `doctor` or `top`, may be limited to
+one node, because they change nothing.
+
+**#4 (agreed). Send the fleet state as complete, numbered snapshots.** A change creates the next revision. The
+SCS saves it durably before confirming it, and then offers it to the fleet's nodes. Each fleet has its
+own revisions, and every node in it gets the same settings. Only the time left (#6) depends on when
+the snapshot is sent. A node ignores a revision older than its own from
+the same history (#8), and applying the same one again changes nothing. Settings missing from the
+snapshot are removed. Each node reports the revision it processed and the result for each setting. A
+late or repeated delivery is then harmless. If the SCS does not confirm a change, its revision shows
+whether the change was saved.
+*Alternative:* replay each missed command, which needs a full history and a rule for duplicates.
+
+**#5 (agreed). During an outage, a node keeps its settings** until they expire or its JVM stops. If
+a setting is removed on the SCS meanwhile, the node keeps it until it reconnects. **Nobody can change
+it on the node either,** so a sticky `DEBUG` could stay on a disconnected node until it reconnects or
+restarts.
+*Alternative:* drop settings after a set time without contact. That limits the problem, but a long
+SCS outage would then change logging on every node. It could be added later as an option.
+
+**#6 (agreed). Send the time left, not an expiry time.** The SCS keeps each expiry time and sends the time
+left. The node counts it down with a clock that is unaffected by changes to the system time.
+Resending a snapshot does not restart the full period. Time in transit can make a setting last
+slightly longer, and the 30-second check can delay the revert. An error in the SCS host's clock still
+matters, for example after a restart. Today's expiry check uses the node's system clock, so the
+engine needs a change.
+*Alternative:* send an expiry time and rely on every node's clock.
+
+**#7 (agreed). Fleet settings can be `for` or `sticky`, not `session`.** A session ends when one JVM stops,
+and a fleet has no single JVM. A `session` change is refused, with a message suggesting `for`.
+*Alternative:* let `session` mean "until the SCS restarts". An SCS restart would then unexpectedly
+change logging.
+
+**#8 (agreed). If the SCS comes back with a different or older state, nodes keep what they have until an
+operator confirms.** **Each fleet's state is stored separately,** with its own random **history id** and
+revision, so restoring or confirming one fleet does not affect the others. If a node holding fleet
+state is offered a different history id or a lower revision, it keeps its settings and reports the
+mismatch. Confirming creates a **new history id** and tells the nodes to accept the SCS's current
+state. **Restoring a backup must also create a new history id.** A node holding no fleet state, such
+as one that has just started, takes the SCS's state at once, so nodes can differ until the operator
+confirms. This matters more under S6, because the SCS has the only lasting copy.
+If a fleet that had saved settings has lost its file, the SCS does not treat it as a new fleet. It
+reports that fleet's state as **unavailable** and refuses changes to it until an operator restores
+the state or confirms an empty one. Connected nodes keep their settings, and newly started nodes use
+their baseline (see #16 for how the SCS detects the missing file).
+*Limit:* the SCS cannot detect a restore made outside its own tools, such as a volume snapshot. If
+enough changes follow before a node reconnects, the node will not notice either. Catching that needs
+a chain of hashes.
+*Alternative:* always trust the SCS. An SCS that started with an empty volume would remove every
+fleet setting from the nodes as they reconnected.
+
+**#9 (agreed). If one setting fails, apply the rest and report the failure.** The node reports **partly
+applied**, with a coded reason for each failure, such as a policy refusal (§9.2). If replacing an
+older value fails, it keeps the older one if it can and reports what is in effect. With no logging
+context yet, settings are reported as **waiting**.
+*Alternative:* all or nothing, so one bad setting would block every other change to that node.
+
+**#10 (agreed). What is in the first release?** Recommended: **levels of exactly named loggers,
+`drop` and `trim` rules, and every read command**, including `status`, `doctor`, `top` and the
+`list` commands. Reads of message text stay behind S3's separate capability. Levels include the
+handler changes made when the default handlers follow a logger
+([`default-handlers-follow.md`](../specs/default-handlers-follow.md)). The first draft left rules
+until later, partly because their ids could clash with local ones. Now the SCS assigns every id, so
+that can't happen. Leaving rules out would also leave managed nodes with **no way to add a rule
+during a log flood**. Rules still do nothing on Logback
+([#440](https://github.com/ddeuchert/logaperture/issues/440)), so each node must report that rather
+than success. Patterns and `--force` are refused at first, because nodes can know different loggers.
+`reset --to-native` is refused too, because it is another kind of state. Direct handler changes
+(names can differ between nodes), storm detection, recipes and exporting vendor defaults come later.
+**Until then, they are not available on managed nodes.**
+*Alternative:* levels and reads only, which is smaller but leaves out rules.
+
+**#12 (agreed). What if `--scs` is recognised but the node can't use it?** Examples are a malformed URL,
+no fleet, a missing pin or token, or a runtime without `java.net.http`. Recommended: **the node stays
+managed.** Direct `logctl` is refused, no state file is opened, and the application's logging works
+normally. The agent states the problem once on stderr. It keeps retrying if the problem can be fixed
+while it runs, such as a missing token file. This differs from other bad options, which are skipped
+with a warning, because skipping this one would silently allow local control.
+*Alternative:* start as an ordinary node, which is easier to diagnose but goes against S6.
+
+**#13 (agreed). Is there emergency access when the SCS is down?** Recommended: **no.** Restore the SCS,
+or restart the node without `--scs`. That also ends its settings and gives it a local state file.
+Exec fan-out (#429) would then be **only for nodes without an SCS**, and no longer the fallback
+agreed on 2026-11-28: **this decision replaces that part of Q6 in #429**. Both can still share a
+result format, but the selector syntax agreed as Q7 needs another look, because SCS changes always
+apply to a whole fleet (#3). The issue has not been updated yet. It can still ship first, but it's worth rechecking its value if the target
+fleets will move to an SCS.
+*Alternative:* a local override for emergencies, such as `logctl --force-local`. That makes local
+control possible again, so S6.1 would become only a default. It would also need new rules for
+conflicts with the SCS.
+
+**#14 (agreed). How does a node get its pinned key and token?** Recommended: **as separate options, not
+in the URL.** The pins are not secret, so they can be given directly, for example
+`--scs-pin=<hash>`, with more than one allowed for a key change. Give the token as a **file path**,
+for example `--scs-token-file=/run/secrets/…`, or in an environment variable on platforms that
+supply it that way, such as App Service. Any user on a machine can often read a process's command
+line (question 5), and URLs end up in logs. The fleet name can stay in the URL.
+*Alternative:* put all of it, with the URL, in one file named by a single option. That keeps the
+command short, but means managing another file on every node.
+
+**#15 (agreed). What happens to an existing state file when a node becomes managed?** Recommended:
+**leave it alone.** The node does not open, read, lock, change or delete it, and says at startup that
+it isn't used, if it can work out the path without opening the file. If the node later starts
+without `--scs`, sticky changes and any timed changes that haven't expired in that file **would take
+effect again**.
+*Alternative:* import it into the fleet's state. With many nodes, several different files would
+have to be combined, so an operator should choose the fleet settings instead.
+
+**#16. Fleets are created on demand. AGREED (2026-11-30).** The first node to join with a new name
+creates the fleet, with no setup for each fleet. The operations team chooses its naming convention.
+A misspelled name, such as `fleet=KeywordServce`, therefore creates a separate fleet. Its node looks
+healthy but does not get the intended fleet's settings. These safeguards make that visible:
+
+- **Only a node can create a fleet.** `logctl --fleet` with an unknown name is an error that suggests
+  similar names.
+- **Results warn about similar names.** After each change, `logctl` shows how many of the fleet's
+  connected nodes were updated. It also names any similar fleet, with its node count and when it was
+  first seen. `list fleets` and the SCS log give the same warning. Names such as
+  `KeywordService-prod` and `KeywordService-test` can be intentional, so it is only a warning. It
+  cannot catch every mistake, such as using another real fleet's name, so node counts still matter.
+- **Upper and lower case do not matter** in names, and the comparison does not depend on the locale.
+  Names allow a limited set of characters and have a maximum length. They are used in file names, so
+  a name must never be able to point outside the state directory.
+- **The state file is created by the first change.** Until then, the fleet exists only while the SCS
+  has at least one of its nodes. Once such a fleet's last node disconnects or times out, it is gone.
+  After the first change, the file stays even if every setting is reset, because it holds the
+  revision (#4) and history id (#8). Deleting the fleet then takes an explicit command, which is
+  refused while the fleet has nodes.
+- **There is a limit on the number of fleets,** so that a bad deployment script cannot create
+  thousands. At the limit, a node asking for a new fleet is refused and existing fleets are not
+  affected.
+
+A node cannot switch to another fleet within a session. If production and non-production share an
+SCS, they need different fleet names (#18).
+
+**Storage is set up once for each SCS.** An SCS refuses to start if its storage has not been set up.
+Otherwise, if it lost its storage and every node also restarted, every fleet would look new, and no
+node would remember the old settings to reveal the loss (#8). The SCS also keeps a durable list of
+the fleets with saved settings, and reports any whose file is missing. The list and the new file must
+be saved so that a crash between the two steps can be detected.
+
+**Because of the join token (S2.1), each SCS is the security boundary.** Anyone with the token can
+join any fleet on that SCS, see its settings (including any text in its rules), pose as a new node,
+send false status reports and create fleets. Replying for another node's existing session also needs
+that session's secret, if the spec adds one (question 5). The token cannot be used to **change**
+settings. That still takes access to the SCS itself (§9.8). If the token leaks, it must be replaced
+for every fleet on that SCS. Teams that need more separation run separate SCSs with different join
+tokens.
+
+**Later, not in the first release: a locked mode** that refuses any fleet not on an approved list. It
+would catch a misspelled name unless it matched another approved one. It would not limit which
+approved fleet a node with the token can join.
+
+**#17 (agreed). How does an operator choose a fleet?** Recommended: **with `--fleet <name>`, required
+for every change, even if there is only one fleet.** A script then cannot change the wrong fleet
+after a second one is added. The `--fleet` part of a command also stays the same on a shared or a
+separate SCS (#18). Commands that read one fleet need it too. On a terminal, `logctl` may ask
+which fleet, as it already does for JVMs. With `--json` or `--yes`, leaving it out is an error.
+Every result names the fleet. A command such as `list fleets` shows each fleet's name, connected
+nodes and any that are out of date. No command changes several fleets at once.
+*Alternative:* use the only fleet when there is just one. That is quicker, but the same command stops
+working, or starts asking, once a second fleet is added.
+
+**#18. The operations team decides which fleets share an SCS. AGREED (2026-11-30).** LogAperture
+supports one fleet or many on an SCS in the same way and does not favour either setup. **Control is
+separated by SCS, not by fleet:** anyone who can attach to an SCS can control all its fleets, because
+access comes from the operating system (§9.8). The maintainer's own organisation has one operations
+team for all its services, so it can share one. A team that needs control kept apart runs separate
+SCSs under separate accounts, with different join tokens (root can still reach them all on one host).
+Within an SCS, fleets still have their own settings, state and audit records, but **share its join
+token** (S2.1), so a node with that token can join any of them. Per-fleet operator permissions are
+not in the first release. They need a verified operator identity, as does the audit finding in question 4.
+
+| | Shared SCS | One SCS per fleet |
+|---|---|---|
+| Who can control a fleet | Anyone who can attach to the shared SCS | Anyone who can attach to that fleet's SCS |
+| Join token | Shared by every fleet on it | Used by one fleet |
+| An SCS outage affects | Every fleet on it | One fleet |
+| To run and back up | One service | One for each fleet |
+
+**For the spec (agreed):**
+
+- Nothing may depend on the number of fleets. Commands, output and stored state have the same form
+  with one fleet or several.
+- **Several SCSs on one host.** Today `logctl` asks which JVM to use on a terminal, and otherwise
+  needs `--pid` ([`pick-jvm.md`](../specs/pick-jvm.md)). A PID changes at every restart, so scripts
+  need a stable way to name an SCS as well as a fleet.
+- **Moving a fleet to another SCS.** Storing each fleet separately makes this possible: copy its
+  state, with a new history id (#8), and restart its nodes with the new address, pin and token.
+  During a rolling restart some nodes use each SCS, so changes to that fleet must be stopped on both
+  until the move is done. Timed settings must keep their original expiry time. Tools for this can
+  come later, but the stored format must allow for it.
+
+#### Example, using the agreed rules
+
+One SCS serves two fleets: `KeywordService` (5 nodes, including node B) and `SMTPService` (10 nodes).
+Their baseline is `INFO`. Revisions belong to one fleet. Only node B loses its connection.
+
+| Time | What happens | Node B: `com.acme` | Node B: `com.acme.db` | `SMTPService` nodes: `com.acme` |
+|---|---|---|---|---|
+| 10:00 | `--fleet KeywordService`: `com.acme` to `DEBUG` for 2 h (revision 41) | `DEBUG` (fleet) | `DEBUG` (inherited) | `INFO` |
+| 10:10 | B loses its connection | `DEBUG` (kept, #5) | `DEBUG` | `INFO` |
+| 10:15 | `--fleet KeywordService`: reset `com.acme` (revision 42) | `DEBUG` (out of date) | `DEBUG` | `INFO` |
+| 10:20 | Someone runs `logctl` on B. **It is refused** (S6.1). | `DEBUG` | `DEBUG` | `INFO` |
+| 10:25 | `--fleet KeywordService`: `com.acme.db` to `WARN`, sticky (revision 43) | `DEBUG` | `DEBUG` | `INFO` |
+| 10:30 | B reconnects and takes revision 43. All five nodes now match. | `INFO` (baseline) | `WARN` (fleet) | `INFO` |
+| 10:40 | `--fleet SMTPService`: `com.acme` to `DEBUG` for 30 min (its revision 8) | `INFO` | `WARN` | `DEBUG` (fleet) |
+| 11:10 | That setting expires (reverted by the next 30-second check) | `INFO` | `WARN` | `INFO` |
+
+#### What the prototype will check
+
+- Direct access: `logctl` (new and old), `logctl attach` and JConsole are all refused or find
+  nothing to control. Nothing is written to a state file, and an existing one is not touched.
+- A bad SCS address or setting: the node stays managed and the application's logging still works.
+- Two fleets on one SCS, with one join token: changes, revisions, expiry and restores in one don't
+  affect the other. A node that asks for another fleet after joining is refused.
+- Creating fleets: a misspelled name creates a fleet with a warning, and it goes away after its last
+  node leaves if it was never changed. `logctl --fleet` with an unknown name creates nothing. Names
+  that differ only in case match, unsafe names are refused, and so are new fleets over the limit.
+- Storage that was not set up stops the SCS from starting. A missing fleet file is reported, and the
+  fleet is not treated as new.
+- One fleet on each of two SCSs on one host, with different join tokens and the same `--fleet`
+  options. One SCS's token is refused by the other.
+- The example above, with shorter times, and a restart of a node during an SCS outage.
+- A late-joining node gets only the time left. Changing its system clock does not change the expiry.
+- Old, repeated and partly applied snapshots, and an SCS that returns empty, older or restored.
+
+This needs throwaway changes to the agent, the engine and `logctl`. The question 4 prototype used an
+unchanged agent, so it cannot test S6.
 
 ## Not established
 
