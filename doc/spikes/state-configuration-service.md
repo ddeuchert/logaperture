@@ -1,9 +1,11 @@
 # Spike — State Configuration Service
 
 Status: **in progress.** Questions 4 (round trip), 5 (TLS and token) and 6 (SCS unreachable) are
-answered as far as one machine allows. Question 8 (OpAMP) is answered, and question 9 (sharing the
-client with the Quarkus extension) is answered from the code. Question 3 is partly answered: the
-images are checked, the platforms are not. Questions 1, 2 and 7 are open.
+answered as far as one machine allows. Questions 8 (OpAMP) and 9 (sharing the client with the
+Quarkus extension) are answered, and question 9's prototype was run inside Quarkus. The rules for
+managed nodes and fleet state (S4 and S6) are agreed and prototyped, including two additions to #12
+from the Quarkus run (the first is not built). Question 3 is partly answered: the images are checked, the platforms are
+not. Questions 1, 2 and 7 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
 (no outbound connections, to be amended with the SCS spec and code, not by this spike), §9.10 (the
@@ -72,7 +74,7 @@ Numbered as in the issue, which has the full wording.
 | 6 | Behaviour when the SCS is unreachable | **Answered locally** (2026-11-30), except taking the fleet state on reconnect (S4) |
 | 7 | Hosting the SCS, and how an operator reaches it | Open; draft locally, confirm on Azure |
 | 8 | OpAMP: adopt the protocol, or borrow its shape? | **Answered: borrow the shape** (agreed 2026-11-30) |
-| 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | **Answered from the code: yes** (2026-11-30); not run inside Quarkus |
+| 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | **Answered: yes** (2026-11-30); run in Quarkus, in production, dev and test mode |
 
 ## Findings
 
@@ -518,8 +520,8 @@ isn't required; it doesn't select JSON or any other format.
 
 ### Question 9. The agent and the Quarkus extension can share one client
 
-From reading the code, plus a small test of stopping a client. The client was not built into
-LogAperture or run inside Quarkus.
+From reading the code and a small test of stopping a client. A prototype was then run inside
+Quarkus; see "Run inside Quarkus" below.
 
 **Both routes already meet in one place.** The agent and the extension publish the control surface
 through `EngineStartup` in `logaperture-startup`, which registers the MBean and then sets the
@@ -591,6 +593,95 @@ For the spec to settle:
   the old one from lingering until it expires.
 
 Native image is not a factor, because the extension doesn't support it.
+
+#### Run inside Quarkus
+
+Run on 2026-11-30 on one machine. The prototype client was added to the extension, which a standalone
+Quarkus application used as a packaged jar. The application was built for Quarkus 3.39.5 and 3.33.4.
+It used the same prototype SCS and rules as the second S4 and S6 run, over TLS. Levels and rules were
+checked in **what the application logged**, except in test mode, which checked only the markers, joins
+and goodbyes. Each case was run once unless the text says otherwise.
+
+**The shared client works on both routes.** Only starting and stopping it differ.
+
+| Check | Result |
+|---|---|
+| One fleet with four nodes: the extension on Quarkus 3.39.5 (JDK 21 and 25) and 3.33.4 (JDK 17), and the agent on 3.39.5 (JDK 21) | All joined and showed `applied`. Sticky `DEBUG`, `drop` (8 matching lines in 2 s, then 0), reset, and a 5 s `DEBUG` that expired all worked on all four. None wrote a file under the test home folder. |
+| Direct access, on JDK 21 | On both routes, the new `logctl` was refused (exit 6), including `attach`. Released 1.1.0-alpha.1 (extension only): `--pid` found no agent (exit 3). `attach` loaded nothing, but exited 0 and said that LogAperture was starting up. |
+| Token | Not in any log. Not in the system properties of either JDK 21 node checked. |
+| Dev mode, SCS configured but not opted in | Not managed, with a warning. `logctl` worked. No joins at start or over 6 reloads. |
+| Dev mode, opted in with `%dev.`, 6 reloads (JDK 21, and again on JDK 17) | After the reloads: 1 node, 1 connection, 1 client, 4 client threads, and `DEBUG` still on. On JDK 21 there were 7 joins and 6 goodbyes, all answered, and a reset restored the normal level. The number of Quarkus class loaders (4, then 7) was the same on both JDKs. A JDK 21 run without the client also ended with 7. |
+| **Control:** client not stopped, 3 reloads | **4 clients, 4 connections and 16 client threads. The SCS listed all 4 as separate nodes.** |
+| SCS frozen during a reload | Stopping the client took 507 ms, at its 500 ms goodbye limit. The reload worked, but `DEBUG` was off until the SCS answered again. This follows S4: there is no cached fleet state. |
+| Application fails to start on a reload, then is fixed | While it had failed: no node, client or markers. After the fix: one node, with `DEBUG` on. |
+| Opting out, then back in, by reloading | It became an ordinary node at its normal level, with no client left. Then it became managed again, with `DEBUG` on. |
+| `@QuarkusTest` (Quarkus 3.39.5, JDK 21) | Not opted in: not managed, no joins. Opted in with `%test.`: 1 join and 1 goodbye. |
+
+**Settings (the extension's version of #12).** The prototype used `quarkus.logaperture.scs.url`,
+`.pins`, `.token-file` and `.dev-and-test`. These names are placeholders.
+
+- **A blank address turned managed mode off without a warning.** Quarkus treats a blank value as
+  missing. In the control, the node ran **unmanaged**, open to `logctl`, with a local state file. The
+  prototype now checks whether the property is there at all. It then stayed managed when the address
+  was blank (as a property or an environment variable), came from `${VAR:}`, or came from `${VAR}`
+  with `VAR` not set. In each case, the application still started and kept logging.
+- **The address alone is not enough to check.** With pins and a token file but **no** address, the
+  node was unmanaged, with no warning. With the address misspelled as `scs.ulr`, it was also
+  unmanaged; Quarkus warned about an unrecognized key, but LogAperture did not. *Agreed
+  (2026-12-01), not built:* any `quarkus.logaperture.scs.*` property except `dev-and-test` makes the node
+  managed, even if it is misspelled. A missing address is then a setting problem under #12. It may
+  not catch a misspelled environment variable or a mistake earlier in the name.
+- **With missing pins,** the node stayed managed.
+- **`dev-and-test=maybe`** was read as `false`, with a warning from Quarkus. Outside dev and test
+  mode, this setting has no effect, so the node was managed.
+- **`quarkus.logaperture.enabled=false` still starts nothing,** even with an SCS configured.
+
+**The agent and the extension together.** The agent always starts first and wins. With `--scs` on the
+agent and none in the extension, the node was managed. But if the agent has **no** `--scs`, the
+extension's SCS settings are ignored, and **the node is unmanaged and open to `logctl`**. The
+prototype warns on standard error. By then the agent is running, and refusing to start the
+application would break the fail-open rule. *Agreed (2026-12-01):* keep the warning, also report it
+in `doctor`, and tell users to choose one route.
+
+**Stopping added time that the first version did not need.** Time from `SIGTERM` to exit, three runs
+each on Quarkus 3.39.5 (plain = no LogAperture):
+
+| JDK | Plain | Managed but not usable, before → after | Connected, before → after |
+|---|---|---|---|
+| 17 | 73–99 ms | 153–194 → 83–99 ms | 490–510 → **425–444 ms** |
+| 21 | 72–97 ms | 214–237 → 73–87 ms | 560–607 → 95–146 ms |
+| 25 | 85–87 ms | 183–245 → 59–116 ms | 538–556 → 123–135 ms |
+
+- **`withdrawControlSurface` started the platform MBean server at shutdown,** only to check for a bean
+  that a managed node never registers. Thread dumps and class loading showed this. A managed node
+  now skips the check. In five earlier runs each on JDK 21, an unmanaged extension node (71–99 ms)
+  took about as long as plain Quarkus (84–86 ms).
+- **An open `HttpClient` added about 300 ms after Java had finished shutting down.** Its selector
+  thread was still running. Calling `shutdownNow()` and `awaitTermination` on JDK 21 and 25 removed
+  most of it. JDK 17 has neither method, and the delay remained. The likely reason is that the JVM
+  waits briefly at exit for threads in native code, but **this was not confirmed**. The prototype
+  finds these methods by reflection, because the build targets JDK 17.
+- **With the SCS down or frozen** (JDK 21, before these fixes), stopping the client took 3 ms with the
+  SCS killed and 508 ms with it frozen, at the goodbye limit.
+- **The agent says no goodbye,** because it has no stop step. Its node stays listed until it times
+  out. In one run on JDK 21, before the fixes, it took 394 ms to exit, so the `HttpClient` delay
+  probably affects it too. A shutdown hook could fix both, but could run while the application is
+  still logging. Whether to add one is for the spec.
+
+**Other findings:**
+
+- **The node's name was `null` outside Kubernetes.** The prototype uses `logctl env`'s instance name,
+  which was not set there. Every node needs a name to show, as well as its unique id.
+- **Each reload is a new node.** It gets a new id, and the goodbye removes the old one. If the
+  goodbye isn't answered, the old node may stay listed until it times out. This answers the question
+  above for the prototype, but the spec still has to choose.
+- **During a reload, neither marker is set for a short time.** A `logctl attach` then could load the
+  agent, which would own the JVM and leave it unmanaged. This comes from the code and was not tested.
+
+**Reruns:** the first dev-mode run stopped early and is not reported. The script's process search
+also matched the shell running it, and then stopped that shell. Some edits were also too close
+together for Quarkus to notice. The rerun matched only Java processes and checked that the new
+version was running after every reload.
 
 ### S4 and S6. Managed nodes and the fleet state: agreed rules
 
@@ -805,6 +896,16 @@ managed.** Direct `logctl` is refused, no state file is opened, and the applicat
 normally. The agent states the problem once on stderr. It keeps retrying if the problem can be fixed
 while it runs, such as a missing token file. This differs from other bad options, which are skipped
 with a warning, because skipping this one would silently allow local control.
+**Added (agreed 2026-12-01), from running it in Quarkus (question 9; the setting names are
+placeholders):**
+
+- **Any `quarkus.logaperture.scs.*` property except the dev and test opt-in makes the node managed,**
+  even if it is blank or misspelled. A missing address is then one of the problems above. The dev and
+  test rule still applies. This may not catch a misspelled environment variable.
+- **If the agent has no `--scs` but the extension has SCS settings, the node is unmanaged,** because
+  the agent always wins. LogAperture warns at startup and in `doctor`, and the guide tells users to
+  choose one route. It does not stop the application from starting.
+
 *Alternative:* start as an ordinary node, which is easier to diagnose but goes against S6.
 
 **#13 (agreed). Is there emergency access when the SCS is down?** Recommended: **no.** Restore the SCS,
@@ -1114,10 +1215,14 @@ log for each start, and the script now stops unless `DEBUG` is on first. Only th
   ("waiting"); a setting that fails while replacing an older one; policy refusals; `trim` rules;
   handler changes that follow a logger; reading from one node (question 4 covered the relay only
   without S6); limits per fleet on connections; moving a fleet to another SCS; a stable name for an
-  SCS; managed nodes on WildFly, Quarkus or Log4j 2, and on Windows; any JDK but 21; fleets of more
-  than 5 nodes; power loss (only a process crash was tested); several operators at once.
-- **From question 9:** the client inside a real Quarkus application, in production or through a
-  dev-mode reload; stopping it over TLS or WebSocket, or in the middle of a command; packaging.
+  SCS; managed nodes on WildFly or Log4j 2, and on Windows; any JDK but 21 outside Quarkus; fleets of
+  more than 5 nodes; power loss (only a process crash was tested); several operators at once.
+- **From question 9:** Quarkus in a container or on Azure; any real production Quarkus application
+  (the test application is small); dev mode with the agent, which is not supported; uber-jars and
+  other packaging; stopping the client over WebSocket or while it applies a snapshot; a `logctl
+  attach` during a reload, when neither marker is set; handler changes that follow a logger, and
+  `trim` rules; the extension's own unit tests (not compiled in this build); and the module of its
+  own proposed above (the prototype is in `logaperture-startup`).
 - **From question 4:** real network latency, proxies and idle timeouts; fan-out to more than seven
   nodes; several operators or commands at once; WildFly, Quarkus and Log4j 2 nodes; Windows; the
   prototype on any JDK but 21; a result of realistic size (the test app has very few loggers);
@@ -1171,6 +1276,10 @@ reruns, because of faults in the first runs:
   second stopped on the arguments described above.
 - The late joiner's expiry was read from its saved log, because the script checked it too late.
 - The old-snapshot test was repeated after correction 2.
+
+For question 9, the changed extension was installed into a scratch Maven repository, with `~/.m2`
+only read (`maven.repo.local.tail`). LogAperture's artifacts there were checked by checksum and did
+not change. Tests were neither compiled nor run. Dev mode ran with Quarkus analytics off.
 
 Questions 5 and 6 reused question 4's setup. The relay and nodes ran on Temurin 21.0.12, with the client as
 a second `-javaagent`. Only the `java.util.logging` checks also used JDK 17 and 25. Keys and tokens
