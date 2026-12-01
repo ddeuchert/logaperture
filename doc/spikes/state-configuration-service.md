@@ -1,6 +1,7 @@
 # Spike — State Configuration Service
 
-Status: **in progress.** Question 8 (OpAMP) is answered. Questions 1–7 and 9 are open.
+Status: **in progress.** Questions 4 (round trip, measured locally) and 8 (OpAMP) are answered.
+Questions 1–3, 5–7 and 9 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
 (no outbound connections, to be amended with the SCS spec and code, not by this spike), §9.10 (the
@@ -43,7 +44,7 @@ Numbered as in the issue, which has the full wording.
 | 1 | Connecting out from an App Service Environment instance | Open; needs Azure |
 | 2 | Connecting out from an AKS pod, including under a NetworkPolicy | Open; needs Azure |
 | 3 | `java.net.http` availability; long-poll or WebSocket | Open; image check is local, platform checks need Azure |
-| 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | Open; local |
+| 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | **Answered locally: it works** (2026-11-30); network latency needs Azure |
 | 5 | TLS with a pinned server key and a fleet token | Open; mechanism is local, App Service settings need Azure |
 | 6 | Behaviour when the SCS is unreachable | Open; local |
 | 7 | Hosting the SCS, and how an operator reaches it | Open; draft locally, confirm on Azure |
@@ -52,12 +53,155 @@ Numbered as in the issue, which has the full wording.
 
 ## Findings
 
+### Question 4. A full round trip works, with `logctl` unchanged
+
+A prototype SCS relayed commands to agents that had connected out to it, over long-poll and over
+WebSocket. The agent and `logctl` were the released 1.1.0-alpha.1 build, unmodified. The outbound
+client was separate code in each test app that called the agent's MBean in the same JVM. A real
+client would be part of the agent. Everything ran on one machine over loopback. See "Harness".
+
+#### `logctl` can talk to a relay without knowing it
+
+`AgentConnection` looks for one MBean, `org.logaperture:type=LevelControl`, and every member of its
+interface is an operation. The prototype SCS registered a `DynamicMBean` under that name, with **no
+LogAperture class on its class path**. It forwarded each call's operation name, signature and
+open-type arguments to one selected node, and returned that node's result.
+
+| Check, for one selected node | Result |
+|---|---|
+| `status`, `list loggers` (text and `--json`), `list handlers`, `list rules`, `doctor`, `env` | Work. For all but `status`, a `diff` against a direct connection found no differences. `status` was compared by eye and looked the same. |
+| `set logger … for 5m --reason`, `add rule drop`, `reset loggers`, over each transport | Work. A direct connection to the node confirmed each change. The rule was stored intact but has no effect on Logback ([`guide/concepts/rules.md`](../../guide/concepts/rules.md)), so its effect was not tested. |
+| Invalid filter; trailing wildcard in `set logger` | Same message and exit code (2) as direct. |
+
+This covers **one node at a time**. The existing operations return one node's result, so fan-out
+needs an additional surface that returns a row per node, and `logctl` changes to use it and to
+select nodes. The prototype used a separate fleet bean and a small test client, with the target
+node for `logctl` chosen through that bean. Such shared selection is not safe with several
+operators: one could change another's target. The selector must travel with each command.
+
+**Errors need a typed code in the protocol.** `logctl` chooses its exit code from the exception's
+class. The relay recreated `IllegalArgumentException` only. From reading the code,
+`CapabilityDeniedException` (`logctl`'s "refused" exit code) would reach `logctl` through this relay
+as a general failure. This case was not run.
+
+#### Fan-out and identity
+
+- One `setLogger` sent to five nodes (three long-poll, two WebSocket) returned five rows, each with
+  its instance name (#260) and unique id. DEBUG output started in all five apps.
+- **Instance names are not enough for routing.** Two nodes were deliberately given the same name.
+  Selecting one node by that name was refused as ambiguous. Selecting by unique id changed only one
+  of them, confirmed with direct connections.
+- A node configured with a different fleet id was refused at registration and did not receive the
+  fan-out. Commands and replies also carried the fleet id. Their mismatch checks were not
+  exercised, and this is a consistency check, not authentication (question 5).
+
+#### "No answer" does not mean "not applied"
+
+One command with a 2-second time limit went to seven nodes, two of them made slow on purpose. The
+five normal nodes answered, and both slow nodes were reported as `NO ANSWER`:
+
+| Slow node | Reported | What happened |
+|---|---|---|
+| Applied the change, then replied 4 s later | `NO ANSWER` | **Applied** |
+| Waited 4 s before starting | `NO ANSWER` | **Not applied**: the agent saw that the time limit had passed and did not run it |
+
+The spec should therefore:
+
+- call this outcome **unknown**, not failed, and offer a way to check it;
+- have the agent refuse to start an expired command. The prototype's limit counts from when the node
+  receives the command, so clocks need not agree, but time in transit isn't counted. The SCS also
+  drops an expired command that it has not yet delivered (written, but not exercised);
+- define what happens when a command is retried. Agents could remember recent request ids so that a
+  repeat is not applied twice. The prototype does not do this.
+
+**Lost nodes.** After `kill -9`, the WebSocket node was removed because its connection closed. The
+long-poll node was still listed, and a command to it ended in `NO ANSWER` after the full 2 seconds.
+The prototype had no expiry for long-poll nodes. Both transports need heartbeats, because an open
+socket does not prove that a node is reachable.
+
+#### Latency
+
+Measured inside the SCS, from sending a command until every target had replied. It excludes
+`logctl` and its connection to the SCS. The operation was `environmentReport`, with
+`sun.net.httpserver.nodelay=true`. There were three rounds of 3,000 calls per case, each after
+1,000 warm-up calls. Cells show the range across rounds, in milliseconds. No call failed.
+
+| Transport | 1 node, p50 | 1 node, p99 | 3 nodes, p50 | 3 nodes, p99 |
+|---|---|---|---|---|
+| Long-poll | 0.51–1.05 | 1.08–3.39 | 0.83–2.09 | 3.63–6.77 |
+| WebSocket | 0.19–0.61 | 0.46–1.08 | 0.41–0.82 | 1.44–3.51 |
+
+Times fell from round to round, so the JVMs were still warming up. Long-poll always ran before
+WebSocket in each pair, which may favour WebSocket. Read these as orders of magnitude, not as a
+precise comparison. They describe warm JVMs: the first fan-out after start-up took 77–260 ms per
+node, 51–99 ms of it running the command on the node.
+
+| Further check | Long-poll | WebSocket |
+|---|---|---|
+| Proxy adding 20 ms each way, commands back to back, p50 (200 calls) | 43.3 ms | 42.7 ms |
+| The same, with a 100 ms pause between commands, p50 (100 calls) | 43.3 ms | 42.5 ms |
+| `logctl status` through the relay, median wall clock (20 runs) | 419 ms | 424.5 ms |
+
+A direct `logctl status` to the WebSocket node had a median of 411 ms. The runs overlap (397–444 ms
+direct, 401–492 ms relayed), so **`logctl`'s own start-up and attach time dominates, and the relay
+adds little** on one machine.
+
+With the delay proxy, both transports took about one network round trip. Long-poll needed no extra
+round trip, even back to back, because the node opens its next poll before it runs the command. That
+was with one command at a time. Each poll carries one command, so overlapping commands could wait
+for another poll. That case was not measured.
+
+**A trap in the JDK's HTTP server.** With its default, `sun.net.httpserver.nodelay=false`, long-poll
+to one node had a p50 of **41.0–41.5 ms** (two rounds), against 0.5–1.0 ms with it set to `true`.
+WebSocket, on its own sockets with `TCP_NODELAY` set, showed no such increase (0.30–0.61 ms, two
+rounds). This is consistent with Nagle's algorithm meeting delayed acknowledgements, but no packets
+were captured to confirm it. The run with `false` was stopped early once the pattern was clear, so
+its other cases are incomplete. An SCS built on `jdk.httpserver` must set the property before the
+server classes load.
+
+#### What this means for the transport (question 3)
+
+**Latency doesn't rule out either transport.** What will decide it is how each survives the
+platforms' proxies and idle timeouts, and what it costs to build:
+
+- **On the agent side,** `java.net.http` provides both clients, where the module is present.
+- **On the SCS side,** the JDK has an HTTP server (`jdk.httpserver`) but no WebSocket server. The
+  prototype's WebSocket server was hand-written and minimal, not fit for production. A real one
+  means either maintaining a complete one or adding a dependency to the SCS. A dependency there
+  would not be in the agent, but it would still be part of what we ship.
+
+#### Side check: `java.net.http` did not start `java.util.logging`
+
+Starting `java.util.logging` too early can break an application's log manager setup (#279). On
+Temurin 17.0.20, 21.0.12 and 25.0.4, class-load logging showed **no `java.util.logging` class
+loaded** for a successful HTTP request, a refused HTTP connection or a refused WebSocket
+connection. A control that called `Logger.getLogger` did load `LogManager`, so the check can detect
+it. It did not cover TLS, a successful WebSocket connection, the `jdk.httpclient.HttpClient.log`
+property, or the client running inside WildFly or Quarkus.
+
+#### Other findings for the spec
+
+- **The audit trail does not name the operator.** On the node, a relayed change is recorded with
+  `principal=` the node's own `user.name` and `source=jmx`. A direct change also records the JVM's
+  account, but there the OS limits who can attach (§9.8). With the SCS, the operator's account is
+  known, at best, on the SCS host. The spec must decide how that identity is established, recorded
+  and passed on, and that a node treats it as a claim by the trusted SCS (S2). Each audit record
+  also needs the fleet id (S5), and the request id would link the SCS and node records.
+- **Do not use Java serialization as the message encoding.** The prototype used it, behind an
+  `ObjectInputFilter`, only to avoid choosing an encoding. Deserializing Java objects from the
+  network is an unnecessary risk inside an application's JVM. The real encoding must be plain data
+  covering the MXBean's open types, with a fixed list of allowed operations. The prototype node ran
+  whatever operation name it was sent.
+- **Policy still applies on the node.** Relayed calls go through the same MBean operations as
+  `logctl`'s do today, so they reach the same policy checks (§9.2). S3's limit on message text is
+  not enforced by that and needs its own check.
+
 ### Question 8. OpAMP: borrow the shape, do not adopt the protocol
 
 OpAMP (Open Agent Management Protocol) is OpenTelemetry's protocol for managing a fleet of agents
 from a server. Like the SCS, it has agents connect out to a server, report their status and accept
 configuration. This answer comes from reading the spec and the Java client's README and build file.
-Nothing was run. Section names below are those in OpAMP's `specification.md`.
+No OpAMP code was run. Section names below are those in OpAMP's `specification.md`.
 
 #### Why not adopt it
 
@@ -139,16 +283,37 @@ isn't required; it doesn't select JSON or any other format.
 
 ## Not established
 
-- Questions 1–7 and 9.
+- Questions 1–3, 5–7 and 9.
+- **From question 4:** real network latency, proxies and idle timeouts; TLS or tokens (question 5);
+  agents reconnecting or the SCS restarting (question 6); a network partition, as opposed to a
+  killed process; fan-out to more than seven nodes; several operators or commands at once; WildFly, Quarkus
+  and Log4j 2 nodes; Windows; the prototype on any JDK but 21; a result of realistic size (the test
+  app has very few loggers); relaying a policy refusal.
 - **The other prior art named in the issue:** Elastic APM central configuration and Datadog remote
   configuration. Neither design has been reviewed. Datadog's use of signed configuration is worth
   reading before S2's reserved signature field is specified.
 - How OpAMP's Java client behaves in practice (size, startup cost, reconnects). It was not run, and
   the decision doesn't depend on it.
 
+## Harness
+
+Question 4 used about 360 lines of throwaway Java and a small Python delay proxy, run in a scratch
+directory. They are not committed.
+
+- One machine: AMD Ryzen 5 3400G (8 threads), Fedora, kernel 7.3.6, Temurin 21.0.12. It was not
+  isolated or pinned, so these are not benchmark-grade numbers.
+- **SCS:** one JVM with a long-poll endpoint on `jdk.httpserver`, a minimal RFC 6455 WebSocket
+  server, the relay bean and the fleet bean. It listened on `127.0.0.1` only, without TLS or
+  authentication.
+- **Nodes:** small Logback 1.5.12 apps, each with the 1.1.0-alpha.1 agent and the prototype client,
+  which used `java.net.http` over HTTP/1.1. `KUBERNETES_SERVICE_HOST` and `HOSTNAME` were set so
+  that the real #260 code named them. Each JVM had its own `user.home`.
+- **Up to seven registered nodes** for the behaviour checks, plus one that was refused. The latency
+  runs had ten, with one or three targeted at a time.
+
 ## Sources
 
-Read on 2026-11-30:
+For question 8, read on 2026-11-30:
 
 - OpAMP specification at
   [`a7cdbc9`](https://github.com/open-telemetry/opamp-spec/blob/a7cdbc9d10d77dc4255a7250b635788095ec3477/specification.md)
