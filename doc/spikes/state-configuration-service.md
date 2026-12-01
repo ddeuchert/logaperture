@@ -5,7 +5,8 @@ answered as far as one machine allows. Questions 8 (OpAMP) and 9 (sharing the cl
 Quarkus extension) are answered, and question 9's prototype was run inside Quarkus. The rules for
 managed nodes and fleet state (S4 and S6) are agreed and prototyped, including two additions to #12
 from the Quarkus run (the first is not built). Question 3 is partly answered: the images are checked, the platforms are
-not. Question 7 (hosting) is agreed (Q7.1–Q7.8), based on documentation. It is not checked on Azure.
+not. Question 7 (hosting) is agreed (Q7.1–Q7.10). Q7.5, Q7.6 and Q7.9 are prototyped locally,
+Q7.10 is not built, and nothing has been checked on Azure.
 Questions 1 and 2 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
@@ -67,13 +68,13 @@ Numbered as in the issue, which has the full wording.
 
 | # | Question | State |
 |---|---|---|
-| 1 | Connecting out from an App Service Environment instance | Open; needs Azure |
-| 2 | Connecting out from an AKS pod, including under a NetworkPolicy | Open; needs Azure |
+| 1 | Connecting out from an App Service Environment instance | Open; outbound HTTPS is assumed as a requirement (question 7); to be confirmed on Azure |
+| 2 | Connecting out from an AKS pod, including under a NetworkPolicy | Open; outbound HTTPS is assumed as a requirement (question 7); to be confirmed on Azure |
 | 3 | `java.net.http` availability; long-poll or WebSocket | **Partly answered** (2026-11-30): the module is in all nine images checked; long-poll chosen provisionally; timeouts and proxies need Azure |
 | 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | **Answered locally: it works** (2026-11-30); network latency needs Azure |
 | 5 | TLS with a pinned server key and a fleet token | **Mechanism answered locally: it works** (2026-11-30); Kubernetes secrets and App Service settings not tested |
 | 6 | Behaviour when the SCS is unreachable | **Answered locally** (2026-11-30), except taking the fleet state on reconnect (S4) |
-| 7 | Hosting the SCS, and how an operator reaches it | **Agreed from documentation** (Q7.1–Q7.8, 2026-12-01); nothing run on Azure |
+| 7 | Hosting the SCS, and how an operator reaches it | **Agreed from documentation** and a local prototype (Q7.1–Q7.10, 2026-12-01); Q7.10 not built; outbound HTTPS from the nodes is assumed; nothing run on Azure |
 | 8 | OpAMP: adopt the protocol, or borrow its shape? | **Answered: borrow the shape** (agreed 2026-11-30) |
 | 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | **Answered: yes** (2026-11-30); run in Quarkus, in production, dev and test mode |
 
@@ -436,7 +437,9 @@ For the spec:
 
 ### Question 7. Where the SCS runs, and how an operator reaches it
 
-**Status: the maintainer agreed to Q7.1–Q7.8 on 2026-12-01. Nothing was run on Azure.** The Azure
+**Status: the maintainer agreed to Q7.1–Q7.8 on 2026-12-01. Q7.5 and
+Q7.6 were then prototyped on one machine. Q7.9 and Q7.10 came from that and were also
+agreed on 2026-12-01. Q7.10 is not built. Nothing was run on Azure.** The Azure
 checks could still change them. The
 platform facts come from Microsoft's and Kubernetes' documentation, read on 2026-12-01 (links under
 "Sources"). One small local check is described under Q7.4.
@@ -453,6 +456,20 @@ platform facts come from Microsoft's and Kubernetes' documentation, read on 2026
 
 Short outages are acceptable: nodes keep their settings (#5). **So the SCS needs to be safe more than
 highly available. The first release should run one SCS, with no standby.**
+
+**Network assumption (the maintainer, 2026-12-01): nodes on AKS or ASE must have outbound HTTPS access
+to the SCS.** This is a requirement for using an SCS. It is not yet a test result. From S1 and Q7.2, it
+also means:
+
+- **Nodes open every connection.** The SCS never connects to a node, so nodes need no new inbound
+  rule. The SCS's side must allow the inbound connection. DNS (if a name is used) and routing must
+  also work.
+- **The TLS connection must reach the SCS unchanged.** A firewall or proxy that decrypts and
+  re-encrypts HTTPS presents its own key, so the pin check fails. Reaching the SCS through an HTTP
+  proxy (`CONNECT`) has not been tested. The assumption does not require proxy support.
+- **The operations team chooses the host and port.** One SCS can serve nodes on both platforms if all
+  of them have this access. AKS and ASE do not need to reach each other, unless the SCS runs on AKS
+  and serves ASE nodes. Those nodes must then be able to reach its address there.
 
 #### How the options compare
 
@@ -539,7 +556,7 @@ not know, such as FUSE. *Alternative:* a warning, which is easy to miss.
 lock, and then saves a random owner id. Before each save, and regularly in between, it checks that id
 and makes a small durable write. If either fails, or is too slow, it stops answering nodes, which keep
 their settings (#5). This is meant to **limit** how long an old SCS keeps answering after its disk is
-detached. A read alone is not enough, because it may come from memory. **It is not a second lock:**
+detached. A read alone is not enough, because it may come from memory (reasoned, not tested). **It is not a second lock:**
 checking an id and then saving is not one atomic step, so it does not make shared storage safe. There
 is still a gap until the next check. If storage calls can hang, the time limit must be checked on a
 separate thread. *Alternative:* rely only on the lock and Kubernetes, which leaves the case above
@@ -556,8 +573,10 @@ settings.
 - **It never sets up storage by itself.** That would hide the loss of a volume. An operator must ask
   for setup, after seeing a warning about what an empty SCS means for nodes that still hold settings.
 - **It still exits** if another SCS holds the lock, or if the file system is refused (Q7.4).
-- **It can also be asked to start this way,** to see what an outside restore, such as a disk snapshot,
-  would change **before** any node follows it. This helps with #8's trade-off, but only if the
+- **It can also be asked to start this way,** to see an outside restore, such as a disk snapshot,
+  **before** any node follows it. *Corrected (2026-12-01):* this said that it would show what would
+  change. **It cannot know what nodes hold now,** because it does not talk to them. It can only show
+  the settings it has loaded, or compare them with a backup the operator supplies. This helps with #8's trade-off, but only if the
   operator remembers to do it. It has to be turned on before the restored SCS starts.
 - **On AKS, do not let a health check restart it in this state.** The liveness check should pass, so
   the pod stays up, and the readiness check should fail. One unavailable fleet (#8) must not fail
@@ -593,6 +612,109 @@ would change (#8). Files copied while it runs, or a disk snapshot, might contain
 but not another. Such a copy might need repair, or might be valid but out of date. The spec must add a
 **backup** command, because only restore has been described so far.
 
+#### What the hosting prototype found
+
+Run on 2026-12-01 on one machine, with JDK 21. Q7.4's type check, Q7.5 and Q7.6 were added to the
+prototype SCS. The nodes were unchanged. For most Q7.5 tests, the SCS's storage was a disk image
+mounted with `fuse2fs`. **Killing `fuse2fs` made the storage fail, like a detached disk. Pausing it
+made storage calls hang.** A separate probe recorded about every 50 ms whether the SCS was answering,
+and levels were checked in **what the application logged**. The SCS checked its storage every second,
+with a 3 s limit. The limit counts from the **start** of the last good check. "Control" means the same
+test with the protection turned off. Each case was run once unless the text says otherwise.
+
+**An SCS that loses its storage does keep answering nodes from memory. Q7.5 stopped it.**
+
+| Case | Control | With Q7.5 |
+|---|---|---|
+| Storage detached | Still answering when the test ended, 10 s later. **A new node took the old `DEBUG`.** | Last answer 0.13 s later. The new node stayed at its baseline, and the existing node kept `DEBUG`. |
+| Storage hung | The same | Last answer 2.1 s later, and the same result for the nodes. The process exited while storage was still hung. |
+| A second SCS takes over (the lock turned off in both) | Not run | Last answer 0.54–0.88 s after the new SCS saved its owner id (3 runs). |
+| SCS paused, another takes over and resets `DEBUG`, then the first resumes | **It kept answering, gave a new node the old `DEBUG`, and its next change overwrote the new SCS's saved state.** | No answers after it resumed. Its change was refused, and the saved state was not touched. |
+| A change while storage hung | Not run | It was never saved. `health` still answered meanwhile. The SCS then exited, and the test client showed only a Java error. |
+
+When the SCS stopped, it closed its listener and exited with code 3 a second later. The platform then
+restarts it, and it reads its state again. The exact times depend on when the last check ran. **The
+limits here are for tests only.** The spec must set them from real disk timings (A8). If they are too
+short, a slow disk would cause needless outages.
+
+**Four details matter:**
+
+- **Take the lock again after a disk is mounted.** If the disk is missing at startup, the SCS sees only
+  the empty folder underneath, and locks a file there. In the control, the disk was mounted later and
+  the SCS started serving **without holding the lock on it**. A second SCS could start on the same
+  disk. The first stopped within about a second, but only because Q7.5 saw the new owner. With the
+  lock taken again at each check in maintenance, the second SCS could not start.
+- **Each check should overwrite one small file in place.** On a full 1 MB `tmpfs`, checks that wrote a
+  new file stopped the SCS, and so stopped **every fleet**. Overwriting in place kept it running. A
+  change on the full disk failed cleanly, and worked once space was freed. **This was not tested on
+  ext4.** On the `fuse2fs` image, even overwriting in place failed on a full disk, which may be a
+  limit of `fuse2fs`. The SCS should also warn when space is low.
+- **Add a fleet to the list in memory only after the list is saved.** The earlier prototype did it
+  first. If that save failed, a retry succeeded, but **the fleet was not in the saved list**. The
+  control then went into maintenance at its next restart. With the fix, the list was right and it
+  started normally.
+- **A save can fail after the new file is already in place.** See Q7.9.
+
+**Maintenance (Q7.6) worked.** In this state, `/live` returned 200, and `/ready` and joins returned
+503. No nodes joined until the operator ran `serve`. Connected nodes kept their settings. Commands
+were run with the prototype's small test client, and their names are placeholders.
+
+| Case | Result |
+|---|---|
+| Storage never set up | Stayed in maintenance, including after a restart. `setup` first showed the path, the disk and a warning. `setup --yes` worked, but only `serve` let nodes join. Once serving, `setup` was refused. |
+| List missing, with two fleets | Changes and `serve` were refused. `rebuild-list` showed the new list and changed nothing. After `--yes` and `serve`, both fleets were in sync. |
+| A state file not in the list | The same repair worked, and both nodes kept `DEBUG`. |
+| **List lost, and one fleet's state file too** | The SCS cannot know that the fleet existed. **When it was not named in `rebuild-list`, it looked new and its node removed `DEBUG`.** When it was named, it was unavailable and its node kept `DEBUG`. `/live` and `/ready` stayed at 200. |
+| Asked to start in maintenance after an outside restore | The node did not follow the old `DEBUG`. The SCS listed its loaded settings and compared them with a backup. After restoring that backup and running `serve`, the node stayed at its normal level. |
+| A second SCS, while the first was serving and then in maintenance | Exited with code 2 both times. |
+| Network file system (type simulated as `cifs` and `nfs4`) | Exited with code 2. |
+| Storage directory missing | Stayed in maintenance, and `setup` was refused. |
+| Storage lost, then the SCS restarted | Stayed in maintenance, and the node kept `DEBUG`. Once the disk was back, it needed `recheck` and `serve` (see Q7.10). |
+
+**For the spec:**
+
+- **`rebuild-list` cannot find a fleet that has lost both its list entry and its state file.** Its
+  preview must say so and suggest restoring the list from a backup first. It must also let the
+  operator name missing fleets, which become unavailable.
+- **An unmounted disk can look like storage that is not set up.** The `setup` warning must show the
+  disk and file system, and tell the operator to check that the right disk is mounted.
+- **If the SCS exits during a change, `logctl` must say that the change is not confirmed,** not show a
+  Java error. The operator can check once the SCS is back.
+- `health` must not wait for a save that is in progress. The final check before each answer must not
+  wait for one either.
+
+**Two more decisions (agreed on 2026-12-01):**
+
+**Q7.9. If a save might have happened, report it as not confirmed and restart the SCS.** A save writes
+a temporary file, renames it, and then syncs the folder. If the rename or the sync fails, the new state
+may be in place. In the control, an error was injected after the rename. The operator saw a plain
+error, and the node stayed at `INFO`, but **after a restart the "failed" `DEBUG` took effect**. With
+this rule, the operator saw `NOT CONFIRMED`. The SCS stopped and, after a restart, followed what was
+saved: `DEBUG`. Earlier failures, such as a full disk, leave the old file in place and do not stop the
+SCS. *Alternative:* keep running with the old state in memory, which might not match what is saved
+until a restart.
+
+**Q7.10. Leave maintenance automatically only if the problem goes away without a repair.** In the
+prototype, the SCS waits for an operator after any problem, even a disk that was briefly missing.
+*Agreed, not built:* it keeps checking. If the problem goes away with no setup or repair, it takes
+the lock again, runs every startup check, reads its state again, and then starts answering. A process
+restart would do the same. It still waits for `serve` after a setup or repair, or if it was asked to
+start in maintenance. *Trade-off:* as at any start, it cannot tell that the mounted disk is the wrong
+one if its state is valid. *Alternative:* always wait for an operator, which makes a short disk problem
+last until someone acts.
+
+**Not tested:** Azure, a container or `systemd`; a real detached or slow disk; a process stuck in a
+storage call that the kernel cannot interrupt; a disk that becomes read-only; a full ext4 disk; a
+paused or suspended VM (the pause test stopped only the process); `/live` after the SCS stops (its
+listener closes at once); a network mount; a crash during a repair; unknown file system types; a JDK
+other than 21; and shared storage. The lock-off tests ran on one machine, so they do not show how shared
+storage behaves.
+
+**Reruns:** the first takeover time was wrong, because a helper overwrote the script's start time. Its
+timing comes from three later runs. The first full-disk tests used `fuse2fs`, where the check failed
+before the list bug could happen. Both were rerun on `tmpfs`. In the first late-mount test, the disk did
+not mount. The rerun stops if it does not, and only its result is reported.
+
 #### What must be checked on Azure
 
 Use a test environment and a fleet that does not matter. **Do not simulate a node failure in
@@ -601,26 +723,27 @@ if the decision holds.
 
 | # | Check | Pass |
 |---|---|---|
-| **A1** | Where are the ASE, AKS and any VM? Are they in the same virtual network or peered? What do the NSGs, routes, firewall and DNS allow? | Nodes can reach the chosen private address and port |
+| **A1** | From each node platform, can nodes open an outbound HTTPS connection to the SCS's address and port? Check egress rules (NSGs, NetworkPolicy, firewall), routes, DNS, and the inbound rules on the SCS's side. | Yes, as the network assumption requires. Nodes need no new inbound rule. |
 | **A2** | From an ASE instance and an AKS pod, get the SCS's certificate with a tool such as `openssl s_client`, and compare its **public key** with the pin | It is the SCS's own key, so nothing in between ended TLS (Q7.2) |
 | **A3** | Poll for at least 30 minutes, with 25–30 s polls, from both platforms. Include quiet periods, and Always On both on and off. | No unexpected disconnects. Always On's effect is known (question 3). |
 | **A4** | AKS version, and whether an Azure Disk claim with `ReadWriteOncePod` binds and a second pod using it is refused | Refused; otherwise use `ReadWriteOnce` (Q7.3) |
 | **A5** | On a `ReadWriteOnce` disk, start a second SCS on the **same node** | The lock stops it |
 | **A6** | Update and delete the pod normally, and drain its node. Log when each SCS starts and stops answering. | Never two at once. Record how long nodes are without an SCS. |
-| **A7** | In a disposable cluster: make a node unreachable while its SCS is still running, then follow the recovery steps. Once Q7.5 is built, repeat with it on. | The old SCS stops answering within the agreed time. Record how long recovery takes and any time both answer. |
-| **A8** | Check the disk's redundancy and zones, its reclaim policy, and `fsync` time | They match the docs and the availability needed |
+| **A7** | In a disposable cluster: make a node unreachable while its SCS is still running, then follow the recovery steps. Run it with Q7.5 off and then on (the prototype can do both). | The old SCS stops answering within the agreed time. Record how long recovery takes and any time both answer. |
+| **A8** | Check the disk's redundancy and zones, its reclaim policy, and `fsync` times, including slow ones. On a full ext4 disk, check that overwriting a file in place still works. | They match the docs and the availability needed, and Q7.5's limits can be set from them. The overwrite works. |
 | **A9** | On Azure Files mounted over SMB, with and without `nobrl`, and over NFS if it is an option: take the lock from two nodes. Check the file-system type in Java. | Q7.4 refuses each type. The lock results are only evidence, because these are not supported. |
 | **A10** | Who can use `pods/exec`, create pods or read secrets in the planned namespace? Who can use SSH and `sudo` on the VM? What do the platform's logs record? | Only the intended operators have access, and the audit gap is understood |
 | **A11** | Will the cluster's Pod Security rules allow the pod to run as a non-root user, with a writable `/tmp` and a JDK image? Can `logctl` attach? | `logctl` works from `kubectl exec` |
-| **A12** | Once Q7.6 is built: start with storage that is not set up, with the list missing, and after restoring a snapshot | The pod stays up, nodes are not answered, and `logctl` can show and repair the problem |
+| **A12** | Start with storage that is not set up, with the list missing, and after restoring a snapshot | The pod stays up, nodes are not answered, and `logctl` can show and repair the problem |
 
-A1, the cluster version and its Pod Security rules, and A10 need only read access. The rest need a
-test deployment. A2 and A3 can use a small test server. A5–A7 need an SCS, and the current prototype
-is enough for a first run. A7's repeat and A12 need code that does not exist yet.
+Reviewing the rules for A1, the cluster version and its Pod Security rules, and A10 need only read
+access. Connecting for A1 can use the same small test server as A2 and A3. The rest need a
+test deployment. A2 and A3 can use a small test server. A5–A7 and A12 need an SCS, and the prototype
+is enough for a first run. It is throwaway code that is not committed, so it would need packaging.
 
-**The answer that most affects the choice: can the App Service Environment reach the AKS network
-privately?** If so, one SCS on either host could serve both. If not, each side needs its own, or the
-networks must be connected.
+**The network assumption settles what the design needs, so host choice no longer waits for A1.** A1
+and A2 still check each environment: A1 checks that nodes have the access, and A2 that TLS reaches the
+SCS unchanged.
 
 ### Question 8. OpAMP: borrow the shape, do not adopt the protocol
 
@@ -1393,7 +1516,8 @@ log for each start, and the script now stops unless `DEBUG` is on first. Only th
 
 - Questions 1 and 2.
 - **From question 7:** everything on Azure (see its checklist). Only Java's file-system type was
-  checked, and only on local file systems. The maintenance state and the owner check were not built.
+  checked, and only on local file systems. See also "Not tested" under "What the hosting prototype
+  found".
   Azure Container Instances was not reviewed properly.
 - **From question 3:** real timeouts and proxies in an App Service Environment and on AKS, including
   WebSocket idle limits; the image App Service runs for the real app; the app's actual image if it
