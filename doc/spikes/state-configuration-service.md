@@ -596,8 +596,9 @@ Native image is not a factor, because the extension doesn't support it.
 
 **Status: all the rules below were agreed by the maintainer on 2026-11-30, and then prototyped the
 same day. Later that day, the maintainer agreed to make the SCS the single source of truth. That
-replaced #8 and changed #4, #16 and #18 to match. The changes have not been prototyped yet. The
-earlier versions are in commit `64ff30b0`.** "Recommended" marks the option that was agreed, and each "Alternative" was not chosen. The
+replaced #8 and changed #4, #16 and #18 to match. The changes were then tested, except as listed in
+"Not established". The tests led to three more protections, also agreed, in #4, #8 and #16 (see
+"What the second prototype run found"). The earlier versions are in commit `64ff30b0`.** "Recommended" marks the option that was agreed, and each "Alternative" was not chosen. The
 first draft assumed that managed nodes kept direct `logctl` access and local state, which S6
 removes. Rule numbers are kept: **#1, #2 and #11 are retired**. #12–#15 came with S6, and #16–#18
 with the revised S5. These numbers are not GitHub issues.
@@ -704,6 +705,7 @@ restored since.
 - The revision is for operators and audit records. Nodes do not use it for ordering, and it can
   repeat after a restore.
 - Sessions do not survive an SCS restart. Every node joins again and gets a complete snapshot.
+- **A node compares each whole setting, not only its id.** Ids are random and never reused.
 
 *Alternative:* replay each missed command, which needs a full history and a rule for duplicates.
 
@@ -745,6 +747,8 @@ Protection against mistakes belongs in the SCS, not in the nodes:
 - **The SCS's restore command** shows what would change and asks before it saves. The restored
   settings become the fleet's next revision, with an audit record. Timed settings keep their original
   expiry times, and any that have expired are dropped.
+- **Each state file has a checksum.** If it does not match, the fleet is unavailable. A file edited
+  by hand needs a new checksum.
 - **The SCS reads its files only when it starts or when told to restore one.** To replace a file
   by hand, stop the SCS first.
 - **Only one SCS may use a set of stored state at a time.** Otherwise, two SCSs holding different
@@ -863,7 +867,10 @@ SCS, they need different fleet names (#18).
 Otherwise, if it lost its storage, every fleet would look new, and nodes would remove all their
 fleet settings (#8). The SCS also keeps a durable list of
 the fleets with saved settings, and reports any whose file is missing. The list and the new file must
-be saved so that a crash between the two steps can be detected.
+be saved so that a crash between the two steps can be detected. Set-up creates an empty list. **The
+SCS refuses to start if the list is missing, or if a state file is not in it.** Deleting a fleet
+removes its file before its list entry. One bad list therefore stops every fleet on a shared SCS, but
+nodes keep their settings meanwhile.
 
 **Because of the join token (S2.1), each SCS is the security boundary.** Anyone with the token can
 join any fleet on that SCS, see its settings (including any text in its rules), pose as a new node,
@@ -941,7 +948,7 @@ only in what the SCS reported. Each case was run once unless the text says other
 
 **The rules worked, but the prototype found two problems with #8 as it was then agreed.** The revised
 #8 removes the history checks behind both, so neither correction is needed. **The
-revised #8 has not been prototyped.** The proposals below are kept only as a record:
+second run, below, tested the revised rules.** The proposals below are kept only as a record:
 
 1. **A "confirmed" mark is not enough. A confirmed state must list the exact histories it may
    replace.** #8 says that confirming "tells the nodes to accept" the state. If that is only a mark
@@ -1030,6 +1037,66 @@ follow the restored state in each restore case below, without waiting for anyone
   check each change before saving it, because a bad one fails on every node.
 - **Audit:** on each node, changes still show the JVM's account and `source=jmx`, as in question 4.
 
+#### What the second prototype run found
+
+Run later on 2026-11-30 with the revised #4 and #8, in the same way: one machine, JDK 21, and results
+checked in **what each application logged**. The nodes used Logback, except for the rule test, which
+used JUL. "Control" means the same test with the protection turned off. Each case was run once unless
+the text says otherwise.
+
+**The revised rules worked. They also make three protections necessary,** because nodes now follow
+whatever the SCS sends. **The maintainer agreed to all three on 2026-11-30:**
+
+1. **A node must compare the whole setting, not only its id, and ids must never be reused (#4).** The
+   prototype built rule ids from the revision number. An outside restore made the next change reuse a
+   number, and so a rule id. In the control, the node kept its **old** rule but reported `applied` for
+   the same revision. The new `drop` rule had no effect (8 matching lines in 2 s). When nodes compared
+   the whole setting, the lines stopped (0), even though the id was still reused. *Agreed:* do both:
+   compare the whole setting, and use random ids.
+2. **State files need a checksum (#8).** A file cut short can still load, with some settings missing.
+   In the control, the SCS loaded one of two settings, and **the node removed its sticky `DEBUG` and
+   reported `applied`**. With a checksum, the fleet was unavailable and the node kept `DEBUG`. A file
+   edited by hand also becomes unavailable unless its checksum is updated. A checksum cannot detect an
+   older, valid file. Under #8, nodes should follow that file.
+3. **Check the fleet list against the state files at startup (#16).** In the controls, when the list
+   was missing or emptied but the state files were still there, the fleet looked new and **the node
+   removed its `DEBUG`**. *Agreed:* refuse to start if the list is missing, or if a state file is
+   not in it. Set-up creates an empty list, and deleting a fleet removes its file before its list
+   entry. Both checks worked. Once the list was put back, the node was in sync again.
+
+| Check | Result |
+|---|---|
+| Older file put back outside the tools (revision 4 to 1), with two nodes connected and one new | All three turned `DEBUG` back on when they joined, with no one confirming. All showed `applied`. |
+| The same, then three more changes while a node was away (the first run's known limit) | The returning node held revision 3 and the SCS was at 5. The node removed the old `DEBUG`, which the SCS no longer had. |
+| Late messages, sent by the SCS on purpose: a repeat, a lower number, and an earlier session's snapshot **with a higher number** | All were ignored, and `DEBUG` stayed on. Nodes still showed `applied`. |
+| Restore command | The preview changed nothing. With `--yes`, the restored state became the next revision, with a log entry. `DEBUG` came back but ended at its **original** expiry time. The setting that had expired did not return. |
+| Restoring another fleet's file | Refused. |
+| Returning to a deleted fleet | Control (no empty snapshot): the node kept `DEBUG` and showed status `none`. With the empty snapshot: it removed `DEBUG` and showed `applied`. |
+| State file cut short, empty, unreadable (no permission) or missing | Unavailable each time, and the connected node kept its sticky `DEBUG`. A change was tried only with the file cut short, and was refused. With the file missing, a new node used its baseline. After a restore, both nodes had `DEBUG`. |
+| Timed setting while the state was unavailable | It still expired on both nodes. |
+| Starting empty (`start-empty` in the prototype) | Both nodes removed the sticky `DEBUG` without confirming. |
+| SCS killed and restarted with the same state | No gap in the node's `DEBUG` lines, which it logs every 500 ms. A shorter gap would not show. |
+| Whole volume put back from before the fleet's first change | The fleet looked new, and the node **removed its settings**. This follows #8: the files agree with each other, so the SCS cannot tell. The only sign was `NEW FLEET` in its log. |
+| Second SCS on the same storage, on a local disk | Refused to start. Once the first was killed, it started. **This says nothing about network storage.** |
+
+**For the spec:**
+
+- **Keep a copy of a damaged file** before a restore or an empty start replaces it. The prototype
+  overwrites it.
+- **Save the fleet's display name in the list too.** In the prototype, an unavailable fleet appeared
+  in lower case, because its name was saved only in its state file. It stayed that way after an empty
+  start.
+- **Retry settings that failed.** The prototype does not retry a setting that it could not apply or
+  remove until the next snapshot, so a node may not fully match the SCS until then. The code shows
+  this, but it was not tested.
+
+**Reruns:** the first run could not test an earlier session's snapshot, because restarting the SCS
+had cleared the one to send. It was rerun without a restart. The first restore preview said that it
+would remove a setting that had already expired. That prototype bug was fixed, and the preview passed
+when rerun. The first fleet-list and whole-volume tests were not valid: old lines in a shared log made
+the script continue before the node had joined, so `DEBUG` was never on. They were rerun with a new
+log for each start, and the script now stops unless `DEBUG` is on first. Only the reruns are reported.
+
 ## Not established
 
 - Questions 1, 2 and 7.
@@ -1037,8 +1104,12 @@ follow the restored state in each restore case below, without waiting for anyone
   WebSocket idle limits; the image App Service runs for the real app; the app's actual image if it
   is not one of those tested; custom `jlink` runtimes and applications started as modules; a
   WebSocket connection in the images; several commands in one poll; many waiting polls.
-- **From S4 and S6:** the revised #4 and #8 (session ordering, empty snapshots, restoring with no
-  confirmation, and the storage lock); changing a node's system clock or the SCS host's (the design uses
+- **From the second S4 and S6 run:** the storage lock on network storage, including Azure's, and
+  during a rolling update; moving a fleet to another SCS (#18); a crash while deleting a fleet or
+  restoring; a late message caused by a real network (the tests had the SCS send old snapshots); a
+  restore preview that is out of date by the time it is accepted; and retrying a setting that a node
+  could not apply or remove. Most first-run tests that the new rules did not affect were not repeated.
+- **From S4 and S6:** changing a node's system clock or the SCS host's (the design uses
   `System.nanoTime` on nodes, but no test changed a clock); a node with no logging context yet
   ("waiting"); a setting that fails while replacing an older one; policy refusals; `trim` rules;
   handler changes that follow a logger; reading from one node (question 4 covered the relay only
