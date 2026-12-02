@@ -5,8 +5,8 @@ answered as far as one machine allows. Questions 8 (OpAMP) and 9 (sharing the cl
 Quarkus extension) are answered, and question 9's prototype was run inside Quarkus. The rules for
 managed nodes and fleet state (S4 and S6) are agreed and prototyped, including two additions to #12
 from the Quarkus run (the first is not built). Question 3 is partly answered: the images are checked, the platforms are
-not. Question 7 (hosting) is agreed (Q7.1–Q7.10). Q7.5, Q7.6 and Q7.9 are prototyped locally,
-Q7.10 is not built, and nothing has been checked on Azure.
+not. Question 7 (hosting) is agreed (Q7.1–Q7.10). Q7.5, Q7.6, Q7.9 and Q7.10 are prototyped
+locally, and nothing has been checked on Azure.
 Questions 1 and 2 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
@@ -74,7 +74,7 @@ Numbered as in the issue, which has the full wording.
 | 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | **Answered locally: it works** (2026-11-30); network latency needs Azure |
 | 5 | TLS with a pinned server key and a fleet token | **Mechanism answered locally: it works** (2026-11-30); Kubernetes secrets and App Service settings not tested |
 | 6 | Behaviour when the SCS is unreachable | **Answered locally** (2026-11-30), except taking the fleet state on reconnect (S4) |
-| 7 | Hosting the SCS, and how an operator reaches it | **Agreed from documentation** and a local prototype (Q7.1–Q7.10, 2026-12-01); Q7.10 not built; outbound HTTPS from the nodes is assumed; nothing run on Azure |
+| 7 | Hosting the SCS, and how an operator reaches it | **Agreed from documentation** and a local prototype (Q7.1–Q7.10, 2026-12-01); Q7.5, Q7.6, Q7.9 and Q7.10 prototyped locally; outbound HTTPS from the nodes is assumed; nothing run on Azure |
 | 8 | OpAMP: adopt the protocol, or borrow its shape? | **Answered: borrow the shape** (agreed 2026-11-30) |
 | 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | **Answered: yes** (2026-11-30); run in Quarkus, in production, dev and test mode |
 
@@ -439,7 +439,7 @@ For the spec:
 
 **Status: the maintainer agreed to Q7.1–Q7.8 on 2026-12-01. Q7.5 and
 Q7.6 were then prototyped on one machine. Q7.9 and Q7.10 came from that and were also
-agreed on 2026-12-01. Q7.10 is not built. Nothing was run on Azure.** The Azure
+agreed on 2026-12-01, and Q7.10 was prototyped the same day. Nothing was run on Azure.** The Azure
 checks could still change them. The
 platform facts come from Microsoft's and Kubernetes' documentation, read on 2026-12-01 (links under
 "Sources"). One small local check is described under Q7.4.
@@ -669,7 +669,7 @@ were run with the prototype's small test client, and their names are placeholder
 | A second SCS, while the first was serving and then in maintenance | Exited with code 2 both times. |
 | Network file system (type simulated as `cifs` and `nfs4`) | Exited with code 2. |
 | Storage directory missing | Stayed in maintenance, and `setup` was refused. |
-| Storage lost, then the SCS restarted | Stayed in maintenance, and the node kept `DEBUG`. Once the disk was back, it needed `recheck` and `serve` (see Q7.10). |
+| Storage lost, then the SCS restarted | Stayed in maintenance, and the node kept `DEBUG`. Once the disk was back, it needed `recheck` and `serve`. Q7.10 changed this (below). |
 
 **For the spec:**
 
@@ -695,13 +695,42 @@ SCS. *Alternative:* keep running with the old state in memory, which might not m
 until a restart.
 
 **Q7.10. Leave maintenance automatically only if the problem goes away without a repair.** In the
-prototype, the SCS waits for an operator after any problem, even a disk that was briefly missing.
-*Agreed, not built:* it keeps checking. If the problem goes away with no setup or repair, it takes
+prototype, the SCS waited for an operator after any problem, even a disk that was briefly missing.
+*Agreed, and prototyped (results below):* it keeps checking. If the problem goes away with no setup or repair, it takes
 the lock again, runs every startup check, reads its state again, and then starts answering. A process
 restart would do the same. It still waits for `serve` after a setup or repair, or if it was asked to
 start in maintenance. *Trade-off:* as at any start, it cannot tell that the mounted disk is the wrong
 one if its state is valid. *Alternative:* always wait for an operator, which makes a short disk problem
 last until someone acts.
+
+**Q7.10 prototype (2026-12-01, one machine, JDK 21).** The SCS looked again every 0.5 s in
+maintenance (a test value). A restore or `start-empty` in maintenance also counts as a repair, so it
+waits for `serve` too. The lock is now taken again only when the storage folder itself has changed (a
+different device or inode), not at every look. Each case was run once, then rerun after a mistake in the
+test script (below).
+
+| Case | Without Q7.10 (control) | With Q7.10 |
+|---|---|---|
+| Disk lost while serving, SCS restarted, disk mounted again | Stayed in maintenance. **A second SCS then started on the same disk,** because the first still held its lock on the empty folder underneath. | Answered nodes again within one look. The node kept `DEBUG` throughout. A second SCS exited with code 2. |
+| Storage folder missing at start, then a set-up disk mounted | Not run | Answered nodes within 0.2 s, holding the lock on the disk. A second SCS exited with code 2. |
+| Asked to start in maintenance, with nothing wrong | Not run | Did not answer nodes for 4 s, until `serve` |
+| Storage never set up | Not run | Did not set it up. After `setup --yes`, it still waited for `serve`. |
+| Fleet list missing | Not run | Waited before the repair, and again after `rebuild-list --yes` until `serve`. The node kept `DEBUG`. |
+| **A different disk with valid state mounted** | Not run | **Answered nodes in 0.5 s. That disk had no settings for the fleet, so its node removed `DEBUG`.** This is the agreed trade-off. |
+
+**For the spec:**
+
+- **Files must be put back all at once** (reasoned, not tested). If an operator copies files back one at
+  a time while the SCS is in maintenance, it might look between the copies. It could see the list
+  before a state file, find no problem, and load that fleet as unavailable until a restart. Put a
+  prepared folder back with one rename, or ask for maintenance first.
+- The wrong-disk case is the same as at any start, but now needs no operator at all. The `setup`
+  warning does not help, because the disk looks set up. A storage id checked against something kept
+  off the disk would catch it. That was not prototyped.
+
+**Rerun:** the first run expected two joins in a log that is cleared at each restart, so it reported
+"only 1 joined" when the node had joined. The script was fixed and rerun. Only the rerun is reported,
+and its results matched.
 
 **Not tested:** Azure, a container or `systemd`; a real detached or slow disk; a process stuck in a
 storage call that the kernel cannot interrupt; a disk that becomes read-only; a full ext4 disk; a
@@ -752,9 +781,13 @@ Environment, with the SCS and `logctl` on a Linux VM. AKS stays a supported host
 this test, so A4–A7 wait. It will run in a personal subscription, so the environment is created for each
 test and deleted afterwards. **Nothing has been run on Azure yet.**
 
-- **Scope:** the first kit covers A1, A2, A3 and a two-fleet test. One app uses the agent, and the other
-  uses the extension. `logctl` cannot use an SCS yet, so a small test client stands in for it. Q7.10,
-  real-disk tests (part of A8) and A12 are not in the kit yet.
+- **Scope:** the kit covers A1, A2, A3 and a two-fleet test. One app uses the agent, and the other
+  uses the extension. `logctl` cannot use an SCS yet, so a small test client stands in for it.
+- **Tests on the VM (added 2026-12-01):** `fsync` timings and an in-place overwrite on a full ext4 disk
+  (A8). Q7.5 with the disk frozen, so that writes hang, and with the disk **detached in Azure while in
+  use**. Then Q7.10 once it is mounted again. A12 with the list missing, with storage that is not set up,
+  with maintenance requested, and after swapping in a disk made from an Azure snapshot. The full-disk test
+  uses a separate small disk image, never the state disk. The storage-check timings are test values.
 - **Cost:** at East US list prices on 2026-12-01, one Linux I1v2 instance costs $0.386 an hour. An
   **empty** ASE v3 is billed as one Windows I1v2 instance, at $0.547. Microsoft says that an ASE "can
   take more than one hour" to create. The kit therefore sets up the VM and SCS, and checks them, before
@@ -772,7 +805,10 @@ test and deleted afterwards. **Nothing has been run on Azure yet.**
 The kit's app packages worked against an SCS on one machine: both routes joined, each saw the SCS's key,
 and `DEBUG` changed only one fleet. The scripts were tested only with stand-ins for `az`, `ssh`, `scp`
 and `curl`, including failures during setup and teardown. Their `az` options are all in Microsoft's
-reference. The VM install script was checked only for syntax.
+reference. The VM install script and the part of the VM tests that runs on the VM were checked only for
+syntax, because they need root, `systemd` and a real disk. Microsoft says to unmount a data disk before
+detaching it ([detach a disk](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/detach-disk)).
+The detach test deliberately does not, to act like a lost disk.
 
 Sources, read on 2026-12-01:
 [ASE overview and pricing](https://learn.microsoft.com/en-us/azure/app-service/environment/overview),
