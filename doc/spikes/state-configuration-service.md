@@ -745,6 +745,41 @@ is enough for a first run. It is throwaway code that is not committed, so it wou
 and A2 still check each environment: A1 checks that nodes have the access, and A2 that TLS reaches the
 SCS unchanged.
 
+#### First Azure test: nodes on ASE, SCS on a Linux VM
+
+**Chosen by the maintainer on 2026-12-01 as the simplest setup to support:** nodes on an App Service
+Environment, with the SCS and `logctl` on a Linux VM. AKS stays a supported host (Q7.1), but is not in
+this test, so A4–A7 wait. It will run in a personal subscription, so the environment is created for each
+test and deleted afterwards. **Nothing has been run on Azure yet.**
+
+- **Scope:** the first kit covers A1, A2, A3 and a two-fleet test. One app uses the agent, and the other
+  uses the extension. `logctl` cannot use an SCS yet, so a small test client stands in for it. Q7.10,
+  real-disk tests (part of A8) and A12 are not in the kit yet.
+- **Cost:** at East US list prices on 2026-12-01, one Linux I1v2 instance costs $0.386 an hour. An
+  **empty** ASE v3 is billed as one Windows I1v2 instance, at $0.547. Microsoft says that an ASE "can
+  take more than one hour" to create. The kit therefore sets up the VM and SCS, and checks them, before
+  it creates the ASE. It can also be rehearsed on a regular B1 plan ($0.017 an hour). That is not a
+  test of ASE. Actual bills, and the time to create and delete an ASE, have not been measured.
+- **Inbound access:** the test ASE has a public entry point, limited to the operator's address, so the
+  kit can deploy from outside the network. In both types, outbound traffic starts in the ASE's subnet, but
+  another environment may have different firewalls, routes and DNS.
+- **For the spec (host setup):**
+  - Put the SCS's state in a **folder on** the mounted disk, not at the mount point. If the disk is
+    missing, the folder is too, so it cannot look like storage that has not been set up (Q7.6).
+  - Let the SCS's account use port 443 with `net.ipv4.ip_unprivileged_port_start`. Giving the JVM extra
+    capabilities might stop `logctl` from attaching (not tested).
+
+The kit's app packages worked against an SCS on one machine: both routes joined, each saw the SCS's key,
+and `DEBUG` changed only one fleet. The scripts were tested only with stand-ins for `az`, `ssh`, `scp`
+and `curl`, including failures during setup and teardown. Their `az` options are all in Microsoft's
+reference. The VM install script was checked only for syntax.
+
+Sources, read on 2026-12-01:
+[ASE overview and pricing](https://learn.microsoft.com/en-us/azure/app-service/environment/overview),
+[creating](https://learn.microsoft.com/en-us/azure/app-service/environment/creation) and
+[using](https://learn.microsoft.com/en-us/azure/app-service/environment/using) an ASE, and the
+[retail prices API](https://prices.azure.com/api/retail/prices).
+
 ### Question 8. OpAMP: borrow the shape, do not adopt the protocol
 
 OpAMP (Open Agent Management Protocol) is OpenTelemetry's protocol for managing a fleet of agents
