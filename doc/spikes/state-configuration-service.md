@@ -6,8 +6,8 @@ Quarkus extension) are answered, and question 9's prototype was run inside Quark
 managed nodes and fleet state (S4 and S6) are agreed and prototyped, including two additions to #12
 from the Quarkus run (the first is not built). Question 3 is partly answered: the images are checked, the platforms are
 not. Question 7 (hosting) is agreed (Q7.1–Q7.10). Q7.5, Q7.6, Q7.9 and Q7.10 are prototyped
-locally, and nothing has been checked on Azure.
-Questions 1 and 2 are open.
+locally. A rehearsal on Azure, with the nodes on a regular App Service plan instead of an App Service
+Environment, passed on 2026-12-02. Questions 1 and 2 are open.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
 (no outbound connections, to be amended with the SCS spec and code, not by this spike), §9.10 (the
@@ -74,7 +74,7 @@ Numbered as in the issue, which has the full wording.
 | 4 | Full round trip through a minimal SCS to two or more nodes, and its latency | **Answered locally: it works** (2026-11-30); network latency needs Azure |
 | 5 | TLS with a pinned server key and a fleet token | **Mechanism answered locally: it works** (2026-11-30); Kubernetes secrets and App Service settings not tested |
 | 6 | Behaviour when the SCS is unreachable | **Answered locally** (2026-11-30), except taking the fleet state on reconnect (S4) |
-| 7 | Hosting the SCS, and how an operator reaches it | **Agreed from documentation** and a local prototype (Q7.1–Q7.10, 2026-12-01); Q7.5, Q7.6, Q7.9 and Q7.10 prototyped locally; outbound HTTPS from the nodes is assumed; nothing run on Azure |
+| 7 | Hosting the SCS, and how an operator reaches it | **Agreed from documentation** and a local prototype (Q7.1–Q7.10, 2026-12-01); Q7.5, Q7.6, Q7.9 and Q7.10 prototyped locally, then on an Azure VM (2026-12-02); outbound HTTPS from the nodes is assumed; not yet run with an App Service Environment |
 | 8 | OpAMP: adopt the protocol, or borrow its shape? | **Answered: borrow the shape** (agreed 2026-11-30) |
 | 9 | Whether the Quarkus extension ([#267](https://github.com/ddeuchert/logaperture/issues/267)) can share the client | **Answered: yes** (2026-11-30); run in Quarkus, in production, dev and test mode |
 
@@ -439,8 +439,9 @@ For the spec:
 
 **Status: the maintainer agreed to Q7.1–Q7.8 on 2026-12-01. Q7.5 and
 Q7.6 were then prototyped on one machine. Q7.9 and Q7.10 came from that and were also
-agreed on 2026-12-01, and Q7.10 was prototyped the same day. Nothing was run on Azure.** The Azure
-checks could still change them. The
+agreed on 2026-12-01, and Q7.10 was prototyped the same day. A rehearsal on Azure passed on
+2026-12-02, with the SCS on a VM and the nodes on a regular App Service plan (see "Rehearsal on a B1
+plan").** The checks with an App Service Environment could still change them. The
 platform facts come from Microsoft's and Kubernetes' documentation, read on 2026-12-01 (links under
 "Sources"). One small local check is described under Q7.4.
 
@@ -779,7 +780,8 @@ SCS unchanged.
 **Chosen by the maintainer on 2026-12-01 as the simplest setup to support:** nodes on an App Service
 Environment, with the SCS and `logctl` on a Linux VM. AKS stays a supported host (Q7.1), but is not in
 this test, so A4–A7 wait. It will run in a personal subscription, so the environment is created for each
-test and deleted afterwards. **Nothing has been run on Azure yet.**
+test and deleted afterwards. **A rehearsal on a regular B1 plan passed on 2026-12-02 (below). The
+App Service Environment run has not been done.**
 
 - **Scope:** the kit covers A1, A2, A3 and a two-fleet test. One app uses the agent, and the other
   uses the extension. `logctl` cannot use an SCS yet, so a small test client stands in for it.
@@ -815,6 +817,53 @@ Sources, read on 2026-12-01:
 [creating](https://learn.microsoft.com/en-us/azure/app-service/environment/creation) and
 [using](https://learn.microsoft.com/en-us/azure/app-service/environment/using) an ASE, and the
 [retail prices API](https://prices.azure.com/api/retail/prices).
+
+#### Rehearsal on a B1 plan (2026-12-02)
+
+The kit ran once, end to end, with the nodes on a regular B1 App Service plan instead of an App Service
+Environment. Both apps used regional VNet integration to reach the SCS. The SCS ran on a
+`Standard_D2s_v4` VM with Ubuntu 24.04, with its state on a 4 GB Standard SSD. The region was West US 3.
+The rehearsal **passed every check it ran**. It took about 45 minutes, including two slow deploys,
+cost about $0.10 at list prices, and the teardown was confirmed. It ran `check.sh --quick`, so **A3
+(the 30-minute polls) was not run**. The storage-check timings were test values: a check every
+second, a 5-second limit, and a recheck every 2 seconds.
+
+| Check | Result on Azure |
+|---|---|
+| A1, A2 | Both apps, one with the agent and one with the extension, connected to the SCS over HTTPS through the VNet, and each saw the SCS's own key. Both nodes joined their fleets. |
+| Fleets | `DEBUG` turned on for KeywordService only, and a reset turned it off. |
+| `systemd` install | The install script worked on Ubuntu 24.04: the JDK, the disk formatted and mounted, port 443 for a non-root account, and the service. Setting up storage and then `serve` worked. |
+| A8: `fsync` | An in-place write with `fsync` (the storage check), 300 times: median 3.8 ms, 99th percentile 31.9 ms, slowest 35.4 ms. A save (write, `fsync`, rename, folder `fsync`): median 7.4 ms, 99th percentile 31.6 ms. A check every 200 ms for 60 s: slowest 7.5 ms. |
+| A8: full disk | On a full ext4 disk, the SCS kept answering nodes, and overwriting a file in place with `fsync` worked. A change failed with "No space left on device", the SCS kept answering, and the change worked once space was freed. |
+| Q7.5: frozen disk | With `fsfreeze`, the SCS stopped answering nodes 4.7 s after the freeze and exited. The process stayed a zombie until the thaw. `systemd` restarted it once, and it answered nodes 3.7 s after the thaw. The node kept `DEBUG` throughout. |
+| Q7.5, Q7.10: disk detached in Azure | Detached while mounted and in use. The SCS hit an I/O error, exited, and `systemd` restarted it in maintenance (`/live` 200, `/ready` 503). The node kept `DEBUG` during the outage. Once the disk was attached and mounted again, the SCS answered nodes by itself within 0.5 s, and every node joined again. |
+| A12, Q7.10 | Fleet list missing: the service stayed up, was not restarted, and showed the problem. After the repair, it waited for `serve`. Storage not set up: it did not set itself up, and answered by itself 0.3 s after the right files came back. Maintenance requested: it waited for `serve`. |
+| A12: Azure snapshot | A disk made from a snapshot that had `DEBUG` on was attached with maintenance requested. The node did **not** follow the snapshot's old `DEBUG` before `serve`. `review` and `compare` showed the difference. After restoring the copy saved before the snapshot and `serve`, the node stayed without `DEBUG`. |
+
+**Findings about Azure, for the spec's setup guide:**
+
+- **Quotas on a new subscription.** On a free trial, the B1 App Service limit was 0. After the upgrade
+  to pay-as-you-go, the quota API showed 30 in East US, but creating a B1 plan there still failed with
+  "limit 0". West US 2 passed the quota check but had no B1 capacity at the time. West US 3 worked. In
+  West US 3 this subscription could not use `Standard_D2as_v4`, and several small VM families had a
+  limit of 0, so the VM size had to change too. **The I1v2 limit for an App Service Environment does
+  not appear in the quota API**, so it can only be checked by creating one.
+- **The Azure CLI and Java 21.** `az` 2.88 rejects `--runtime JAVA:21-java21`, because its own list
+  has only Java 8 and 11. App Service's own list has Java 21 and 25. The kit creates the app as
+  Java 11, then sets `linuxFxVersion` to `JAVA|21-java21`, which worked.
+- **Order of deploy steps.** If an app's startup command is set before its files are deployed, App
+  Service starts the app, the app exits, and App Service stops the site. The first deploy then waits
+  10 minutes and fails, and a retry works. The kit now sets the startup command after the deploy. That
+  order has not been run yet.
+- **A frozen disk leaves a zombie.** The JVM exited, but its process stayed a zombie until the thaw,
+  and `systemd` did not start the new process until then. Nodes were not answered meanwhile, which is
+  the intended outcome. How long a real stuck disk takes to clear is not known.
+
+**Not shown by the rehearsal:** an App Service Environment (questions 1 and 3 need it); A3; real
+network latency figures; a VM size or disk type other than those above; a stuck disk other than
+`fsfreeze`; and AKS (A4–A7). The scripts' own checks used a 3-second limit instead of the
+SCS's 5 seconds, because the script on the VM could not read the SCS's settings file. The SCS used
+5 seconds, and every result passes with either limit. The script was then fixed.
 
 ### Question 8. OpAMP: borrow the shape, do not adopt the protocol
 
@@ -1586,7 +1635,8 @@ log for each start, and the script now stops unless `DEBUG` is on first. Only th
 ## Not established
 
 - Questions 1 and 2.
-- **From question 7:** everything on Azure (see its checklist). Only Java's file-system type was
+- **From question 7:** everything on Azure except what the B1 rehearsal showed (see "Rehearsal on a
+  B1 plan"), and everything with an App Service Environment or AKS. Only Java's file-system type was
   checked, and only on local file systems. See also "Not tested" under "What the hosting prototype
   found".
   Azure Container Instances was not reviewed properly.
