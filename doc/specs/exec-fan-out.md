@@ -1,0 +1,272 @@
+# Exec fan-out: one `logctl` command across a cluster's instances
+
+Status: **signed off 2026-12-02, decisions E1 to E14 all agreed.** Open questions O1 to O6 are checked before or during implementation.
+Issue: [#429](https://github.com/ddeuchert/logaperture/issues/429). Release `1.2.0`.
+Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §8.2 (the agent never listens),
+§9.9 (no outbound connections), §11.1 (the `--json` surface is additive-only within a major), §18.6
+(the container and Kubernetes story).
+Depends on: [#259](https://github.com/ddeuchert/logaperture/issues/259) (per-instance state on a
+shared `/home`), which ships first or with this feature (E11).
+Builds on: [`instance-identity.md`](instance-identity.md) (#260, the name each row shows),
+[`cli-transport.md`](cli-transport.md) (discovery, output and exit codes).
+Related: the State Configuration Service spike
+([`doc/spikes/state-configuration-service.md`](../spikes/state-configuration-service.md), #428).
+
+## Functional summary
+
+After this feature, the user will be able to:
+
+- Run a `logctl` command on every instance of an App Service app, or every pod of a Kubernetes
+  workload, in one go: `logctl --target appservice:my-rg/orders set logger org.acme DEBUG for 30m`.
+- See one result per instance, named as `az webapp list-instances` or `kubectl get pods` names it,
+  with the instances that failed shown as failures rather than hiding the rest.
+- Pick some of the instances with `--instance`.
+- Get the whole result as one JSON document with `--json`, and an exit code that says whether every
+  instance succeeded.
+- Do all this with their own `az` or `kubectl` sign-in and rights: `logctl` stores no credential,
+  and nothing new runs on the instances.
+
+Guide pages changed: [`logctl` reference](../../guide/reference/logctl.md) (generated),
+[JSON output](../../guide/reference/json-output.md), a new how-to page,
+`guide/how-to/several-instances.md` (setup on App Service and Kubernetes, and examples).
+
+## Why
+
+A clustered application runs many copies of one JVM: 13 instances of one app in the first target
+App Service Environment, a Deployment's pods on AKS. Today `logctl` acts on one JVM on the machine
+it runs on. To raise a level on all 13, an operator opens 13 SSH sessions and types the command 13
+times, and nothing checks that every instance got it.
+
+The State Configuration Service (#428) will fix this properly for nodes that join one, including
+instances that start later. It needs a server, a disk and a decision to manage the nodes. Exec
+fan-out needs none of that: it reuses the remote shell the platform already gives operators. It was
+agreed on 2026-11-28 to ship it first and keep it small (#429 Q6).
+
+## Scope
+
+**In scope:**
+
+- Azure App Service on Linux, including an App Service Environment: the built-in Java stack, and
+  custom containers that follow Microsoft's SSH setup.
+- Kubernetes, through `kubectl exec` into the application container.
+- Commands that take `--json` and need no question (E3).
+- One merged result: text and `--json`, with an exit code for partial failure.
+- `sticky` changes through `appservice`, once #259 keys persisted state per instance on the shared
+  `/home` (E11).
+
+**Out of scope:**
+
+- **Any change to the agent.** The instance runs the ordinary `logctl`, which attaches as it does
+  today.
+- **Instances that start later.** A new instance doesn't get the change. Converging them is the
+  State Configuration Service's job (#428).
+- **Nodes managed by a State Configuration Service.** They refuse direct `logctl` (rule #13 in the
+  spike, agreed 2026-11-30), so fan-out to them fails per instance, with that refusal. This
+  replaces the "fallback when the SCS is down" role in #429 Q6.
+- `kubectl debug` with an ephemeral container (E6), Windows App Service, other platforms (Container
+  Apps, ECS, Cloud Run), and a node-side `logctl` older than this release (E12).
+
+## Behaviour
+
+### The target (E1)
+
+`--target <platform>:<address>` is a global option, like `--pid`. With it, the command runs on the
+target's instances instead of a local JVM, and `--pid` is refused.
+
+| Platform | Address | Example |
+|---|---|---|
+| `appservice` | `<resource-group>/<app>`, or `<resource-group>/<app>/<slot>` for a deployment slot | `appservice:orders-rg/orders` |
+| `k8s` | `[<namespace>/]<kind>/<name>`, where kind is `deployment`, `statefulset` or `daemonset` (`deploy`, `sts`, `ds`). The namespace defaults to the current context's. | `k8s:shop/deploy/orders` |
+
+The Azure subscription and the Kubernetes context are whatever `az` and `kubectl` currently use.
+`--target` doesn't add its own: the operator switches them with `az account set` and
+`kubectl config use-context`, as for any other `az` or `kubectl` command.
+
+`--instance <name>[,<name>…]` keeps only the named instances. Names are those `logctl env` shows
+(#260): the App Service instance id, or the pod name. An unknown name is an error before anything
+runs (exit 2), so a typo can't silently skip an instance.
+
+### Listing the instances
+
+- **App Service:** `az webapp list-instances -g <rg> -n <app> [--slot <slot>]`.
+- **Kubernetes:** `kubectl get <kind> <name> -n <ns> -o json` for the workload's selector, then
+  `kubectl get pods -l <selector> -n <ns> -o json`. Only pods whose phase is `Running` are used; the
+  others are listed as skipped, with their phase, so a pod that is still starting isn't silently
+  missed.
+
+If `az` or `kubectl` is missing, isn't signed in, or can't see the target, `logctl` stops before
+running anything, with the tool's own message (exit 8, E9).
+
+### Running the command on each instance (E4, E5)
+
+**App Service:** for each instance, `logctl` starts
+`az webapp create-remote-connection -g <rg> -n <app> --instance <id> --port <free port>`, which opens
+a tunnel from a local port to the instance's SSH server (port 2222). It then runs the system `ssh`
+through the tunnel as `root`, with App Service's fixed SSH password supplied through
+`SSH_ASKPASS` (never on a command line), runs the node-side `logctl` there, and closes the tunnel.
+The tunnel goes through the app's SCM (Kudu) site. On an internal (ILB) App Service Environment that
+site is reachable only inside the virtual network, so `logctl` has to run from there: a jump box,
+or a workstation on a VPN with the ASE's DNS zone.
+
+**Kubernetes:** `kubectl exec -n <ns> <pod> -c <container> -- <node-side logctl> …`. The container is
+the pod's default container (the `kubectl.kubernetes.io/default-container` annotation, else the
+first), or `--container <name>`.
+
+**The node-side command** is the operator's command line with `--target`, `--instance`,
+`--parallel` and the other fan-out options removed. `--json` stays if the operator gave it (E2).
+`--yes` is passed on when the operator gave it or confirmed (E8). Arguments are quoted for
+the remote shell, so a reason with spaces or quotes arrives unchanged.
+
+**Where the node-side `logctl` is** (E5): fan-out needs `logctl` at a known path on every
+instance, and doesn't care how it got there. On App Service it tries, in order,
+`/home/logaperture/bin/logctl` and `/mnt/logaperture/bin/logctl`; in a Kubernetes container,
+`logctl` on the `PATH`. `--remote-logctl <path>` overrides them. An instance where none is found
+fails with a message naming the paths tried.
+
+The guide states that requirement and the usual ways to meet it, without tying them to one tool:
+
+- **App Service, once per app:** unpack the release into `/home/logaperture`. `/home` is shared by
+  every instance of one app (on a custom container, only with `WEBSITES_ENABLE_APP_SERVICE_STORAGE`
+  set) and survives redeploys, which replace only `/home/site/wwwroot`.
+- **App Service, once for many apps:** an Azure Files share mounted into each app at
+  `/mnt/logaperture`.
+- **Inside the application's own package or image,** which keeps `logctl` at the agent's version.
+- **Kubernetes:** in the image, or an `emptyDir` filled by an init container.
+
+Step-by-step how-to pages for particular tools (Terraform, Ansible, pipelines) are later work
+([#442](https://github.com/ddeuchert/logaperture/issues/442)).
+
+The node-side `logctl` finds the JVM as it does today. A container normally has one; if it finds
+several, that instance fails with exit 4 and the table, like any other failure.
+
+### Parallelism and time limits (E7)
+
+Up to `--parallel <n>` instances run at once (default 8). Each has `--instance-timeout <duration>`
+(default 2m) from starting its tunnel or `exec` to the reply. An instance that runs out of time is
+stopped and shown as failed ("no reply within 2m"); its change may or may not have been applied, and
+the row says so. Ctrl-C stops every instance still running, closes the tunnels, and prints what
+finished.
+
+### What the operator sees (E2)
+
+Text: one section per instance, in the order the platform listed them, headed by its name, then the
+node-side output exactly as that instance's `logctl` printed it, then a summary line. Success or
+failure comes from the node-side exit code, so the operator's side doesn't need to understand each
+command's output.
+
+Illustrative (the node-side lines stand in for whatever that command prints):
+
+```
+=== 5c9d1e…a07f ===
+Set io.undertow.request to DEBUG for 30m (until 06:11:00 UTC).
+
+=== 8b21f0…3c44 ===
+Set io.undertow.request to DEBUG for 30m (until 06:11:01 UTC).
+
+=== d07a9e…91be ===
+FAILED (exit 5): couldn't attach to the JVM: run it as the user running the JVM.
+
+2 of 3 instances done, 1 failed.
+```
+
+`--json`: one document, shared with the State Configuration Service later (#429 Q7):
+
+```json
+{
+  "target": "appservice:orders-rg/orders",
+  "instances": [
+    { "instance": "5c9d1e…a07f", "exitCode": 0, "result": { "overrides": [ … ] }, "error": null },
+    { "instance": "d07a9e…91be", "exitCode": 5, "result": null,
+      "error": "couldn't attach to the JVM: run it as the user running the JVM." }
+  ],
+  "skipped": [ { "instance": "orders-7d9f6c5b8-x2lqp", "reason": "Pending" } ],
+  "succeeded": 2,
+  "failed": 1
+}
+```
+
+`result` is exactly what the node-side `logctl --json` printed for that command, as described on
+the JSON output page, embedded unchanged. If it isn't one JSON value, the instance is shown as
+failed ("the reply wasn't JSON"), with the text in `error`. A failure the operator's side detects (the tunnel didn't open, no reply in
+time) has `exitCode` `null` and the reason in `error`.
+
+### Changes ask first (E8)
+
+A command that changes something, run on a terminal, first lists the instances and asks:
+`Set io.undertow.request to DEBUG on 13 instances of orders? [y/N]`. `--yes` skips the question.
+Off a terminal or with `--json`, a change needs `--yes`, as a pattern or recipe already does (exit
+2 without it). Read-only commands don't ask.
+
+### Exit codes (E9)
+
+| Code | Means |
+|---|---|
+| `0` | Every instance succeeded. |
+| `7` | **New.** Some instances succeeded and some failed, or the instances failed with different codes. |
+| *the instances' code* | Every instance failed with the same code (for example `5` on every instance). |
+| `8` | **New.** `logctl` couldn't list the target's instances: `az` or `kubectl` is missing, not signed in, or can't see the target. Nothing ran. |
+| `2` | The command line is wrong, including an unknown `--instance` name or a change without `--yes` off a terminal. Nothing ran. |
+
+Skipped Kubernetes pods (not `Running`) don't count as failures.
+
+### Who made the change (E10)
+
+The node-side audit line names the operating-system user the JVM runs as (`principal`), as today,
+and the instance (#260). It can't name the operator: the remote shell runs as `root` on App Service
+and as the container's user on Kubernetes. The operator's `logctl` therefore adds the operator's
+platform identity to the reason: `--reason "incident 4412"` arrives as
+`reason=incident 4412 (via logctl --target, by ops@example.com)`. The identity is the signed-in
+`az` account or the Kubernetes user from `kubectl auth whoami`, or is left out when neither says.
+
+## Decisions
+
+| # | Decision | Options | Recommendation |
+|---|---|---|---|
+| E1 | How a target is named | (a) `--target <platform>:<address>`, as above. (b) Separate options per platform (`--app-service rg/app`, `--k8s ns/deploy/name`). (c) A target file listing the platform and instances. | **(a).** One option, the form the issue already showed, and room for other platforms later. Subscription and context stay with `az` and `kubectl`, so `logctl` doesn't grow options that duplicate theirs. **Agreed 2026-12-02: (a).** |
+| E2 | How output is built | (a) Pass the node's output through: text under a heading per instance, or its JSON embedded in the merged document. Success comes from the exit code. (b) Always run the node with `--json`, and format each reply on the operator's side. | **(a).** It keeps fan-out small (#429 Q6): `logctl` only writes JSON today and has no reader, so (b) means a JSON reader and a JSON-to-text path for every command. (b) could come later, for a compact table across instances (one row per instance for `status`, say). **Agreed 2026-12-02: (a).** |
+| E3 | Which commands fan out | (a) Every command that takes `--json`, given in full so it needs no question: `list loggers`, `list handlers`, `list rules`, `status`, `env`, `doctor`, `top`, `storms` (including switching detection on and off), `set logger`, `set handler`, `default-handler`, `reset`, `add rule`, `alter rule` and `recipes`. (b) Only `set logger`, `reset` and `status`. | **(a).** Each is one node-side command, so allowing them all costs little more than allowing three. Not allowed: guided forms (they ask questions), `attach`, `export vendor-defaults` (it writes a file on the instance), and anything that runs until stopped. **Agreed 2026-12-02: (a).** |
+| E4 | How `logctl` reaches an App Service instance | (a) `az webapp create-remote-connection --instance` plus the system `ssh`, with the password through `SSH_ASKPASS`. (b) The same tunnel, with an SSH library inside `logctl`. (c) The Kudu command API. | **(a).** No new dependency (§9.10), and the operator's `az` sign-in is the authorization. `SSH_ASKPASS_REQUIRE=force` needs OpenSSH 8.4 or later; Windows 10's built-in OpenSSH is older, so the guide names the version to install. (c) runs in the Kudu container, not the app's, so it can't attach. **Agreed 2026-12-02: (a).** |
+| E5 | Where the node-side `logctl` is | (a) A short list of usual paths per platform, overridable with `--remote-logctl`; how it gets there is the operator's choice. (b) `logctl` copies itself to the instance first. | **(a).** It works with any deployment tool, since fan-out only needs a path. Copying is slow over a tunnel and needs a writable place on every instance. On App Service, `/home` is shared by an app's instances, so one unpack serves them all. **Agreed 2026-12-02: (a).** |
+| E6 | Kubernetes route | (a) `kubectl exec` only. (b) Also `kubectl debug --target` with an ephemeral container from a LogAperture image, for images that hold only a JRE. | **(a) now, (b) later.** An ephemeral container can't be removed until the pod restarts, needs its own rights and Pod Security level, and attaching across mount namespaces hasn't been tried. Your production rights are not yet known (#429 Q2). **Agreed 2026-12-02: (a) now, (b) later.** |
+| E7 | Parallelism and time limits | (a) `--parallel` default 8, `--instance-timeout` default 2m. (b) One at a time. | **(a).** An App Service tunnel is opened for each instance on every command, and takes several seconds (estimated, to be measured), so 13 instances one at a time would take minutes. 8 keeps the load on the SCM site modest. Keeping tunnels open between commands is left for later, if measured times call for it. **Agreed 2026-12-02: (a).** |
+| E8 | Confirmation for changes | (a) Ask on a terminal, need `--yes` otherwise. (b) Never ask. (c) Always ask, even with `--yes`. | **(a).** A change to 13 production instances deserves one look at the list; scripts keep working with `--yes`, as they already do for patterns and recipes. **Agreed 2026-12-02: (a).** |
+| E9 | Exit codes | (a) `0`, the shared code, `7` for mixed results, `8` for "couldn't list". (b) `1` for any failure. | **(a).** A script can tell "none worked, attach failed everywhere" from "a few failed". New codes are additive under §11.1. **Agreed 2026-12-02: (a).** |
+| E10 | Recording the operator | (a) Append the operator's platform identity to the reason. (b) Leave the audit line as the node writes it. (c) A new audit field, which needs an agent change. | **(a).** Without it, every fan-out change on App Service is recorded as `root`. (c) is cleaner but out of scope (no agent change); it can follow with the SCS, which needs it anyway. **Agreed 2026-12-02: (a).** |
+| E11 | `sticky` changes on a shared `/home` | (a) Refuse `sticky` through `appservice` until #259 keys state per instance. (b) Allow it, with a warning. (c) Do #259 first and ship them together. | **(c), else (a).** Every App Service instance writes the same state file on the shared `/home` today, so 13 instances saving one `sticky` change race each other. Fan-out makes that the normal case rather than a rare one. **Agreed 2026-12-02: (c): #259 is done first, and they ship together.** |
+| E12 | A node-side `logctl` of another version | (a) No check: an option the node's `logctl` doesn't know fails on that instance (exit 2, with its message), and its output is passed through. (b) Run `logctl --version` on each instance first and refuse a different major. | **(a).** With output passed through (E2), the operator's side doesn't read the reply, so another version can't be misread. (b) costs an extra round trip per instance through a slow tunnel. **Agreed 2026-12-02: (a).** |
+| E13 | Shared selector with the SCS (#429 Q7) | (a) Share the result shape now; leave the selector to the SCS spec. (b) Fix one selector grammar for both now. | **(a).** Rule #13 means the two never act on the same nodes, so a shared grammar matters less than when Q7 was agreed. The SCS will name fleets, not platform workloads. **Agreed 2026-12-02: (a).** |
+| E14 | Name of the option and feature | (a) `--target`, and "run on several instances" in the guide. (b) `--fleet`. (c) `--cluster`. | **(a).** "Fleet" is the SCS's word for nodes that share state; using it here would suggest the same guarantees. **Agreed 2026-12-02: (a).** |
+
+## Testing
+
+- **Unit (CLI):** target parsing; `--instance` filtering and unknown names; building the node-side
+  command line (options removed, `--json` added, quoting of spaces, quotes and `$`); merging replies;
+  exit codes for every mix; the confirmation; the reason suffix.
+- **With stand-ins:** fake `az`, `ssh` and `kubectl` on the `PATH` that list instances and reply
+  as a node would, including a tunnel that never opens, a reply that never comes, malformed JSON,
+  and a node-side exit 4.
+- **Kubernetes, locally:** a `kind` cluster with a Deployment of 3 pods running a plain JVM with the
+  agent and `logctl` in the image. `set`, `status` and a failure on one pod.
+- **App Service:** the Azure test kit from the #428 spike, with 2 instances on B1 and on the ASE:
+  every row named, `/home/logaperture` shared, the tunnel through an ILB ASE from inside the network,
+  and `create-remote-connection` with the SCM site's basic authentication turned off. Time each
+  step for one instance (opening the tunnel, the `ssh` login, the node-side `logctl`), so E7's
+  defaults and the guide rest on measured times.
+- **By hand, before the guide examples are captured:** the target ASE and one AKS workload, if the
+  rights allow.
+
+## Open questions
+
+- **O1.** Does `az webapp create-remote-connection` work when the app's SCM basic authentication is
+  turned off (the test kit turns it off)? If it needs basic authentication, the guide must say so,
+  and E4 needs another look.
+- **O2.** Is App Service's SSH password still the fixed `Docker!` for the built-in Java stack, and do
+  your custom containers use the same? (Microsoft documents it for both.)
+- **O3.** Which user runs the JVM on your built-in stack and custom containers? The SSH session is
+  `root`, which can attach to a JVM run by another user.
+- **O4.** On your AKS clusters, can operators use `pods/exec`, and is `logctl` in the application
+  images? If not, Kubernetes waits for E6 (b) or the SCS.
+- **O5.** Where operators run `logctl`: a jump box, or a workstation on a VPN. Either works for the
+  ILB ASE if it resolves the ASE's DNS zone.
+- **O6.** Does an App Service Environment allow mounting an Azure Files share into an app? The
+  Azure test kit can check.
