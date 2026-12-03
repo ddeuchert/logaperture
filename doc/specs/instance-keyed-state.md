@@ -22,8 +22,8 @@ After this feature, the user will be able to:
   state outside the shared `/home` keep the state file they have today.
 
 Guide pages changed: [agent options](../../guide/reference/agent-options.md) (`logaperture.instanceId`
-and `logaperture.home` on App Service), [`logctl` reference](../../guide/reference/logctl.md)
-(`env`, generated), and the new how-to page from #429, `guide/how-to/several-instances.md`.
+and `logaperture.home` on App Service). `logctl env` already shows the state file's path, so its help is
+unchanged. #429's new how-to page, `guide/how-to/several-instances.md`, will link here.
 
 ## Why
 

@@ -44,10 +44,17 @@ argument is skipped with a warning in the log; the agent still starts.
     system may clear it, so set this option to make it last. A directory you set is always used as
     given.
 
+    On Azure App Service, only `/home` survives a restart, and it is shared by every instance of an
+    app. Each instance still keeps its own state there: the state file's name includes the instance id
+    (`WEBSITE_INSTANCE_ID`), for example `3f9a0c1d7e2b4a65-wwwroot-5c9d1ea0.state.yaml`. An instance
+    that is replaced starts with no saved changes, like a new server. Files left by instances that no
+    longer exist can be deleted.
+
 `-Dlogaperture.instanceId=<name>`
 :   Names this JVM's state file. By default the state file is named after the directory the JVM was
     started from; two JVMs started from the same directory need different names, or the second
-    can't keep `sticky` changes.
+    can't keep `sticky` changes. On Azure App Service you don't need it for this: each instance's id is
+    already part of its state file's name.
 
     It also names the instance in `logctl status`, `logctl env` and the [audit trail](audit-log.md),
     but only where the platform gives no name of its own. On Azure App Service the instance id

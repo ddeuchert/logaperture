@@ -7,6 +7,16 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Each Azure App Service instance keeps its own state.** Every instance of an App Service app shares
+  one `/home` and starts from the same directory, so they all used one state file: depending on the
+  storage, either only one instance could keep `sticky` changes, or they overwrote each other's. On App
+  Service the state file's name now includes the instance id. The first time an instance starts with
+  this release, it starts with no saved changes and logs a warning naming the old shared file, which is
+  left as it was: re-apply any `sticky` changes. Nothing changes off App Service (issue #259;
+  `doc/specs/instance-keyed-state.md`).
+
 ## [1.1.0-alpha.1] — 2026-11-30
 
 The first build of 1.1.0 to try. It adds Log4j 2 (2.20 and later: a plain JVM, a Spring Boot fat jar,

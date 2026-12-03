@@ -26,9 +26,14 @@ import org.logaperture.api.Level;
 import org.logaperture.api.LevelOverride;
 import org.logaperture.api.PersistedRule;
 import org.logaperture.api.PersistenceTier;
+import org.logaperture.bridge.DiagnosticLevel;
+import org.logaperture.bridge.Diagnostics;
 
+import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.NonWritableChannelException;
@@ -40,6 +45,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -462,6 +468,91 @@ class FileStateStoreTest {
         try (FileStateStore reopened = FileStateStore.open()) {
             assertTrue(reopened.loadAllRules().isEmpty());
         }
+    }
+
+    // doc/specs/instance-keyed-state.md: two App Service instances share one /home and one working directory.
+
+    private static UnaryOperator<String> appService(String instance) {
+        return name -> InstanceName.APP_SERVICE_VARIABLE.equals(name) ? instance : null;
+    }
+
+    @Test
+    void appServiceInstances_sharingAHomeAndWorkingDirectory_eachKeepTheirOwnState() throws IOException {
+        System.setProperty(InstanceIdentity.INSTANCE_ID_PROPERTY, "orders"); // one app setting for every instance
+        try (FileStateStore a = FileStateStore.open(appService("aaaa1111"));
+             FileStateStore b = FileStateStore.open(appService("bbbb2222"))) { // no collision: different files
+            a.save(sampleOverride("com.acme.OnlyA"));
+            b.save(sampleOverride("com.acme.OnlyB"));
+        }
+
+        try (FileStateStore a = FileStateStore.open(appService("aaaa1111"));
+             FileStateStore b = FileStateStore.open(appService("bbbb2222"))) {
+            assertEquals(List.of("com.acme.OnlyA"), a.loadAll().stream().map(LevelOverride::loggerName).toList());
+            assertEquals(List.of("com.acme.OnlyB"), b.loadAll().stream().map(LevelOverride::loggerName).toList());
+        }
+    }
+
+    @Test
+    void appServiceInstance_stateFileNameShowsTheInstance() throws IOException {
+        try (FileStateStore store = FileStateStore.open(appService("5C9D1EA0B7F3"))) {
+            store.save(sampleOverride("com.acme.Worker"));
+        }
+
+        try (Stream<Path> files = Files.list(home.resolve("instances"))) {
+            assertTrue(files.anyMatch(f -> f.getFileName().toString().endsWith("-5c9d1ea0.state.yaml")));
+        }
+    }
+
+    @Test
+    void appServiceInstance_firstStartAfterUpgrade_warnsAboutTheSharedFileAndStartsEmpty() throws IOException {
+        try (FileStateStore shared = FileStateStore.open(name -> null)) { // what every instance wrote before #259
+            shared.save(sampleOverride("com.acme.Shared"));
+        }
+        Path sharedFile = home.resolve("instances").resolve(InstanceIdentity.legacyBaseName() + ".state.yaml");
+        String before = Files.readString(sharedFile);
+
+        String firstStart = diagnosticsWhile(() -> {
+            try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
+                assertTrue(store.loadAll().isEmpty()); // K5: not carried over
+                store.save(sampleOverride("com.acme.Own"));
+            }
+        });
+        String secondStart = diagnosticsWhile(() -> {
+            try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
+                assertEquals("com.acme.Own", store.loadAll().get(0).loggerName());
+            }
+        });
+
+        assertTrue(firstStart.contains(sharedFile.toString()) && firstStart.contains("was shared by every instance"),
+                firstStart);
+        assertEquals("", secondStart); // once: the instance now has its own file
+        assertEquals(before, Files.readString(sharedFile)); // left as it was
+    }
+
+    @Test
+    void appServiceInstance_withNoSharedFile_startsQuietly() throws IOException {
+        String output = diagnosticsWhile(() -> {
+            try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
+                assertTrue(store.loadAll().isEmpty());
+            }
+        });
+
+        assertEquals("", output);
+    }
+
+    private interface IoAction {
+        void run() throws IOException;
+    }
+
+    private static String diagnosticsWhile(IoAction action) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            Diagnostics.configure(new PrintStream(bytes, true, StandardCharsets.UTF_8), DiagnosticLevel.WARN);
+            action.run();
+        } finally {
+            Diagnostics.resetToDefault();
+        }
+        return bytes.toString(StandardCharsets.UTF_8);
     }
 
     private static LevelOverride sampleOverride(String loggerName) {

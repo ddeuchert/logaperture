@@ -123,4 +123,61 @@ class InstanceIdentityTest {
 
         assertEquals(slugWithoutOverride, InstanceIdentity.slugOfCanonicalCwd());
     }
+
+    // doc/specs/instance-keyed-state.md
+
+    private static java.util.function.UnaryOperator<String> appService(String instance) {
+        return name -> InstanceName.APP_SERVICE_VARIABLE.equals(name) ? instance : null;
+    }
+
+    @Test
+    void stateBaseName_offAppService_isUnchanged() {
+        assertEquals(InstanceIdentity.legacyBaseName(), InstanceIdentity.stateBaseName(name -> null));
+        assertEquals(InstanceIdentity.hash(InstanceIdentity.resolveIdentityString()) + "-"
+                + InstanceIdentity.slugOfCanonicalCwd(), InstanceIdentity.legacyBaseName());
+    }
+
+    @Test
+    void stateBaseName_kubernetesAndAConfiguredIdOnly_isUnchanged() {
+        System.setProperty(InstanceIdentity.INSTANCE_ID_PROPERTY, "orders");
+        java.util.function.UnaryOperator<String> kubernetes =
+                name -> switch (name) {
+                    case "KUBERNETES_SERVICE_HOST" -> "10.0.0.1";
+                    case "HOSTNAME" -> "orders-7d9f6c5b8-x2lqp";
+                    default -> null;
+                };
+
+        assertEquals(InstanceIdentity.legacyBaseName(), InstanceIdentity.stateBaseName(kubernetes));
+    }
+
+    @Test
+    void stateBaseName_onAppService_hashesTheInstanceAndTagsTheSlug() {
+        String instance = "5c9d1ea0b7f34c2e9a07f";
+        String name = InstanceIdentity.stateBaseName(appService(instance));
+
+        assertEquals(InstanceIdentity.hash(InstanceIdentity.resolveIdentityString() + "\nazure-app-service:" + instance)
+                + "-" + InstanceIdentity.slugOfCanonicalCwd() + "-5c9d1ea0", name);
+        assertNotEquals(InstanceIdentity.legacyBaseName(), name);
+    }
+
+    @Test
+    void stateBaseName_twoInstancesWithTheSameWorkingDirectoryAndInstanceId_differ() {
+        System.setProperty(InstanceIdentity.INSTANCE_ID_PROPERTY, "orders"); // one app setting for every instance
+
+        assertNotEquals(InstanceIdentity.stateBaseName(appService("aaaa1111")),
+                InstanceIdentity.stateBaseName(appService("bbbb2222")));
+    }
+
+    @Test
+    void stateBaseName_blankInstanceId_isTreatedAsOffAppService() {
+        assertEquals(InstanceIdentity.legacyBaseName(), InstanceIdentity.stateBaseName(appService("  ")));
+    }
+
+    @Test
+    void instanceTag_keepsTheFirstEightSafeCharacters() {
+        assertEquals("5c9d1ea0", InstanceIdentity.instanceTag("5C9D1EA0B7F3"));
+        assertEquals("ab12cd34", InstanceIdentity.instanceTag("ab-12/cd 34ef"));
+        assertEquals("abc", InstanceIdentity.instanceTag("abc"));
+        assertEquals("instance", InstanceIdentity.instanceTag("--//"));
+    }
 }
