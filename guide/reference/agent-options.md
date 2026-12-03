@@ -48,7 +48,8 @@ argument is skipped with a warning in the log; the agent still starts.
     app. Each instance still keeps its own state there: the state file's name includes the instance id
     (`WEBSITE_INSTANCE_ID`), for example `3f9a0c1d7e2b4a65-wwwroot-5c9d1ea0.state.yaml`. An instance
     that is replaced starts with no saved changes, like a new server. Files left by instances that no
-    longer exist can be deleted.
+    longer exist can be deleted. So can the one state file every instance shared before 1.1.0, once its
+    `sticky` changes have been made again: until then, each instance warns about it once.
 
 `-Dlogaperture.instanceId=<name>`
 :   Names this JVM's state file. By default the state file is named after the directory the JVM was

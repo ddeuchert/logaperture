@@ -1,8 +1,12 @@
 # Instance-keyed state: one state file per App Service instance
 
-Status: **signed off 2026-12-02, decisions K1 to K7 all agreed.** Facts F1 to F4 are checked on Azure
-before implementation; F3 could reopen K1.
-Issue: [#259](https://github.com/ddeuchert/logaperture/issues/259). Release `1.2.0`.
+Status: **signed off 2026-12-02, decisions K1 to K7 all agreed.** Implemented. Facts F1 to F4 were
+meant to be checked on Azure first, but Azure was refusing to create the test's App Service plan
+("throttled"), so they are **deferred**: the PR doesn't merge until they are recorded below, since F3
+could reopen K1.
+Issue: [#259](https://github.com/ddeuchert/logaperture/issues/259). Release `1.1.0` (moved from 1.2.0 on
+2026-12-02: it lands on `develop`, the 1.1.0 line).
+
 Parent spec: [`persistence.md`](persistence.md) "Location and identity" and "The same-working-directory
 collision", which this amends; [`doc/logaperture-spec.md`](../logaperture-spec.md) §6.3 and §6.4.
 Builds on: [`instance-identity.md`](instance-identity.md) (#260, the platform's instance name).
@@ -111,12 +115,17 @@ The state file row already shows the full path, which now includes the instance'
 ### After upgrading (K5)
 
 The first time an App Service instance starts with this release, its new file doesn't exist yet. If
-the file the old naming would have used exists, the instance:
+the file the old naming would have used exists and holds saved changes, the instance:
 
 - starts with no saved changes, as a new instance would;
-- logs one warning naming the old file, saying it was shared by all instances, and that its `sticky`
-  changes weren't carried over; and
+- logs one warning naming the old file, saying it was shared by all instances, that its `sticky`
+  changes weren't carried over, and that it can be deleted once no instance needs it;
+- writes its own (empty) state file, so the warning isn't repeated at its next start, even if it never
+  saves a change; and
 - leaves the old file in place, untouched.
+
+An old file with no saved changes (after a `reset`, say) gets no warning. An instance that starts later
+gets the same warning, until someone deletes the old file.
 
 `logctl status` lists nothing from the old file. Re-applying a `sticky` change to every instance is
 one `logctl --target … set logger … sticky` (#429).
@@ -154,7 +163,8 @@ needs another look.
 
 - **Unit (core):** `identityString` and the slug with and without an App Service instance name; the
   file name unchanged without one (a single server, Kubernetes, `logaperture.instanceId` alone); the
-  upgrade warning when the old file exists, and none when it doesn't.
+  upgrade warning when the old file holds changes, once even for an instance that never saves one, and
+  none when the old file is missing or empty.
 - **Integration:** two plain JVMs started from one working directory with the same
   `logaperture.home`, each with its own `WEBSITE_INSTANCE_ID`: each keeps its own `sticky` change
   across a restart, and neither sees the other's. The same two without the variable still meet the

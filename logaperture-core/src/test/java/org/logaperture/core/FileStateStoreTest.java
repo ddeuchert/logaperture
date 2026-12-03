@@ -505,23 +505,22 @@ class FileStateStoreTest {
 
     @Test
     void appServiceInstance_firstStartAfterUpgrade_warnsAboutTheSharedFileAndStartsEmpty() throws IOException {
-        try (FileStateStore shared = FileStateStore.open(name -> null)) { // what every instance wrote before #259
-            shared.save(sampleOverride("com.acme.Shared"));
-        }
-        Path sharedFile = home.resolve("instances").resolve(InstanceIdentity.legacyBaseName() + ".state.yaml");
+        Path sharedFile = writeSharedFile(true);
         String before = Files.readString(sharedFile);
 
-        String firstStart = diagnosticsWhile(() -> {
+        IoAction startEmptyAndSave = () -> {
             try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
                 assertTrue(store.loadAll().isEmpty()); // K5: not carried over
                 store.save(sampleOverride("com.acme.Own"));
             }
-        });
-        String secondStart = diagnosticsWhile(() -> {
+        };
+        IoAction restartWithOwnChange = () -> {
             try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
                 assertEquals("com.acme.Own", store.loadAll().get(0).loggerName());
             }
-        });
+        };
+        String firstStart = diagnosticsWhile(startEmptyAndSave);
+        String secondStart = diagnosticsWhile(restartWithOwnChange);
 
         assertTrue(firstStart.contains(sharedFile.toString()) && firstStart.contains("was shared by every instance"),
                 firstStart);
@@ -530,14 +529,56 @@ class FileStateStoreTest {
     }
 
     @Test
-    void appServiceInstance_withNoSharedFile_startsQuietly() throws IOException {
-        String output = diagnosticsWhile(() -> {
+    void appServiceInstance_thatNeverSavesAChange_isWarnedOnlyOnce() throws IOException {
+        writeSharedFile(true);
+
+        IoAction startWithoutSaving = () -> {
             try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
                 assertTrue(store.loadAll().isEmpty());
             }
-        });
+        };
+        String firstStart = diagnosticsWhile(startWithoutSaving);
+        String secondStart = diagnosticsWhile(startWithoutSaving);
 
-        assertEquals("", output);
+        assertTrue(firstStart.contains("was shared by every instance"), firstStart);
+        assertEquals("", secondStart);
+    }
+
+    @Test
+    void appServiceInstance_sharedFileWithNoSavedChanges_startsQuietly() throws IOException {
+        writeSharedFile(false); // a reset emptied it before the upgrade
+
+        IoAction startOnce = () -> {
+            try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
+                assertTrue(store.loadAll().isEmpty());
+            }
+        };
+
+        assertEquals("", diagnosticsWhile(startOnce));
+    }
+
+    @Test
+    void appServiceInstance_withNoSharedFile_startsQuietly() throws IOException {
+        IoAction startOnce = () -> {
+            try (FileStateStore store = FileStateStore.open(appService("aaaa1111"))) {
+                assertTrue(store.loadAll().isEmpty());
+            }
+        };
+
+        assertEquals("", diagnosticsWhile(startOnce));
+    }
+
+    /** The state file every App Service instance wrote before #259, with or without a saved change in it. */
+    private Path writeSharedFile(boolean withAChange) throws IOException {
+        try (FileStateStore shared = FileStateStore.open(name -> null)) {
+            shared.save(sampleOverride("com.acme.Shared"));
+            if (!withAChange) {
+                shared.remove("com.acme.Shared");
+            }
+        }
+        Path sharedFile = home.resolve("instances").resolve(InstanceIdentity.legacyBaseName() + ".state.yaml");
+        assertTrue(Files.exists(sharedFile));
+        return sharedFile;
     }
 
     private interface IoAction {

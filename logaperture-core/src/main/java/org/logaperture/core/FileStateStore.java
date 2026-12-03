@@ -145,7 +145,7 @@ public final class FileStateStore implements StateStore, Closeable {
         FileLock lock = acquireLock(lockFile);
         try {
             writeOwnPid(lock);
-            warnAboutSharedFile(instancesDir, stateFile, environment);
+            boolean warned = warnAboutSharedFile(instancesDir, stateFile, environment);
             StateFileFormat.Parsed existing = readExisting(stateFile);
             // doc/specs/export-round-trip.md "State file" (S9): an entry written before state ids
             // existed gets one now, and the file is rewritten once below, so the id an export
@@ -175,7 +175,9 @@ public final class FileStateStore implements StateStore, Closeable {
             }
             FileStateStore store = new FileStateStore(stateFile, lock, initial, initialHandlers,
                     existing.defaultHandlerMembers(), membersStateId, initialRules, existing.stormDetection());
-            if (assigned) {
+            if (assigned || warned) {
+                // After the K5 warning, the instance's own file exists from now on, so the warning is
+                // logged once, even if this instance never saves a change.
                 store.persist();
             }
             return store;
@@ -190,20 +192,37 @@ public final class FileStateStore implements StateStore, Closeable {
 
     /**
      * doc/specs/instance-keyed-state.md K5: the first time an App Service instance starts with its own state
-     * file, the file every instance used to share is named once and left as it was. Its changes are not
-     * carried over, because it holds whichever instance saved last.
+     * file, a file every instance used to share that still holds saved changes is named once and left as it
+     * was. Its changes are not carried over, because it holds whichever instance saved last.
+     *
+     * @return whether the warning was logged; the caller then writes the instance's own file, so it is once
      */
-    private static void warnAboutSharedFile(Path instancesDir, Path stateFile, UnaryOperator<String> environment) {
+    private static boolean warnAboutSharedFile(Path instancesDir, Path stateFile, UnaryOperator<String> environment) {
         String instance = InstanceIdentity.appServiceInstance(environment);
         if (instance == null || Files.exists(stateFile)) {
-            return;
+            return false;
         }
         Path shared = instancesDir.resolve(InstanceIdentity.legacyBaseName() + ".state.yaml");
-        if (Files.exists(shared)) {
-            Diagnostics.warn("the state file " + shared + " was shared by every instance of this Azure App Service "
-                    + "app. This instance (" + InstanceName.display(instance) + ") now keeps its own state in "
-                    + stateFile + ". Changes saved in the shared file were not carried over: re-apply any sticky "
-                    + "ones. The shared file was left as it was.");
+        if (!Files.exists(shared) || !holdsChanges(shared)) {
+            return false;
+        }
+        Diagnostics.warn("the state file " + shared + " was shared by every instance of this Azure App Service "
+                + "app. This instance (" + InstanceName.display(instance) + ") now keeps its own state in "
+                + stateFile + ". Changes saved in the shared file were not carried over: re-apply any sticky "
+                + "ones. The shared file was left as it was; delete it once no instance needs it, which also "
+                + "stops this warning on instances that start later.");
+        return true;
+    }
+
+    /** Whether a state file holds any saved change. One that can't be read might, so it counts. */
+    private static boolean holdsChanges(Path stateFile) {
+        try {
+            StateFileFormat.Parsed parsed = StateFileFormat.parse(Files.readString(stateFile, StandardCharsets.UTF_8));
+            return !parsed.overrides().isEmpty() || !parsed.handlerOverrides().isEmpty()
+                    || !parsed.defaultHandlerMembers().isEmpty() || !parsed.rules().isEmpty()
+                    || parsed.stormDetection() != null;
+        } catch (IOException | RuntimeException e) {
+            return true;
         }
     }
 

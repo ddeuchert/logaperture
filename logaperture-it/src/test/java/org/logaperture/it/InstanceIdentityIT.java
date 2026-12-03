@@ -139,6 +139,7 @@ class InstanceIdentityIT {
         assertTrue(statusB.stdout().contains("com.acme.beta") && !statusB.stdout().contains("com.acme.alpha"),
                 statusB.stdout());
         Result env = logctl("env", "--json", "--pid", Long.toString(a2.pid()));
+        assertEquals(0, env.exitCode(), env.stderr());
         assertTrue(env.stdout().contains("-aaaa1111.state.yaml"), env.stdout());
         for (String run : List.of("a1", "b1", "a2", "b2")) {
             String startup = Files.readString(scratch.resolve(run + ".out"));
@@ -146,9 +147,22 @@ class InstanceIdentityIT {
         }
     }
 
+    /**
+     * doc/specs/instance-keyed-state.md K2: without an App Service instance id, two JVMs sharing a home and a
+     * working directory still share one state file, and the second still degrades to session-only.
+     */
+    @Test
+    void twoJvmsWithoutAnInstanceId_sharingAHome_stillCollide() throws Exception {
+        startInstance("plain1", null);
+        startInstance("plain2", null);
+
+        String second = awaitOutput(scratch.resolve("plain2.out"), "session-only");
+        assertTrue(second.contains("already locked by live process"), second);
+    }
+
     private Process startInstance(String run, String instance) throws Exception {
         Path output = scratch.resolve(run + ".out");
-        Process process = startFixture(output, Map.of("WEBSITE_INSTANCE_ID", instance));
+        Process process = startFixture(output, instance == null ? Map.of() : Map.of("WEBSITE_INSTANCE_ID", instance));
         others.add(process);
         awaitOutput(output, "fixture-started");
         return process;
@@ -202,17 +216,17 @@ class InstanceIdentityIT {
         return new Result(process.exitValue(), Files.readString(out), Files.readString(err));
     }
 
-    private static void awaitOutput(Path output, String text) throws Exception {
+    private static String awaitOutput(Path output, String text) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         String content = "";
         while (System.nanoTime() < deadline) {
             content = Files.exists(output) ? Files.readString(output) : "";
             if (content.contains(text)) {
-                return;
+                return content;
             }
             Thread.sleep(100);
         }
-        fail("'" + text + "' never appeared in the fixture's output:\n" + content);
+        return fail("'" + text + "' never appeared in the fixture's output:\n" + content);
     }
 
     private static String required(String property) {
