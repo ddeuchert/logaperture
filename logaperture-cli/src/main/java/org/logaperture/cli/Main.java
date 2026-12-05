@@ -49,6 +49,10 @@ public final class Main {
     }
 
     static int run(String[] args, PrintStream out, PrintStream err, Connector connector) {
+        if (HubCommand.isHub(args)) {
+            // doc/specs/hub.md "Administration": the hub on this host, not an agent
+            return HubCommand.run(args, out, err, System.in, isTerminal(System.console()), HubConnection.Connector.REAL);
+        }
         if (FanOutRequest.isFanOut(args)) {
             // doc/specs/exec-fan-out.md: the command runs on a target's instances, not on a JVM here
             return FanOut.run(args, out, err, System.in, isTerminal(System.console()));

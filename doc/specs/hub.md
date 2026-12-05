@@ -305,11 +305,11 @@ All agreed on 2026-12-04: C1 and C19 first, then the rest as recommended. The la
 
 The issue stays at **In progress** until the last slice's review (multi-slice rule).
 
-1. **Protocol and the hub's storage.** The protocol module (messages, JSON reader and writer, limits),
+1. **Protocol and the hub's storage.** The protocol module (JSON reader and writer, limits, names),
    the hub program with its config file, TLS, the lock, Q7.4–Q7.6, Q7.9, Q7.10, the fleet list and state
    files with checksums, the `Fleets` MXBean's administration operations, and `logctl hub status`,
    `setup`, `serve`. No nodes yet.
-2. **Managed nodes.** The client module; `--hub` parsed first; managed mode (no platform MBean, no
+2. **Managed nodes.** The node messages and the client module; `--hub` parsed first; managed mode (no platform MBean, no
    markers but its own, `noOp` store, `logctl` and `attach` refused); join, poll, heartbeat, backoff,
    goodbye; the engine's monotonic expiry, hub rule ids and per-call identity; applying snapshots and
    reporting status.
@@ -320,6 +320,57 @@ The issue stays at **In progress** until the last slice's review (multi-slice ru
 6. **Backup and repair, examples, guide.** `backup`, `compare`, `restore`, `rebuild-list`,
    `start-empty`, `delete-fleet`; the `systemd` unit, Dockerfile and AKS manifests; the guide section.
 7. **On Azure.** The checks below, then the guide's captured examples.
+
+### Slice 1, as built (2026-12-05)
+
+What slice 1 settled that the sections above leave open. Nothing here changes an agreed decision.
+
+- **Modules.** `logaperture-hub-protocol` holds the JSON reader and writer (`org.logaperture.hub.protocol`),
+  the name rules, and the control interface `logctl` uses (`org.logaperture.hub.control`:
+  `HubControlMXBean`, its data types and `HubRefusedException`, whose code picks `logctl`'s exit code).
+  The node messages join it in slice 2. `logaperture-hub` is the program; its build refuses a dependency
+  on the agent, the engine, `startup` or `logctl`. Neither is published yet (slice 6).
+- **JSON (C3).** Only whole numbers that fit a `long`; duplicate keys, unpaired surrogates and text
+  after the value are refused. Limits: 1 MiB of text, 32 levels, 64 KiB per string, 100,000 values. The
+  writer has no whitespace and keeps map order, so the same value always gives the same text.
+- **Names (#16, C15).** 1 to 64 ASCII letters, digits, `.`, `_` and `-`, starting with a letter or digit;
+  compared and stored in lower case (`Locale.ROOT`).
+- **Config file.** A properties file: `name` (default `hub`), `listen` (default `0.0.0.0:8443`),
+  `tls.keystore` (PKCS#12 with exactly one key), `tls.keystore.password-file`, `storage`,
+  `storage.check.every` (5 s), `storage.check.limit` (15 s, at least twice `every`) and
+  `maintenance.recheck.every` (5 s). Relative paths are resolved against the file's folder. An unknown
+  key is an error, and every problem is reported at once.
+- **The process.** `logaperture-hub --config <file> [--maintenance]`. Exit 2 when it must not run (bad
+  config, keystore or address; the storage locked by another hub or on a network file system); exit 3
+  when it stopped answering nodes to be restarted (Q7.5, Q7.9). It logs one line per event on stdout,
+  including its key pin at start.
+- **Health checks (Q7.6).** On the HTTPS listener: `/live` is 200 while the process runs, `/ready` only
+  while serving.
+- **Storage layout.** In the `storage` folder: `hub-storage.json` (written last by setup), `fleets.json`
+  (the list, with display names), `fleets/<name in lower case>.json`, `hub.lock` and `owner`. Every
+  JSON file carries `"checksum":"sha256:<hex>"` over its other members as the writer writes them.
+  Saves write a temporary file, sync, rename, then sync the folder; a failure at the rename or after is
+  "may have happened" (Q7.9).
+- **Network file systems (Q7.4).** Refused: `cifs`, `smb`, `smb2`, `smb3`, `smbfs`, `nfs`, `nfs4`, `9p`,
+  `afs`, `ceph`, `glusterfs`, `lustre`, `gpfs`, `beegfs`, `davfs`, `ocfs2`, `gfs2`, and the FUSE
+  `sshfs`, `s3fs`, `blobfuse`, `blobfuse2`, `glusterfs` and `davfs`. Any other type, including other
+  FUSE file systems, is allowed.
+- **Maintenance reasons**, as `status` codes: `storage-missing`, `storage-failed`, `not-set-up`,
+  `storage-damaged`, `list-missing`, `list-damaged`, `unlisted-file`, plus `requested` and `repaired`
+  while waiting for `serve`. A fleet whose file is missing or damaged is unavailable without stopping
+  the others (#8).
+- **Setup** needs the folder to exist and to be empty apart from the lock and owner files and an empty
+  list (left by a setup that stopped before its marker). It shows the device, file system and free
+  space, and warns before it asks.
+- **Storage checks (Q7.5)** rewrite a 64-byte `owner` record in place, checking the id first; a
+  watchdog on another thread stops the hub when no check has succeeded within the limit, counted from
+  the start of the last good one. The lock is taken again only when the folder itself has changed (its
+  file key: device and inode on Linux).
+- **`logctl hub`.** `logctl hub status|setup|serve [--hub <name>] [--pid <n>] [--json] [--yes]`. Hubs are
+  found by `logaperture.hub.version` and `logaperture.hub.name`, which the hub sets; agent discovery
+  doesn't list them. Exit codes: 9 in maintenance or when the hub can't do it now, 2 for a request that
+  doesn't apply (setup on a serving hub), 10 when a save may have happened or the connection was lost
+  during setup.
 
 ## Testing
 

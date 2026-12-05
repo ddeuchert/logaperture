@@ -850,7 +850,7 @@ final class Parser {
             "--message-contains-ignore-case", "--throwable", "--throwable-message-contains", "--below",
             "--sample-full", "--pid", "--reason", "--from", "--limit", "--vendor-defaults", "--storm-detection",
             "--agent-jar", "--target", "--instance", "--parallel", "--instance-timeout", "--container",
-            "--remote-logctl");
+            "--remote-logctl", "--hub");
 
     /**
      * The command words of a command line: everything that isn't an option or an option's value.

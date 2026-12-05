@@ -52,7 +52,7 @@ class PhoneTest {
     @Test
     void everyTopLevelCommandHasASynopsis() {
         for (String command : new String[] {
-                "list", "status", "doctor", "env", "top", "storms", "set", "reset", "add", "alter", "export", "show",
+                "list", "status", "doctor", "env", "top", "storms", "set", "reset", "add", "alter", "export", "show", "hub",
                 "apply"}) {
             assertTrue(HelpText.SYNOPSES.stream().anyMatch(s -> s.startsWith("logctl " + command + " ")
                             || s.equals("logctl " + command)),
