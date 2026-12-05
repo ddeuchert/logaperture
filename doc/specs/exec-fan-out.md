@@ -1,12 +1,16 @@
 # Exec fan-out: one `logctl` command across a cluster's instances
 
-Status: **signed off 2026-12-02, decisions E1 to E14 all agreed.** Open questions O1 to O6 are checked before or during implementation.
+Status: **signed off 2026-12-02, decisions E1 to E14 all agreed.** Implementation started 2026-12-04
+against stand-ins for `az`, `ssh` and `kubectl`. Open questions O1 to O6 are checked before or during
+implementation. O1, O6 and the timings behind E7's defaults need the Azure test kit, which is blocked by
+App Service plan-creation throttling (as for #259's facts in [#444](https://github.com/ddeuchert/logaperture/issues/444)),
+so they are checked before 1.2.0 ships rather than before the code merges.
 Issue: [#429](https://github.com/ddeuchert/logaperture/issues/429). Release `1.2.0`.
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §8.2 (the agent never listens),
 §9.9 (no outbound connections), §11.1 (the `--json` surface is additive-only within a major), §18.6
 (the container and Kubernetes story).
 Depends on: [#259](https://github.com/ddeuchert/logaperture/issues/259) (per-instance state on a
-shared `/home`), which ships first or with this feature (E11).
+shared `/home`), which ships first or with this feature (E11). Merged 2026-12-04 (PR #443) for 1.1.0.
 Builds on: [`instance-identity.md`](instance-identity.md) (#260, the name each row shows),
 [`cli-transport.md`](cli-transport.md) (discovery, output and exit codes).
 Related: the State Configuration Service spike
