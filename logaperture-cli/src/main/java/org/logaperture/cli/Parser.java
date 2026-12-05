@@ -248,6 +248,12 @@ final class Parser {
                         throw usage("--limit value '" + argv[i] + "' is not a number.");
                     }
                 }
+                case "--target", "--instance", "--parallel", "--instance-timeout", "--container",
+                        "--remote-logctl" -> {
+                    // Fan-out options (doc/specs/exec-fan-out.md): a line with --target is run by FanOut, so they
+                    // only reach here alongside --help or --version, which answer locally.
+                    i++;
+                }
                 default -> {
                     if (arg.startsWith("--")) {
                         throw usage("Unknown option '" + arg + "'.");
@@ -836,7 +842,8 @@ final class Parser {
     static final Set<String> VALUE_OPTIONS = Set.of("--out", "--frames", "--message-contains",
             "--message-contains-ignore-case", "--throwable", "--throwable-message-contains", "--below",
             "--sample-full", "--pid", "--reason", "--from", "--limit", "--vendor-defaults", "--storm-detection",
-            "--agent-jar");
+            "--agent-jar", "--target", "--instance", "--parallel", "--instance-timeout", "--container",
+            "--remote-logctl");
 
     /**
      * The command words of a command line: everything that isn't an option or an option's value.

@@ -37,6 +37,8 @@ final class HelpTopics {
     static final List<Option> GLOBAL_OPTIONS = List.of(
             new Option("--pid <n>", "Target this JVM instead of finding one. Without it, `logctl` uses the one "
                     + "JVM running the agent, or on a terminal lists several to pick from."),
+            new Option("--target <platform>:<address>", "Run the command on every instance of a cluster instead "
+                    + "of a JVM here. See `logctl help target`."),
             new Option("--reason <text>", "Why you made the change. Shown in `status` and kept in the audit trail."),
             new Option("--json", "Machine-readable output. Nothing is asked."),
             new Option("--yes", "Never ask. A pattern target takes every match."),
@@ -339,6 +341,34 @@ final class HelpTopics {
                     List.of("logctl attach", "logctl attach 12345",
                             "logctl attach 12345 --vendor-defaults vendor-defaults.yaml")),
 
+            new HelpTopic("target", "Run a command on every instance of a cluster.",
+                    List.of("logctl <command> --target <where> [--instance <names>]"),
+                    List.of("Runs the command on each pod of a Kubernetes deployment, statefulset or daemonset, "
+                                    + "through your own `kubectl exec`, and shows one result per instance, named as "
+                                    + "`kubectl get pods` names it. `<where>` is `k8s:[<namespace>/]<kind>/<name>`, "
+                                    + "for example `k8s:shop/deploy/orders`; the kind is `deployment`, `statefulset` "
+                                    + "or `daemonset` (`deploy`, `sts`, `ds`), and the namespace defaults to the "
+                                    + "current context's. "
+                                    + "Each pod needs `logctl` in the application's container; nothing else is "
+                                    + "installed, and `logctl` stores no credential.",
+                            "A command that changes something lists the instances and asks first. Without a "
+                                    + "terminal, or with `--json`, it needs `--yes`. `--json` gives one document "
+                                    + "with each instance's own `--json` reply inside it. The exit code is 0 when "
+                                    + "every instance succeeded, the instances' code when they all failed the same "
+                                    + "way, 7 for mixed results, and 8 when the instances couldn't be listed.",
+                            "`attach`, `export vendor-defaults` and the guided forms can't be used with "
+                                    + "`--target`. A pod that isn't `Running` is skipped and listed as such."),
+                    List.of(new Option("--instance <names>", "Only these instances, comma-separated."),
+                            new Option("--parallel <n>", "How many instances run at once. Default 8."),
+                            new Option("--instance-timeout <duration>", "How long each instance has to answer. "
+                                    + "Default `2m`."),
+                            new Option("--container <name>", "The container `logctl` runs in. Default: the pod's "
+                                    + "default container."),
+                            new Option("--remote-logctl <path>", "Where `logctl` is in the container. Default: "
+                                    + "`logctl` on its `PATH`.")),
+                    // No examples: each would be another command's (status, set logger), and lead back to its topic.
+                    // The guide's how-to page has them.
+                    List.of()),
             new HelpTopic("env", "Print facts for a bug report.",
                     List.of("logctl env"),
                     List.of("Prints one block to paste into a bug report: agent and `logctl` versions, Java, the "

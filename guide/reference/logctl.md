@@ -13,6 +13,9 @@
 `--pid <n>`
 :   Target this JVM instead of finding one. Without it, `logctl` uses the one JVM running the agent, or on a terminal lists several to pick from.
 
+`--target <platform>:<address>`
+:   Run the command on every instance of a cluster instead of a JVM here. See `logctl help target`.
+
 `--reason <text>`
 :   Why you made the change. Shown in `status` and kept in the audit trail.
 
@@ -55,6 +58,7 @@ On a terminal, `list`, `set`, `reset`, `add rule` and `alter rule` ask for anyth
 | [`top`](#top) | Show which loggers write the most. |
 | [`storms`](#storms) | Detect log storms, and switch detection on and off. |
 | [`attach`](#attach) | Load the agent into a JVM that is already running. |
+| [`target`](#target) | Run a command on every instance of a cluster. |
 | [`env`](#env) | Print facts for a bug report. |
 | [`export vendor-defaults`](#export-vendor-defaults) | Write a vendor defaults file from the current settings. |
 
@@ -544,6 +548,37 @@ logctl attach
 logctl attach 12345
 logctl attach 12345 --vendor-defaults vendor-defaults.yaml
 ```
+
+## target {#target}
+
+Run a command on every instance of a cluster.
+
+```text
+logctl <command> --target <where> [--instance <names>]
+```
+
+Runs the command on each pod of a Kubernetes deployment, statefulset or daemonset, through your own `kubectl exec`, and shows one result per instance, named as `kubectl get pods` names it. `<where>` is `k8s:[<namespace>/]<kind>/<name>`, for example `k8s:shop/deploy/orders`; the kind is `deployment`, `statefulset` or `daemonset` (`deploy`, `sts`, `ds`), and the namespace defaults to the current context's. Each pod needs `logctl` in the application's container; nothing else is installed, and `logctl` stores no credential.
+
+A command that changes something lists the instances and asks first. Without a terminal, or with `--json`, it needs `--yes`. `--json` gives one document with each instance's own `--json` reply inside it. The exit code is 0 when every instance succeeded, the instances' code when they all failed the same way, 7 for mixed results, and 8 when the instances couldn't be listed.
+
+`attach`, `export vendor-defaults` and the guided forms can't be used with `--target`. A pod that isn't `Running` is skipped and listed as such.
+
+**Options**
+
+`--instance <names>`
+:   Only these instances, comma-separated.
+
+`--parallel <n>`
+:   How many instances run at once. Default 8.
+
+`--instance-timeout <duration>`
+:   How long each instance has to answer. Default `2m`.
+
+`--container <name>`
+:   The container `logctl` runs in. Default: the pod's default container.
+
+`--remote-logctl <path>`
+:   Where `logctl` is in the container. Default: `logctl` on its `PATH`.
 
 ## env {#env}
 

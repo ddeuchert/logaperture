@@ -49,6 +49,10 @@ public final class Main {
     }
 
     static int run(String[] args, PrintStream out, PrintStream err, Connector connector) {
+        if (FanOutRequest.isFanOut(args)) {
+            // doc/specs/exec-fan-out.md: the command runs on a target's instances, not on a JVM here
+            return FanOut.run(args, out, err, System.in, isTerminal(System.console()));
+        }
         return run(args, out, err, connector, System.in, isTerminal(System.console()));
     }
 

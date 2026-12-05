@@ -1,0 +1,154 @@
+/*
+ * Copyright 2026 David Deuchert
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.logaperture.cli;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Runs the platform tools fan-out uses ({@code kubectl}, {@code az}, {@code ssh}) and collects what they print
+ * (doc/specs/exec-fan-out.md). Tests replace it with stand-ins.
+ */
+interface ProcessRunner {
+
+    /**
+     * What a tool printed and how it ended.
+     *
+     * @param exitCode the tool's exit code, or {@code null} when it was stopped (time limit, Ctrl-C)
+     * @param stdout   its standard output
+     * @param stderr   its standard error
+     * @param timedOut whether it ran out of time
+     */
+    record Result(Integer exitCode, String stdout, String stderr, boolean timedOut) {
+    }
+
+    /** The tool isn't installed or isn't on the {@code PATH}. */
+    final class NotFound extends RuntimeException {
+        NotFound(String tool, Throwable cause) {
+            super(tool, cause);
+        }
+
+        String tool() {
+            return getMessage();
+        }
+    }
+
+    /**
+     * Runs {@code command} to completion or until {@code timeout}, then stops it.
+     *
+     * @param environment variables added to this process's environment
+     * @throws NotFound when the command's program can't be started
+     */
+    Result run(List<String> command, Map<String, String> environment, Duration timeout);
+
+    /** Stops every tool still running, for Ctrl-C. */
+    void stopAll();
+
+    ProcessRunner REAL = new Real();
+
+    /** Runs each command as a child process. */
+    final class Real implements ProcessRunner {
+
+        private final Set<Process> running = ConcurrentHashMap.newKeySet();
+        private volatile boolean stopping;
+
+        @Override
+        public Result run(List<String> command, Map<String, String> environment, Duration timeout) {
+            if (stopping) {
+                return new Result(null, "", "", false);
+            }
+            ProcessBuilder builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.PIPE);
+            builder.environment().putAll(environment);
+            Process process;
+            try {
+                process = builder.start();
+            } catch (IOException e) {
+                throw new NotFound(command.get(0), e);
+            }
+            running.add(process);
+            try {
+                process.getOutputStream().close(); // the remote command never reads stdin
+                Drain stdout = new Drain(process.getInputStream());
+                Drain stderr = new Drain(process.getErrorStream());
+                boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
+                if (!finished) {
+                    process.descendants().forEach(ProcessHandle::destroyForcibly);
+                    process.destroyForcibly();
+                    process.waitFor(5, TimeUnit.SECONDS);
+                }
+                String out = stdout.text();
+                String err = stderr.text();
+                if (!finished) {
+                    return new Result(null, out, err, true);
+                }
+                return new Result(stopping ? null : process.exitValue(), out, err, false);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+                return new Result(null, "", "", false);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            } finally {
+                running.remove(process);
+            }
+        }
+
+        @Override
+        public void stopAll() {
+            stopping = true;
+            for (Process process : running) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    /** Reads one of a child's streams to the end on its own thread, so a full pipe never blocks the child. */
+    final class Drain {
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final Thread thread;
+
+        Drain(InputStream stream) {
+            Runnable readToEnd = () -> {
+                try (stream) {
+                    stream.transferTo(bytes);
+                } catch (IOException closedWhenStopped) {
+                    // the child was stopped: keep what arrived
+                }
+            };
+            thread = new Thread(readToEnd, "logctl-fan-out-drain");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        String text() throws InterruptedException {
+            thread.join(5_000);
+            synchronized (bytes) {
+                return bytes.toString(StandardCharsets.UTF_8);
+            }
+        }
+    }
+}

@@ -1,0 +1,283 @@
+/*
+ * Copyright 2026 David Deuchert
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.logaperture.cli;
+
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+/**
+ * Runs one {@code logctl} command on every instance of a target and merges what they say
+ * (doc/specs/exec-fan-out.md). {@link Main} hands it any command line with {@code --target}.
+ */
+final class FanOut {
+
+    /**
+     * One instance's result, as the merged output shows it.
+     *
+     * @param instance the instance's name, as the platform lists it
+     * @param exitCode the node-side {@code logctl}'s exit code, or {@code null} when it never answered
+     * @param result   the node-side {@code --json} reply, unchanged, when it succeeded with {@code --json}; else
+     *                 {@code null}
+     * @param error    why it failed, or {@code null}
+     * @param reply    what the instance printed, for the text output
+     */
+    record Outcome(String instance, Integer exitCode, String result, String error, FanOutPlatform.Reply reply) {
+
+        boolean succeeded() {
+            return error == null && exitCode != null && exitCode == 0;
+        }
+    }
+
+    private FanOut() {
+    }
+
+    /** Builds the platform a target names, over the tool runner. */
+    static Function<String, FanOutPlatform> platforms(ProcessRunner runner) {
+        return platform -> switch (platform) {
+            case FanOutTarget.KUBERNETES -> new KubernetesPlatform(runner);
+            default -> throw new CliError(CliError.USAGE, "--target " + platform + ": isn't supported yet.");
+        };
+    }
+
+    /** As {@link #run(String[], PrintStream, PrintStream, InputStream, boolean, Function)} with the real tools. */
+    static int run(String[] args, PrintStream out, PrintStream err, InputStream in, boolean interactive) {
+        ProcessRunner runner = ProcessRunner.REAL;
+        StopOnInterrupt stop = new StopOnInterrupt(runner);
+        Runtime.getRuntime().addShutdownHook(stop.hook);
+        try {
+            return run(args, out, err, in, interactive, platforms(runner));
+        } finally {
+            stop.finished();
+        }
+    }
+
+    static int run(String[] args, PrintStream out, PrintStream err, InputStream in, boolean interactive,
+            Function<String, FanOutPlatform> platforms) {
+        try {
+            FanOutRequest request = FanOutRequest.parse(args);
+            boolean mayAsk = interactive && !request.json();
+            if (request.kind() == FanOutRequest.Kind.CHANGES && !request.yes() && !mayAsk) {
+                throw new CliError(CliError.USAGE, "logctl: a change with --target needs --yes "
+                        + (request.json() ? "with --json" : "when there is no terminal to ask on") + ". Nothing ran.");
+            }
+            FanOutPlatform platform = platforms.apply(request.target().platform());
+            FanOutPlatform.Listing listing = chosen(platform.list(request.target()), request);
+            if (listing.instances().isEmpty()) {
+                throw new CliError(CliError.NO_TARGET, "logctl: " + request.target().text()
+                        + " has no running instance to run on." + skippedNote(listing.skipped()) + " Nothing ran.");
+            }
+            boolean confirmed = request.yes();
+            if (request.kind() == FanOutRequest.Kind.CHANGES && !confirmed) {
+                if (!confirm(request, listing, new Prompter(in, err))) {
+                    err.println("Not applied.");
+                    return CliError.OK;
+                }
+                confirmed = true;
+            }
+            String operator = request.takesReason() ? platform.operator() : null;
+            List<String> nodeArgs = request.nodeArgs(confirmed, operator);
+            return runAll(request, listing, platform, nodeArgs, out);
+        } catch (CliError e) {
+            err.println(e.getMessage());
+            return e.exitCode();
+        } catch (Prompter.Cancelled e) {
+            err.println("Not applied.");
+            return CliError.OK;
+        }
+    }
+
+    /** The listing cut down to {@code --instance}; an unknown name is a usage error before anything runs. */
+    static FanOutPlatform.Listing chosen(FanOutPlatform.Listing listing, FanOutRequest request) {
+        if (request.instances().isEmpty()) {
+            return listing;
+        }
+        Set<String> known = new HashSet<>(listing.instances());
+        listing.skipped().forEach(skipped -> known.add(skipped.instance()));
+        List<String> unknown = request.instances().stream().filter(name -> !known.contains(name)).sorted().toList();
+        if (!unknown.isEmpty()) {
+            List<String> all = new ArrayList<>(listing.instances());
+            listing.skipped().forEach(skipped -> all.add(skipped.instance()));
+            throw new CliError(CliError.USAGE, "logctl: " + request.target().text() + " has no instance named "
+                    + String.join(", ", unknown) + ". Its instances: "
+                    + (all.isEmpty() ? "none" : String.join(", ", all)) + ". Nothing ran.");
+        }
+        return new FanOutPlatform.Listing(
+                listing.instances().stream().filter(request.instances()::contains).toList(),
+                listing.skipped().stream().filter(skipped -> request.instances().contains(skipped.instance()))
+                        .toList());
+    }
+
+    private static boolean confirm(FanOutRequest request, FanOutPlatform.Listing listing, Prompter prompter) {
+        PrintStream to = prompter.out();
+        to.println("Instances of " + request.target().text() + ":");
+        listing.instances().forEach(instance -> to.println("  " + instance));
+        if (!listing.skipped().isEmpty()) {
+            to.println("Skipped:");
+            listing.skipped().forEach(skipped -> to.println("  " + skipped.instance() + " (" + skipped.reason() + ")"));
+        }
+        int n = listing.instances().size();
+        return prompter.askYesNo("", "Run '" + request.commandText() + "' on " + n + (n == 1 ? " instance" : " instances")
+                + " of " + request.target().name() + "?", false);
+    }
+
+    private static int runAll(FanOutRequest request, FanOutPlatform.Listing listing, FanOutPlatform platform,
+            List<String> nodeArgs, PrintStream out) {
+        ThreadFactory daemons = task -> {
+            Thread thread = new Thread(task, "logctl-fan-out");
+            thread.setDaemon(true);
+            return thread;
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(request.parallel(), listing.instances().size()),
+                daemons);
+        List<CompletableFuture<Outcome>> pending = new ArrayList<>();
+        try {
+            for (String instance : listing.instances()) {
+                Supplier<Outcome> runOne = () -> outcome(request, instance,
+                        platform.run(request.target(), instance, request, nodeArgs));
+                pending.add(CompletableFuture.supplyAsync(runOne, pool));
+            }
+            List<Outcome> outcomes = new ArrayList<>();
+            for (CompletableFuture<Outcome> next : pending) {
+                Outcome outcome = next.join();
+                outcomes.add(outcome);
+                if (!request.json()) {
+                    printText(outcome, out); // in the platform's order, as each one and those before it finish
+                }
+            }
+            int succeeded = (int) outcomes.stream().filter(Outcome::succeeded).count();
+            int failed = outcomes.size() - succeeded;
+            if (request.json()) {
+                out.println(Json.fanOut(request.target().text(), outcomes, listing.skipped(), succeeded, failed));
+            } else {
+                printSummary(outcomes.size(), succeeded, failed, listing.skipped(), out);
+            }
+            out.flush();
+            return exitCode(outcomes);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** Turns a platform's reply into what the merged output shows. */
+    static Outcome outcome(FanOutRequest request, String instance, FanOutPlatform.Reply reply) {
+        if (reply.exitCode() == null) {
+            return new Outcome(instance, null, null, reply.error(), reply);
+        }
+        if (reply.exitCode() != 0) {
+            String message = reply.stderr().strip();
+            return new Outcome(instance, reply.exitCode(), null,
+                    message.isEmpty() ? "exit " + reply.exitCode() + ", with no message." : message, reply);
+        }
+        if (request.json()) {
+            if (!JsonCheck.isOneValue(reply.stdout())) {
+                return new Outcome(instance, null, null, "the reply wasn't JSON: " + reply.stdout().strip(), reply);
+            }
+            return new Outcome(instance, 0, reply.stdout(), null, reply);
+        }
+        return new Outcome(instance, 0, null, null, reply);
+    }
+
+    /**
+     * {@code 0} when every instance succeeded; the instances' code when every one failed with the same code; else
+     * {@code 7} (E9). An instance that never answered has no code, so it counts as a code of its own.
+     */
+    static int exitCode(List<Outcome> outcomes) {
+        if (outcomes.stream().allMatch(Outcome::succeeded)) {
+            return CliError.OK;
+        }
+        if (outcomes.stream().noneMatch(Outcome::succeeded)) {
+            Integer first = outcomes.get(0).exitCode();
+            if (first != null && outcomes.stream().allMatch(o -> first.equals(o.exitCode()))) {
+                return first;
+            }
+        }
+        return CliError.MIXED;
+    }
+
+    private static void printText(Outcome outcome, PrintStream out) {
+        out.println("=== " + outcome.instance() + " ===");
+        FanOutPlatform.Reply reply = outcome.reply();
+        String stdout = reply.stdout();
+        if (!stdout.isEmpty()) {
+            out.print(stdout.endsWith("\n") ? stdout : stdout + "\n");
+        }
+        if (outcome.succeeded()) {
+            if (!reply.stderr().isBlank()) {
+                out.println(reply.stderr().strip());
+            }
+        } else if (outcome.exitCode() != null) {
+            out.println("FAILED (exit " + outcome.exitCode() + "): " + outcome.error());
+        } else {
+            out.println("FAILED: " + outcome.error());
+        }
+        out.println();
+        out.flush();
+    }
+
+    private static void printSummary(int ran, int succeeded, int failed, List<FanOutPlatform.Skipped> skipped,
+            PrintStream out) {
+        for (FanOutPlatform.Skipped row : skipped) {
+            out.println("Skipped " + row.instance() + " (" + row.reason() + ").");
+        }
+        out.println(succeeded + " of " + ran + (ran == 1 ? " instance" : " instances") + " done"
+                + (failed == 0 ? "." : ", " + failed + " failed."));
+    }
+
+    private static String skippedNote(List<FanOutPlatform.Skipped> skipped) {
+        if (skipped.isEmpty()) {
+            return "";
+        }
+        List<String> rows = skipped.stream().map(row -> row.instance() + " (" + row.reason() + ")").toList();
+        return " Skipped: " + String.join(", ", rows) + ".";
+    }
+
+    /** Ctrl-C: stops every tool still running, then gives {@link #run} a moment to print what finished. */
+    private static final class StopOnInterrupt {
+        private final Thread hook;
+        private final CompletableFuture<Void> done = new CompletableFuture<>();
+
+        StopOnInterrupt(ProcessRunner runner) {
+            Runnable stopAndWait = () -> {
+                runner.stopAll();
+                try {
+                    done.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception gaveUp) {
+                    // exit anyway
+                }
+            };
+            hook = new Thread(stopAndWait, "logctl-fan-out-stop");
+        }
+
+        void finished() {
+            done.complete(null);
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException alreadyShuttingDown) {
+                // the hook is running: it waits on done
+            }
+        }
+    }
+}

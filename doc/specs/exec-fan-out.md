@@ -93,13 +93,16 @@ runs (exit 2), so a typo can't silently skip an instance.
 ### Listing the instances
 
 - **App Service:** `az webapp list-instances -g <rg> -n <app> [--slot <slot>]`.
-- **Kubernetes:** `kubectl get <kind> <name> -n <ns> -o json` for the workload's selector, then
-  `kubectl get pods -l <selector> -n <ns> -o json`. Only pods whose phase is `Running` are used; the
-  others are listed as skipped, with their phase, so a pod that is still starting isn't silently
-  missed.
+- **Kubernetes:** `kubectl get <kind> <name> [-n <ns>]` for the workload's `matchLabels` selector (a
+  go-template, since `logctl` has no JSON reader), then `kubectl get pods -l <selector> [-n <ns>]`.
+  Only pods whose phase is `Running` are used; the others are listed as skipped, with their phase, so a
+  pod that is still starting isn't silently missed. A pod being deleted is skipped as `Terminating`. A
+  workload whose selector uses `matchExpressions` can't be followed yet: listing fails (exit 8) and
+  says to use `--instance` with the pod names.
 
 If `az` or `kubectl` is missing, isn't signed in, or can't see the target, `logctl` stops before
-running anything, with the tool's own message (exit 8, E9).
+running anything, with the tool's own message (exit 8, E9). The same goes when the target has no
+running instance (or `--instance` keeps none).
 
 ### Running the command on each instance (E4, E5)
 
@@ -114,12 +117,19 @@ or a workstation on a VPN with the ASE's DNS zone.
 
 **Kubernetes:** `kubectl exec -n <ns> <pod> -c <container> -- <node-side logctl> …`. The container is
 the pod's default container (the `kubectl.kubernetes.io/default-container` annotation, else the
-first), or `--container <name>`.
+first, as `kubectl exec` itself picks it), or `--container <name>`. `kubectl`'s own failures (the pod
+went away, `exec` not allowed) are told apart from the node-side `logctl`'s by their `Error from
+server` or `error:` prefix, and have no exit code in the result; the `command terminated with exit code
+N` line `kubectl` adds is dropped.
 
 **The node-side command** is the operator's command line with `--target`, `--instance`,
 `--parallel` and the other fan-out options removed. `--json` stays if the operator gave it (E2).
-`--yes` is passed on when the operator gave it or confirmed (E8). Arguments are quoted for
-the remote shell, so a reason with spaces or quotes arrives unchanged.
+`--yes` is passed on when the operator gave it or confirmed (E8), to the commands that take it
+(`set logger`, `add rule`, `apply recipe`); on the operator's side `--yes` is accepted with any command
+that changes something. `--reason` is always passed to a command that takes one, with the operator's
+identity added (E10), even when the operator gave none. Arguments are quoted for the remote shell, so a
+reason with spaces or quotes arrives unchanged. (`kubectl exec` passes them as separate arguments, with
+no shell, so they need no quoting there.)
 
 **Where the node-side `logctl` is** (E5): fan-out needs `logctl` at a known path on every
 instance, and doesn't care how it got there. On App Service it tries, in order,
@@ -196,8 +206,11 @@ time) has `exitCode` `null` and the reason in `error`.
 
 ### Changes ask first (E8)
 
-A command that changes something, run on a terminal, first lists the instances and asks:
-`Set io.undertow.request to DEBUG on 13 instances of orders? [y/N]`. `--yes` skips the question.
+A command that changes something, run on a terminal, first lists the instances (and the skipped
+ones) and asks, naming the command as typed:
+`Run 'set logger io.undertow.request DEBUG for 30m' on 13 instances of orders? [y/N]`. (Amended
+2026-12-04: one wording for every command, rather than a summary per command.) The check that `--yes`
+is needed comes before listing, so nothing is listed or run without it. `--yes` skips the question.
 Off a terminal or with `--json`, a change needs `--yes`, as a pattern or recipe already does (exit
 2 without it). Read-only commands don't ask.
 
@@ -211,7 +224,9 @@ Off a terminal or with `--json`, a change needs `--yes`, as a pattern or recipe 
 | `8` | **New.** `logctl` couldn't list the target's instances: `az` or `kubectl` is missing, not signed in, or can't see the target. Nothing ran. |
 | `2` | The command line is wrong, including an unknown `--instance` name or a change without `--yes` off a terminal. Nothing ran. |
 
-Skipped Kubernetes pods (not `Running`) don't count as failures.
+Skipped Kubernetes pods (not `Running`) don't count as failures. An instance that never answered
+(no tunnel, no reply, a reply that wasn't JSON) has no exit code, so it counts as a code of its own:
+if every instance failed that way, the exit code is `7`, not a shared code.
 
 ### Who made the change (E10)
 
@@ -221,6 +236,22 @@ and as the container's user on Kubernetes. The operator's `logctl` therefore add
 platform identity to the reason: `--reason "incident 4412"` arrives as
 `reason=incident 4412 (via logctl --target, by ops@example.com)`. The identity is the signed-in
 `az` account or the Kubernetes user from `kubectl auth whoami`, or is left out when neither says.
+
+### Help
+
+`--target` is in the global options of `logctl --help`, pointing at a `logctl help target` topic with
+the rest (`--instance`, `--parallel`, `--instance-timeout`, `--container`, `--remote-logctl`), so the
+overview still fits on a screen. The topic has no examples: each would be another command's (`status`,
+`set logger`) and lead back to that topic; the guide's how-to page has them.
+
+### Slices
+
+1. **The engine and Kubernetes:** the options, the node-side command, parallel runs with time limits
+   and Ctrl-C, merged text and JSON, exit codes, the confirmation and the reason. Kubernetes through
+   `kubectl exec`. Tested with stand-ins.
+2. **App Service:** the tunnel and `ssh` (E4), the usual `logctl` paths (E5), operator from `az`.
+3. **Checks on real platforms:** a local `kind` cluster, then the Azure test kit (O1, O6, E7's
+   timings), and the guide's captured examples.
 
 ## Decisions
 

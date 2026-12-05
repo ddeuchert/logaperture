@@ -7,6 +7,15 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ## [Unreleased]
 
+### Added
+
+- **One command on every pod of a Kubernetes workload.** `logctl <command> --target k8s:shop/deploy/orders`
+  runs the command in each `Running` pod through your own `kubectl exec`, and shows one result per pod.
+  `--instance` picks some of them. A change lists the pods and asks first (or needs `--yes`), and adds your
+  Kubernetes user to the reason. `--json` gives one document with each pod's reply inside it, and the exit
+  code says whether every pod succeeded: `7` for mixed results, `8` when the pods couldn't be listed. Each
+  pod needs `logctl` in its container (issue #429; `doc/specs/exec-fan-out.md`).
+
 ### Changed
 
 - **Each Azure App Service instance keeps its own state.** Every instance of an App Service app shares
