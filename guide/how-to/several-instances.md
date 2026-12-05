@@ -1,21 +1,56 @@
 # Run a command on several instances
 
-A clustered application runs many copies of one JVM: the pods of a Kubernetes deployment, for example.
+A clustered application runs many copies of one JVM: the instances of an Azure App Service app, or the
+pods of a Kubernetes deployment.
 `--target` runs one `logctl` command on every one of them and shows one result per instance, so you
 don't open a shell on each and type the command again.
 
-`--target` uses the access you already have. `logctl` runs your own `kubectl`, with its current
-context and your rights; it stores no credential, and nothing new runs on the instances. Each
+`--target` uses the access you already have. `logctl` runs your own `az` or `kubectl`, with its
+current subscription or context and your rights; it stores no credential, and nothing new runs on the
+instances. Each
 instance runs its own `logctl`, which finds the JVM in its container as it does on a single server.
 
 ## What each instance needs
 
 - **The agent**, as on a single server.
-- **`logctl` in the application's container**, at a known path. By default `--target` runs `logctl`
-  from the container's `PATH`; `--remote-logctl <path>` names another place. How it gets there is up
-  to you: in the application's image (which keeps it at the agent's version), or in an `emptyDir`
-  volume that an init container fills from the release.
-- **The rights to `kubectl exec`** into the pods (`pods/exec`).
+- **`logctl` on the instance**, at a known path (below, per platform); `--remote-logctl <path>` names
+  another place. How it gets there is up to you. Like everywhere, `logctl` needs a JDK, not just a JRE.
+
+## Azure App Service
+
+Name the app as `appservice:<resource-group>/<app>`, or `appservice:<resource-group>/<app>/<slot>` for
+a deployment slot. The subscription is `az`'s current one; switch it with `az account set`.
+
+```sh
+logctl status --target appservice:orders-rg/orders
+```
+
+`logctl` lists the instances with `az webapp list-instances`. For each one, it opens a tunnel to the
+instance's SSH server with `az webapp create-remote-connection`, runs `logctl` there over `ssh` as
+`root`, and closes the tunnel. Each instance is named by its instance id, as `logctl env` shows it.
+
+What it needs:
+
+- **Linux App Service**, with SSH: the built-in Java stack has it; a custom container needs
+  [Microsoft's SSH setup](https://learn.microsoft.com/azure/app-service/configure-custom-container#enable-ssh).
+- **`az`, signed in**, with rights to the app.
+- **OpenSSH 8.4 or later** on the machine you run `logctl` on. `logctl` gives `ssh` App Service's fixed
+  SSH password through `SSH_ASKPASS`, never on a command line, and that needs 8.4. Windows 10's built-in
+  OpenSSH is older: install a newer one.
+- **`logctl` on each instance**, at `/home/logaperture/bin/logctl` or `/mnt/logaperture/bin/logctl`:
+    - **Once per app:** unpack the release zip so that `bin/logctl` ends up at
+      `/home/logaperture/bin/logctl`. `/home` is shared by every instance of the app and survives
+      redeploys, which replace only `/home/site/wwwroot`. On a custom container, `/home` is shared only
+      with `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`.
+    - **Once for many apps:** an Azure Files share with the release unpacked into it, mounted into each
+      app at `/mnt/logaperture`.
+    - **In the application's own package or image**, at another path, named with `--remote-logctl`.
+
+Each instance's tunnel goes through the app's SCM (Kudu) site. In an App Service Environment with an
+internal load balancer, that site is reachable only from inside its virtual network: run `logctl` from
+a machine there, or over a VPN that resolves the environment's DNS zone.
+
+Opening the tunnel takes a few seconds for each instance, so a command takes longer than on one JVM.
 
 ## Kubernetes
 
@@ -27,7 +62,10 @@ logctl status --target k8s:shop/deploy/orders
 ```
 
 `logctl` asks `kubectl` for the workload's pods, runs `kubectl exec` into each one that is `Running`,
-and prints each pod's output under its name, then a summary line. A pod that isn't `Running` (still
+and prints each pod's output under its name, then a summary line. Each pod needs `logctl` on its
+container's `PATH`: in the application's image (which keeps it at the agent's version), or in an
+`emptyDir` volume that an init container fills from the release. You need the rights to
+`kubectl exec` into the pods (`pods/exec`). A pod that isn't `Running` (still
 starting, or shutting down) is skipped and named at the end. The command runs in the pod's default
 container; `--container <name>` picks another.
 
@@ -48,17 +86,19 @@ logctl set logger org.acme DEBUG for 30m --reason "incident 4412" --target k8s:s
 Without a terminal, or with `--json`, it needs `--yes` instead. With `--yes`, a pattern target takes
 every match on every instance, as it does on one JVM.
 
-The audit line on each instance names the user the JVM runs as, as it always does. So that it also
-says who made the change, `--target` adds your Kubernetes user to the reason, for example
-`reason=incident 4412 (via logctl --target, by ops@example.com)`. The user comes from
-`kubectl auth whoami`, and is left out when your cluster doesn't say.
+The audit line on each instance names the user the JVM runs as, as it always does. On App Service
+that is `root`, since the remote shell runs as `root`. So that it also says who made the change,
+`--target` adds your own identity to the reason, for example
+`reason=incident 4412 (via logctl --target, by ops@example.com)`: the signed-in `az` account, or the
+Kubernetes user from `kubectl auth whoami`. It is left out when the platform doesn't say.
 
 A new pod doesn't get a change made before it started. To keep a change across restarts on each
 instance, use `sticky`.
 
 ## Choosing instances
 
-`--instance` keeps only the instances named, comma-separated, as `kubectl get pods` names them:
+`--instance` keeps only the instances named, comma-separated, as the platform names them (the
+App Service instance id, or the pod name):
 
 ```sh
 logctl list loggers org.acme --target k8s:shop/deploy/orders --instance orders-7d9f6c5b8-4kq2n

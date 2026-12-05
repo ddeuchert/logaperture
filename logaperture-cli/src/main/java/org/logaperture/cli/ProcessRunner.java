@@ -63,6 +63,28 @@ interface ProcessRunner {
      */
     Result run(List<String> command, Map<String, String> environment, Duration timeout);
 
+    /**
+     * A tool left running in the background, such as the {@code az} tunnel to an App Service instance.
+     */
+    interface Background {
+
+        /** Whether it is still running. */
+        boolean isAlive();
+
+        /** What it has printed so far, both streams together. */
+        String output();
+
+        /** Stops it and anything it started. */
+        void stop();
+    }
+
+    /**
+     * Starts {@code command} and leaves it running.
+     *
+     * @throws NotFound when the command's program can't be started
+     */
+    Background start(List<String> command);
+
     /** Stops every tool still running, for Ctrl-C. */
     void stopAll();
 
@@ -117,6 +139,41 @@ interface ProcessRunner {
         }
 
         @Override
+        public Background start(List<String> command) {
+            Process process;
+            try {
+                process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            } catch (IOException e) {
+                throw new NotFound(command.get(0), e);
+            }
+            running.add(process);
+            try {
+                process.getOutputStream().close();
+            } catch (IOException ignored) {
+                // nothing to write anyway
+            }
+            Drain output = new Drain(process.getInputStream());
+            return new Background() {
+                @Override
+                public boolean isAlive() {
+                    return process.isAlive();
+                }
+
+                @Override
+                public String output() {
+                    return output.soFar();
+                }
+
+                @Override
+                public void stop() {
+                    process.descendants().forEach(ProcessHandle::destroyForcibly);
+                    process.destroyForcibly();
+                    running.remove(process);
+                }
+            };
+        }
+
+        @Override
         public void stopAll() {
             stopping = true;
             for (Process process : running) {
@@ -142,6 +199,12 @@ interface ProcessRunner {
             thread = new Thread(readToEnd, "logctl-fan-out-drain");
             thread.setDaemon(true);
             thread.start();
+        }
+
+        String soFar() {
+            synchronized (bytes) {
+                return bytes.toString(StandardCharsets.UTF_8);
+            }
         }
 
         String text() throws InterruptedException {

@@ -250,6 +250,13 @@ overview still fits on a screen. The topic has no examples: each would be anothe
    and Ctrl-C, merged text and JSON, exit codes, the confirmation and the reason. Kubernetes through
    `kubectl exec`. Tested with stand-ins.
 2. **App Service:** the tunnel and `ssh` (E4), the usual `logctl` paths (E5), operator from `az`.
+   Implementation notes (2026-12-04): the tunnel counts as open once its local port accepts a TCP
+   connection; if `az` exits first, the instance fails with `az`'s last line. `ssh` exit 255 is `ssh`'s
+   own failure (login, connection), shown without an exit code. The remote shell runs
+   `for p in <paths>; do if [ -x "$p" ]; then exec "$p" <args>; fi; done`, every argument in single
+   quotes, and prints a marker and exits 127 when none is found. The askpass program is a temporary
+   script (`.cmd` on Windows, where `az` is started as `az.cmd`); the Windows path is untested. The
+   operator is `az account show --query user.name`.
 3. **Checks on real platforms:** a local `kind` cluster, then the Azure test kit (O1, O6, E7's
    timings), and the guide's captured examples.
 

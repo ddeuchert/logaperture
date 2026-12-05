@@ -45,7 +45,7 @@ The same promise covers the agent's management interface; see the
 | `5` | `logctl` couldn't attach to the JVM: run it as the user running the JVM. |
 | `6` | The agent's policy doesn't allow this operation. |
 | `7` | With `--target`: some instances succeeded and some failed, or they failed in different ways. |
-| `8` | With `--target`: `logctl` couldn't list the target's instances (`kubectl` is missing, not signed in, or can't see the target), or none of them is running. Nothing ran. |
+| `8` | With `--target`: `logctl` couldn't list the target's instances (`az` or `kubectl` is missing, not signed in, or can't see the target), or none of them is running. Nothing ran. |
 
 With `--target`, `0` means every instance succeeded. When every instance failed with the same code
 (for example `5` on each), that code is the exit code.
@@ -620,7 +620,7 @@ prints one document for all the instances. Each instance's `result` is exactly w
 
 - `instances` are in the order the platform lists them.
 - `exitCode` is the instance's own `logctl` exit code. It is `null` when the command never got that far
-  or never finished (the pod went away, no reply within `--instance-timeout`), or when the reply wasn't
+  or never finished (the tunnel didn't open, the pod went away, no reply within `--instance-timeout`), or when the reply wasn't
   JSON. `error` then says what happened.
 - `error` is the instance's message on a failure, and `null` on success.
 - `skipped` lists the pods that weren't `Running`, with their phase (or `Terminating`). They count as

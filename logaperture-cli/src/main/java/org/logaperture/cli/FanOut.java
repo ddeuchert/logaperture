@@ -58,7 +58,8 @@ final class FanOut {
     static Function<String, FanOutPlatform> platforms(ProcessRunner runner) {
         return platform -> switch (platform) {
             case FanOutTarget.KUBERNETES -> new KubernetesPlatform(runner);
-            default -> throw new CliError(CliError.USAGE, "--target " + platform + ": isn't supported yet.");
+            case FanOutTarget.APP_SERVICE -> new AppServicePlatform(runner);
+            default -> throw new IllegalArgumentException(platform);
         };
     }
 

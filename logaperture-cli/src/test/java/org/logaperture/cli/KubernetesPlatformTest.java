@@ -47,6 +47,11 @@ class KubernetesPlatformTest {
         }
 
         @Override
+        public Background start(List<String> command) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void stopAll() {
         }
     }
