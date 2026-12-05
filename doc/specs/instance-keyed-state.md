@@ -2,8 +2,9 @@
 
 Status: **signed off 2026-12-02, decisions K1 to K7 all agreed.** Implemented. Facts F1 to F4 were
 meant to be checked on Azure first, but Azure was refusing to create the test's App Service plan
-("throttled"), so they are **deferred**: the PR doesn't merge until they are recorded below, since F3
-could reopen K1.
+("throttled"), so they are **deferred** to [#444](https://github.com/ddeuchert/logaperture/issues/444),
+which must be done before 1.1.0 ships. The change merged without them (decided 2026-12-04). If F3
+reopens K1, the fix lands before the release.
 Issue: [#259](https://github.com/ddeuchert/logaperture/issues/259). Release `1.1.0` (moved from 1.2.0 on
 2026-12-02: it lands on `develop`, the 1.1.0 line).
 
@@ -144,7 +145,8 @@ one `logctl --target … set logger … sticky` (#429).
 
 ## Facts to check on Azure
 
-The Azure test kit from the #428 spike can check these with 2 instances, before implementation:
+The Azure test kit from the #428 spike can check these with 2 instances. Deferred to
+[#444](https://github.com/ddeuchert/logaperture/issues/444), before 1.1.0 ships:
 
 - **F1.** Where the agent keeps state by default on App Service: what `user.home` is for the built-in
   Java stack (and so whether the state is on the shared `/home` without any setting), and for a custom
