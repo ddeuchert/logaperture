@@ -23,10 +23,7 @@ import org.logaperture.hub.control.HubStatusData;
 
 import javax.management.JMX;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.SSLEngine;
-import javax.net.ssl.X509ExtendedTrustManager;
-import java.net.Socket;
+import javax.net.ssl.TrustManagerFactory;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -40,7 +37,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
-import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -60,7 +56,7 @@ class HubMainTest {
         Path passwordFile = Files.writeString(temp.resolve("hub.pw"), "changeit\n");
         Process keytool = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
                 "-genkeypair", "-alias", "hub", "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=hub.invalid",
-                "-validity", "30", "-storetype", "PKCS12", "-keystore", keystore.toString(), "-storepass", "changeit")
+                "-ext", "SAN=ip:127.0.0.1", "-validity", "30", "-storetype", "PKCS12", "-keystore", keystore.toString(), "-storepass", "changeit")
                 .redirectErrorStream(true).start();
         assertEquals(0, keytool.waitFor(), new String(keytool.getInputStream().readAllBytes()));
         int port;
@@ -80,7 +76,7 @@ class HubMainTest {
         hubThread.setDaemon(true);
         hubThread.start();
 
-        HttpClient client = HttpClient.newBuilder().sslContext(trustAll()).build();
+        HttpClient client = HttpClient.newBuilder().sslContext(trusting(keystore)).build();
         URI ready = URI.create("https://127.0.0.1:" + port + "/ready");
         URI live = URI.create("https://127.0.0.1:" + port + "/live");
         waitFor(() -> System.getProperty(HubControl.VERSION_PROPERTY) != null, err);
@@ -136,40 +132,19 @@ class HubMainTest {
         }
     }
 
-    private static SSLContext trustAll() throws Exception {
-        // Extended, so the JDK leaves host-name checking to it: the test's certificate names hub.invalid.
-        TrustManager trustEverything = new X509ExtendedTrustManager() {
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) {
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) {
-            }
-
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {
-            }
-
-            @Override
-            public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-            }
-        };
+    /** Trusts only the hub's own certificate, which names 127.0.0.1, with the JDK's usual checks. */
+    private static SSLContext trusting(Path keystore) throws Exception {
+        KeyStore hub = KeyStore.getInstance("PKCS12");
+        try (var in = Files.newInputStream(keystore)) {
+            hub.load(in, "changeit".toCharArray());
+        }
+        KeyStore trusted = KeyStore.getInstance("PKCS12");
+        trusted.load(null, null);
+        trusted.setCertificateEntry("hub", hub.getCertificate("hub"));
+        TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        factory.init(trusted);
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(null, new TrustManager[] {trustEverything}, null);
+        context.init(null, factory.getTrustManagers(), null);
         return context;
     }
 }
