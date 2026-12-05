@@ -97,11 +97,11 @@ runs (exit 2), so a typo can't silently skip an instance.
   go-template, since `logctl` has no JSON reader), then `kubectl get pods -l <selector> [-n <ns>]`.
   Only pods whose phase is `Running` are used; the others are listed as skipped, with their phase, so a
   pod that is still starting isn't silently missed. A pod being deleted is skipped as `Terminating`. A
-  workload whose selector uses `matchExpressions` can't be followed yet: listing fails (exit 8) and
+  workload whose selector uses `matchExpressions` can't be followed yet: listing fails (exit 9) and
   says to use `--instance` with the pod names.
 
 If `az` or `kubectl` is missing, isn't signed in, or can't see the target, `logctl` stops before
-running anything, with the tool's own message (exit 8, E9). The same goes when the target has no
+running anything, with the tool's own message (exit 9, E9). The same goes when the target has no
 running instance (or `--instance` keeps none).
 
 ### Running the command on each instance (E4, E5)
@@ -219,14 +219,14 @@ Off a terminal or with `--json`, a change needs `--yes`, as a pattern or recipe 
 | Code | Means |
 |---|---|
 | `0` | Every instance succeeded. |
-| `7` | **New.** Some instances succeeded and some failed, or the instances failed with different codes. |
+| `8` | **New.** Some instances succeeded and some failed, or the instances failed with different codes. |
 | *the instances' code* | Every instance failed with the same code (for example `5` on every instance). |
-| `8` | **New.** `logctl` couldn't list the target's instances: `az` or `kubectl` is missing, not signed in, or can't see the target. Nothing ran. |
+| `9` | **New.** `logctl` couldn't list the target's instances: `az` or `kubectl` is missing, not signed in, or can't see the target. Nothing ran. |
 | `2` | The command line is wrong, including an unknown `--instance` name or a change without `--yes` off a terminal. Nothing ran. |
 
 Skipped Kubernetes pods (not `Running`) don't count as failures. An instance that never answered
 (no tunnel, no reply, a reply that wasn't JSON) has no exit code, so it counts as a code of its own:
-if every instance failed that way, the exit code is `7`, not a shared code.
+if every instance failed that way, the exit code is `8`, not a shared code.
 
 ### Who made the change (E10)
 
@@ -263,12 +263,35 @@ overview still fits on a screen. The topic has no examples: each would be anothe
    pods (`eclipse-temurin:21-jdk`, a JUL app with the agent, the release unpacked in
    `/opt/logaperture`): `status`, `set logger … for 30m --yes`, `list loggers --instance`, `--json`,
    `reset loggers --yes`, the prompt on a real terminal (n and y), a change without `--yes` (exit 2), an
-   unknown `--instance` (exit 2), one pod whose `logctl` was broken (exit 7, the others done), a `Pending`
+   unknown `--instance` (exit 2), one pod whose `logctl` was broken (exit 7 then, 8 after the renumbering below; the others done), a `Pending`
    pod (skipped and named), Ctrl-C (every instance stopped, results printed, no `kubectl` left running),
    and the audit line on each pod (`reason=incident 4412 (via logctl --target, by kubernetes-admin)`).
    One command on 3 pods took about 1.7 s. Found: `bin/logctl` linked onto the `PATH` can't find its
    jar ([#445](https://github.com/ddeuchert/logaperture/issues/445)); the image put `bin` on the `PATH`
    instead. **App Service** waits on the Azure test kit.
+
+### Code review, 2026-12-04
+
+A review of PR #446 changed these:
+
+- **Fan-out options without `--target`** (`--instance`, `--parallel`, …) are a usage error, not
+  ignored, so a forgotten `--target` never changes the JVM on the operator's own machine.
+- **An instance whose run throws** (a temporary file that can't be written) fails alone; the others'
+  results are still shown.
+- **App Service ports:** each tunnel's local port is handed out once per run, and a port counts as open
+  only while that instance's own `az` is still running a moment later, so an `ssh` can never go through
+  another instance's tunnel or another program's port.
+- **Ctrl-C** starts nothing new, tunnels included; at the question or while listing, `logctl` exits at
+  once rather than waiting to print results.
+- **`alter rule`** (E10): `--reason` replaces the rule's own reason there (alter-rule.md A2), so the
+  operator's identity is added only to a reason the operator gives; otherwise no `--reason` is passed and
+  the rule's reason is kept.
+- **OpenSSH older than 8.4** is refused before anything runs (exit 9): it reads the password from the
+  terminal instead of `SSH_ASKPASS`, so every instance would wait for a password nobody types.
+- **Exit codes** renumbered to 8 and 9 (E9).
+- **A Windows client** passes an argument with a double quote incorrectly (Java doesn't escape it on
+  Windows): [#447](https://github.com/ddeuchert/logaperture/issues/447), with the rest of the untested
+  Windows path.
 
 ## Decisions
 
@@ -282,7 +305,7 @@ overview still fits on a screen. The topic has no examples: each would be anothe
 | E6 | Kubernetes route | (a) `kubectl exec` only. (b) Also `kubectl debug --target` with an ephemeral container from a LogAperture image, for images that hold only a JRE. | **(a) now, (b) later.** An ephemeral container can't be removed until the pod restarts, needs its own rights and Pod Security level, and attaching across mount namespaces hasn't been tried. Your production rights are not yet known (#429 Q2). **Agreed 2026-12-02: (a) now, (b) later.** |
 | E7 | Parallelism and time limits | (a) `--parallel` default 8, `--instance-timeout` default 2m. (b) One at a time. | **(a).** An App Service tunnel is opened for each instance on every command, and takes several seconds (estimated, to be measured), so 13 instances one at a time would take minutes. 8 keeps the load on the SCM site modest. Keeping tunnels open between commands is left for later, if measured times call for it. **Agreed 2026-12-02: (a).** |
 | E8 | Confirmation for changes | (a) Ask on a terminal, need `--yes` otherwise. (b) Never ask. (c) Always ask, even with `--yes`. | **(a).** A change to 13 production instances deserves one look at the list; scripts keep working with `--yes`, as they already do for patterns and recipes. **Agreed 2026-12-02: (a).** |
-| E9 | Exit codes | (a) `0`, the shared code, `7` for mixed results, `8` for "couldn't list". (b) `1` for any failure. | **(a).** A script can tell "none worked, attach failed everywhere" from "a few failed". New codes are additive under §11.1. **Agreed 2026-12-02: (a).** |
+| E9 | Exit codes | (a) `0`, the shared code, `7` for mixed results, `8` for "couldn't list". (b) `1` for any failure. | **(a).** A script can tell "none worked, attach failed everywhere" from "a few failed". New codes are additive under §11.1. **Agreed 2026-12-02: (a).** **Renumbered 2026-12-04 (code review): `8` for mixed results, `9` for "couldn't list"**, because [`cli-transport.md`](cli-transport.md) already reserves `7` for "not supported by the connected agent's version" (§11.1). |
 | E10 | Recording the operator | (a) Append the operator's platform identity to the reason. (b) Leave the audit line as the node writes it. (c) A new audit field, which needs an agent change. | **(a).** Without it, every fan-out change on App Service is recorded as `root`. (c) is cleaner but out of scope (no agent change); it can follow with the SCS, which needs it anyway. **Agreed 2026-12-02: (a).** |
 | E11 | `sticky` changes on a shared `/home` | (a) Refuse `sticky` through `appservice` until #259 keys state per instance. (b) Allow it, with a warning. (c) Do #259 first and ship them together. | **(c), else (a).** Every App Service instance writes the same state file on the shared `/home` today, so 13 instances saving one `sticky` change race each other. Fan-out makes that the normal case rather than a rare one. **Agreed 2026-12-02: (c): #259 is done first, and they ship together.** |
 | E12 | A node-side `logctl` of another version | (a) No check: an option the node's `logctl` doesn't know fails on that instance (exit 2, with its message), and its output is passed through. (b) Run `logctl --version` on each instance first and refuse a different major. | **(a).** With output passed through (E2), the operator's side doesn't read the reply, so another version can't be misread. (b) costs an extra round trip per instance through a slow tunnel. **Agreed 2026-12-02: (a).** |

@@ -45,7 +45,7 @@ class FanOutTest {
     private final PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8);
 
     /** A platform whose instances reply as told; records each node-side command line. */
-    private static final class FakePlatform implements FanOutPlatform {
+    private static class FakePlatform implements FanOutPlatform {
         final Map<String, Reply> replies = new LinkedHashMap<>();
         final List<Skipped> skipped = new ArrayList<>();
         final List<List<String>> ran = Collections.synchronizedList(new ArrayList<>());
@@ -325,6 +325,43 @@ class FanOutTest {
                 "--yes"));
         assertEquals(CliError.USAGE, run(platform, "--target", "nomad:x", "status"));
         assertFalse(err().contains("should not list"));
+    }
+
+    @Test
+    void anInstanceThatThrowsFailsAloneAndTheOthersAreShown() {
+        FakePlatform platform = new FakePlatform() {
+            @Override
+            public Reply run(FanOutTarget target, String instance, FanOutRequest request, List<String> args) {
+                if (instance.equals("b")) {
+                    throw new java.io.UncheckedIOException(new java.io.IOException("Read-only file system"));
+                }
+                return super.run(target, instance, request, args);
+            }
+        }.reply("a", ok("done\n")).reply("b", ok(""));
+
+        int code = run(platform, "--target", "k8s:deploy/orders", "status");
+
+        assertEquals(CliError.MIXED, code);
+        assertTrue(out().contains("=== a ===\ndone\n"), out());
+        assertTrue(out().contains("=== b ===\nFAILED: logctl: java.io.IOException: Read-only file system"), out());
+    }
+
+    @Test
+    void alterRuleKeepsTheRulesReasonUnlessOneIsGiven() {
+        FakePlatform platform = new FakePlatform().reply("a", ok(""));
+
+        run(platform, "--target", "k8s:deploy/orders", "alter", "rule", "r3", "--below", "WARN", "--yes");
+        assertEquals(List.of("alter", "rule", "r3", "--below", "WARN"), platform.ran.get(0));
+
+        run(platform, "--target", "k8s:deploy/orders", "alter", "rule", "r3", "--reason", "quieter", "--yes");
+        assertEquals(List.of("alter", "rule", "r3", "--reason", "quieter (via logctl --target, by ops@example.com)"),
+                platform.ran.get(1));
+    }
+
+    @Test
+    void exitCodesLeave7Reserved() {
+        assertEquals(8, CliError.MIXED);
+        assertEquals(9, CliError.NO_TARGET);
     }
 
     @Test

@@ -358,7 +358,7 @@ final class HelpTopics {
                                     + "terminal, or with `--json`, it needs `--yes`. `--json` gives one document "
                                     + "with each instance's own `--json` reply inside it. The exit code is 0 when "
                                     + "every instance succeeded, the instances' code when they all failed the same "
-                                    + "way, 7 for mixed results, and 8 when the instances couldn't be listed.",
+                                    + "way, 8 for mixed results, and 9 when the instances couldn't be listed.",
                             "`attach`, `export vendor-defaults` and the guided forms can't be used with "
                                     + "`--target`. A pod that isn't `Running` is skipped and listed as such."),
                     List.of(new Option("--instance <names>", "Only these instances, comma-separated."),

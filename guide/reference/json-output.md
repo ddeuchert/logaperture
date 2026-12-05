@@ -44,8 +44,8 @@ The same promise covers the agent's management interface; see the
 | `4` | Several JVMs were found, and `logctl` couldn't ask which: pass `--pid` (for `attach`, the process id). |
 | `5` | `logctl` couldn't attach to the JVM: run it as the user running the JVM. |
 | `6` | The agent's policy doesn't allow this operation. |
-| `7` | With `--target`: some instances succeeded and some failed, or they failed in different ways. |
-| `8` | With `--target`: `logctl` couldn't list the target's instances (`az` or `kubectl` is missing, not signed in, or can't see the target), or none of them is running. Nothing ran. |
+| `8` | With `--target`: some instances succeeded and some failed, or they failed in different ways. |
+| `9` | With `--target`: `logctl` couldn't list the target's instances (`az` or `kubectl` is missing, not signed in, or can't see the target), or none of them is running. Nothing ran. |
 
 With `--target`, `0` means every instance succeeded. When every instance failed with the same code
 (for example `5` on each), that code is the exit code.

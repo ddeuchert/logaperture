@@ -92,6 +92,7 @@ final class Parser {
         String vendorDefaultsFile = null;
         String stormDetection = null;
         String agentJarFile = null;
+        String fanOutOption = null;
 
         for (int i = 0; i < argv.length; i++) {
             String arg = argv[i];
@@ -251,7 +252,9 @@ final class Parser {
                 case "--target", "--instance", "--parallel", "--instance-timeout", "--container",
                         "--remote-logctl" -> {
                     // Fan-out options (doc/specs/exec-fan-out.md): a line with --target is run by FanOut, so they
-                    // only reach here alongside --help or --version, which answer locally.
+                    // reach here only alongside --help or --version (fine), or without --target (refused below,
+                    // so a forgotten --target never changes the JVM on this machine instead).
+                    fanOutOption = arg;
                     i++;
                 }
                 default -> {
@@ -269,6 +272,10 @@ final class Parser {
         }
         if (version) {
             return Invocation.forVersion();
+        }
+        if (fanOutOption != null) {
+            throw usage(fanOutOption + " applies only with --target, which runs the command on a cluster's "
+                    + "instances: see 'logctl help target'.");
         }
         if (positionals.isEmpty()) {
             throw usage("No command given.");

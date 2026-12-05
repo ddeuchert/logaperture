@@ -35,8 +35,10 @@ What it needs:
   [Microsoft's SSH setup](https://learn.microsoft.com/azure/app-service/configure-custom-container#enable-ssh).
 - **`az`, signed in**, with rights to the app.
 - **OpenSSH 8.4 or later** on the machine you run `logctl` on. `logctl` gives `ssh` App Service's fixed
-  SSH password through `SSH_ASKPASS`, never on a command line, and that needs 8.4. Windows 10's built-in
-  OpenSSH is older: install a newer one.
+  SSH password through `SSH_ASKPASS`, never on a command line, and that needs 8.4; with an older one,
+  `--target appservice:` stops before anything runs and says so. Windows 10's built-in OpenSSH is older:
+  install a newer one. From Windows, a `--reason` containing a double quote (`"`) doesn't arrive intact
+  yet ([#447](https://github.com/ddeuchert/logaperture/issues/447)).
 - **`logctl` on each instance**, at `/home/logaperture/bin/logctl` or `/mnt/logaperture/bin/logctl`:
     - **Once per app:** unpack the release zip so that `bin/logctl` ends up at
       `/home/logaperture/bin/logctl`. `/home` is shared by every instance of the app and survives
@@ -131,7 +133,9 @@ every match on every instance, as it does on one JVM.
 The audit line on each instance names the user the JVM runs as, as it always does. On App Service
 that is `root`, since the remote shell runs as `root`. So that it also says who made the change,
 `--target` adds your own identity to the reason: the signed-in `az` account, or the Kubernetes user
-from `kubectl auth whoami`. It is left out when the platform doesn't say. After
+from `kubectl auth whoami`. It is left out when the platform doesn't say. `alter rule` is the
+exception: there `--reason` replaces the rule's own reason, so your identity is added only to a reason
+you give, and the rule's reason is otherwise left as it was. After
 `logctl set logger org.acme.orders DEBUG for 30m --reason "incident 4412" --target k8s:shop/deploy/orders --yes`,
 each pod's audit line reads:
 
@@ -169,8 +173,8 @@ carry on. The exit code says how it went:
 | Code | Means |
 |---|---|
 | `0` | Every instance succeeded. |
-| `7` | Some succeeded and some failed, or they failed in different ways. |
-| `8` | The instances couldn't be listed, or none is running. Nothing ran. |
+| `8` | Some succeeded and some failed, or they failed in different ways. |
+| `9` | The instances couldn't be listed, or none is running. Nothing ran. |
 | *the instances' code* | Every instance failed the same way, for example `5` when `logctl` couldn't attach on any of them. |
 
 Up to 8 instances run at once; `--parallel <n>` changes that. Each has 2 minutes to answer

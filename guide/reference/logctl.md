@@ -563,7 +563,7 @@ Runs the command on each instance and shows one result per instance, named as th
 
 `k8s:[<namespace>/]<kind>/<name>` is a Kubernetes deployment, statefulset or daemonset (`deploy`, `sts`, `ds`), for example `k8s:shop/deploy/orders`. Each pod is reached with `kubectl exec`, and needs `logctl` on its container's `PATH`. The namespace defaults to the current context's.
 
-A command that changes something lists the instances and asks first. Without a terminal, or with `--json`, it needs `--yes`. `--json` gives one document with each instance's own `--json` reply inside it. The exit code is 0 when every instance succeeded, the instances' code when they all failed the same way, 7 for mixed results, and 8 when the instances couldn't be listed.
+A command that changes something lists the instances and asks first. Without a terminal, or with `--json`, it needs `--yes`. `--json` gives one document with each instance's own `--json` reply inside it. The exit code is 0 when every instance succeeded, the instances' code when they all failed the same way, 8 for mixed results, and 9 when the instances couldn't be listed.
 
 `attach`, `export vendor-defaults` and the guided forms can't be used with `--target`. A pod that isn't `Running` is skipped and listed as such.
 

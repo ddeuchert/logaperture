@@ -40,10 +40,12 @@ import java.util.Set;
  * @param kind          whether the command changes something
  * @param takesYes      whether the node-side command accepts {@code --yes}
  * @param takesReason   whether the node-side command accepts {@code --reason}
+ * @param reasonPatches whether {@code --reason} changes what the command acts on ({@code alter rule}'s rule
+ *                      reason), rather than only describing the change
  */
 record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, Duration timeout, String timeoutText,
         String container, String remoteLogctl, boolean yes, boolean json, String reason, List<String> commandArgs,
-        Kind kind, boolean takesYes, boolean takesReason) {
+        Kind kind, boolean takesYes, boolean takesReason, boolean reasonPatches) {
 
     static final int DEFAULT_PARALLEL = 8;
     static final String DEFAULT_TIMEOUT = "2m";
@@ -175,7 +177,8 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
         }
         return new FanOutRequest(target, Set.copyOf(instances), parallel == null ? DEFAULT_PARALLEL : parallel,
                 Durations.parse(timeoutText), timeoutText, container, remoteLogctl, yes, json, reason,
-                List.copyOf(commandArgs), kind, takesYes, takesReason);
+                List.copyOf(commandArgs), kind, takesYes, takesReason,
+                first.equals("alter") && second.equals("rule"));
     }
 
     /** The command line {@link Parser} checks: {@code --yes} and {@code --reason} only where the command takes them. */
@@ -206,7 +209,9 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
         if (confirmed && takesYes) {
             args.add("--yes");
         }
-        if (takesReason) {
+        // alter rule: --reason replaces the rule's own reason (doc/specs/alter-rule.md A2), so the operator's identity
+        // is added only to a reason the operator gave, never in place of the rule's
+        if (takesReason && !(reasonPatches && reason == null)) {
             String suffix = "via logctl --target" + (operator == null ? "" : ", by " + operator);
             args.add("--reason");
             args.add(reason == null ? suffix : reason + " (" + suffix + ")");

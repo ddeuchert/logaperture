@@ -69,7 +69,7 @@ final class FanOut {
         StopOnInterrupt stop = new StopOnInterrupt(runner);
         Runtime.getRuntime().addShutdownHook(stop.hook);
         try {
-            return run(args, out, err, in, interactive, platforms(runner));
+            return run(args, out, err, in, interactive, platforms(runner), stop::instancesStarted);
         } finally {
             stop.finished();
         }
@@ -77,6 +77,12 @@ final class FanOut {
 
     static int run(String[] args, PrintStream out, PrintStream err, InputStream in, boolean interactive,
             Function<String, FanOutPlatform> platforms) {
+        return run(args, out, err, in, interactive, platforms, () -> { });
+    }
+
+    /** @param instancesStarting called just before the instances start, once nothing more is asked */
+    static int run(String[] args, PrintStream out, PrintStream err, InputStream in, boolean interactive,
+            Function<String, FanOutPlatform> platforms, Runnable instancesStarting) {
         try {
             FanOutRequest request = FanOutRequest.parse(args);
             boolean mayAsk = interactive && !request.json();
@@ -100,6 +106,7 @@ final class FanOut {
             }
             String operator = request.takesReason() ? platform.operator() : null;
             List<String> nodeArgs = request.nodeArgs(confirmed, operator);
+            instancesStarting.run();
             return runAll(request, listing, platform, nodeArgs, out);
         } catch (CliError e) {
             err.println(e.getMessage());
@@ -157,7 +164,7 @@ final class FanOut {
         try {
             for (String instance : listing.instances()) {
                 Supplier<Outcome> runOne = () -> outcome(request, instance,
-                        platform.run(request.target(), instance, request, nodeArgs));
+                        runSafely(platform, request, instance, nodeArgs));
                 pending.add(CompletableFuture.supplyAsync(runOne, pool));
             }
             List<Outcome> outcomes = new ArrayList<>();
@@ -179,6 +186,20 @@ final class FanOut {
             return exitCode(outcomes);
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    /**
+     * One instance's run, where anything it throws (a temporary file that can't be written, an I/O error) is that
+     * instance's failure, so the others' results are still shown.
+     */
+    static FanOutPlatform.Reply runSafely(FanOutPlatform platform, FanOutRequest request, String instance,
+            List<String> nodeArgs) {
+        try {
+            return platform.run(request.target(), instance, request, nodeArgs);
+        } catch (RuntimeException e) {
+            return FanOutPlatform.Reply.failed("logctl: " + (e.getMessage() != null ? e.getMessage()
+                    : e.getClass().getSimpleName()));
         }
     }
 
@@ -255,14 +276,22 @@ final class FanOut {
         return " Skipped: " + String.join(", ", rows) + ".";
     }
 
-    /** Ctrl-C: stops every tool still running, then gives {@link #run} a moment to print what finished. */
+    /**
+     * Ctrl-C: stops every tool still running and starts no more; once the instances have started, gives {@link
+     * #run} a moment to print what finished. Before that (listing, the question) there is nothing to print, so the
+     * process exits at once.
+     */
     private static final class StopOnInterrupt {
         private final Thread hook;
         private final CompletableFuture<Void> done = new CompletableFuture<>();
+        private volatile boolean started;
 
         StopOnInterrupt(ProcessRunner runner) {
             Runnable stopAndWait = () -> {
                 runner.stopAll();
+                if (!started) {
+                    return;
+                }
                 try {
                     done.get(10, java.util.concurrent.TimeUnit.SECONDS);
                 } catch (Exception gaveUp) {
@@ -270,6 +299,10 @@ final class FanOut {
                 }
             };
             hook = new Thread(stopAndWait, "logctl-fan-out-stop");
+        }
+
+        void instancesStarted() {
+            started = true;
         }
 
         void finished() {

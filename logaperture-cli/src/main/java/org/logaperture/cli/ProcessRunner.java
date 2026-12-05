@@ -44,6 +44,13 @@ interface ProcessRunner {
     record Result(Integer exitCode, String stdout, String stderr, boolean timedOut) {
     }
 
+    /** Nothing new is started: the run is stopping (Ctrl-C). */
+    final class Stopped extends RuntimeException {
+        Stopped() {
+            super("stopped", null, false, false);
+        }
+    }
+
     /** The tool isn't installed or isn't on the {@code PATH}. */
     final class NotFound extends RuntimeException {
         NotFound(String tool, Throwable cause) {
@@ -82,6 +89,7 @@ interface ProcessRunner {
      * Starts {@code command} and leaves it running.
      *
      * @throws NotFound when the command's program can't be started
+     * @throws Stopped  when {@link #stopAll} has been called
      */
     Background start(List<String> command);
 
@@ -94,22 +102,42 @@ interface ProcessRunner {
     final class Real implements ProcessRunner {
 
         private final Set<Process> running = ConcurrentHashMap.newKeySet();
-        private volatile boolean stopping;
+        /** Guards {@link #stopping} and registering a new process, so none starts unseen by {@link #stopAll}. */
+        private final Object lock = new Object();
+        private boolean stopping;
+
+        /** Starts the process and registers it, unless the run is stopping. */
+        private Process launch(ProcessBuilder builder, String program) {
+            synchronized (lock) {
+                if (stopping) {
+                    throw new Stopped();
+                }
+                try {
+                    Process process = builder.start();
+                    running.add(process);
+                    return process;
+                } catch (IOException e) {
+                    throw new NotFound(program, e);
+                }
+            }
+        }
+
+        private boolean stopping() {
+            synchronized (lock) {
+                return stopping;
+            }
+        }
 
         @Override
         public Result run(List<String> command, Map<String, String> environment, Duration timeout) {
-            if (stopping) {
-                return new Result(null, "", "", false);
-            }
             ProcessBuilder builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.PIPE);
             builder.environment().putAll(environment);
             Process process;
             try {
-                process = builder.start();
-            } catch (IOException e) {
-                throw new NotFound(command.get(0), e);
+                process = launch(builder, command.get(0));
+            } catch (Stopped e) {
+                return new Result(null, "", "", false);
             }
-            running.add(process);
             try {
                 process.getOutputStream().close(); // the remote command never reads stdin
                 Drain stdout = new Drain(process.getInputStream());
@@ -125,7 +153,7 @@ interface ProcessRunner {
                 if (!finished) {
                     return new Result(null, out, err, true);
                 }
-                return new Result(stopping ? null : process.exitValue(), out, err, false);
+                return new Result(stopping() ? null : process.exitValue(), out, err, false);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -140,13 +168,7 @@ interface ProcessRunner {
 
         @Override
         public Background start(List<String> command) {
-            Process process;
-            try {
-                process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            } catch (IOException e) {
-                throw new NotFound(command.get(0), e);
-            }
-            running.add(process);
+            Process process = launch(new ProcessBuilder(command).redirectErrorStream(true), command.get(0));
             try {
                 process.getOutputStream().close();
             } catch (IOException ignored) {
@@ -175,7 +197,9 @@ interface ProcessRunner {
 
         @Override
         public void stopAll() {
-            stopping = true;
+            synchronized (lock) {
+                stopping = true;
+            }
             for (Process process : running) {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();

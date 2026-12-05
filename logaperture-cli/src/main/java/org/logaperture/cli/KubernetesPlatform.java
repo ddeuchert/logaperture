@@ -141,7 +141,10 @@ final class KubernetesPlatform implements FanOutPlatform {
         } catch (ProcessRunner.NotFound e) {
             throw new CliError(CliError.NO_TARGET, "logctl: kubectl isn't installed or isn't on the PATH. Nothing ran.");
         }
-        if (result.timedOut() || result.exitCode() == null) {
+        if (result.exitCode() == null && !result.timedOut()) {
+            throw new CliError(CliError.NO_TARGET, "logctl: stopped. Nothing ran.");
+        }
+        if (result.timedOut()) {
             throw new CliError(CliError.NO_TARGET, "logctl: kubectl didn't answer within "
                     + LIST_TIMEOUT.toSeconds() + "s. Nothing ran.");
         }

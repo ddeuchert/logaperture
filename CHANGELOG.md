@@ -15,7 +15,7 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   Kubernetes workload (through your own `kubectl exec`). It shows one result per instance; `--instance`
   picks some of them. A change lists the instances and asks first (or needs `--yes`), and adds your `az`
   or Kubernetes identity to the reason. `--json` gives one document with each instance's reply inside it,
-  and the exit code says whether every instance succeeded: `7` for mixed results, `8` when the instances
+  and the exit code says whether every instance succeeded: `8` for mixed results, `9` when the instances
   couldn't be listed. Each instance needs `logctl`: on App Service at `/home/logaperture/bin/logctl`, on
   Kubernetes in the container (issue #429; `doc/specs/exec-fan-out.md`).
 

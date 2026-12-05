@@ -58,6 +58,15 @@ class ProcessRunnerTest {
     }
 
     @Test
+    void nothingStartsAfterStopAll() {
+        ProcessRunner.Real stopping = new ProcessRunner.Real();
+        stopping.stopAll();
+
+        assertNull(stopping.run(List.of("sh", "-c", "echo hi"), Map.of(), Duration.ofSeconds(5)).exitCode());
+        assertThrows(ProcessRunner.Stopped.class, () -> stopping.start(List.of("sh", "-c", "sleep 30")));
+    }
+
+    @Test
     void aMissingToolIsNotFound() {
         ProcessRunner.NotFound e = assertThrows(ProcessRunner.NotFound.class,
                 () -> runner.run(List.of("logaperture-no-such-tool"), Map.of(), Duration.ofSeconds(5)));

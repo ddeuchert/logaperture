@@ -25,9 +25,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Fan-out to the instances of an Azure App Service app on Linux (doc/specs/exec-fan-out.md, E4): a tunnel per
@@ -82,9 +86,13 @@ final class AppServicePlatform implements FanOutPlatform {
         };
     }
 
+    private static final Pattern OPENSSH_VERSION = Pattern.compile("OpenSSH_(?:for_Windows_)?(\\d+)\\.(\\d+)");
+
     private final ProcessRunner runner;
     private final Ports ports;
     private final Duration pollEvery;
+    /** The local ports handed to this run's tunnels and not yet given back, so no two instances share one. */
+    private final Set<Integer> portsInUse = new HashSet<>();
     private Path askpass;
 
     AppServicePlatform(ProcessRunner runner) {
@@ -99,6 +107,7 @@ final class AppServicePlatform implements FanOutPlatform {
 
     @Override
     public Listing list(FanOutTarget target) {
+        checkSsh();
         List<String> command = az(target, "webapp", "list-instances", "--query", "[].name", "-o", "tsv");
         ProcessRunner.Result result;
         try {
@@ -106,7 +115,10 @@ final class AppServicePlatform implements FanOutPlatform {
         } catch (ProcessRunner.NotFound e) {
             throw new CliError(CliError.NO_TARGET, "logctl: az isn't installed or isn't on the PATH. Nothing ran.");
         }
-        if (result.timedOut() || result.exitCode() == null) {
+        if (result.exitCode() == null && !result.timedOut()) {
+            throw new CliError(CliError.NO_TARGET, "logctl: stopped. Nothing ran.");
+        }
+        if (result.timedOut()) {
             throw new CliError(CliError.NO_TARGET, "logctl: az didn't answer within "
                     + KubernetesPlatform.LIST_TIMEOUT.toSeconds() + "s. Nothing ran.");
         }
@@ -126,7 +138,16 @@ final class AppServicePlatform implements FanOutPlatform {
     @Override
     public Reply run(FanOutTarget target, String instance, FanOutRequest request, List<String> args) {
         long deadline = System.nanoTime() + request.timeout().toNanos();
-        int port = ports.free();
+        int port = reservePort();
+        try {
+            return runThroughTunnel(target, instance, request, args, port, deadline);
+        } finally {
+            releasePort(port);
+        }
+    }
+
+    private Reply runThroughTunnel(FanOutTarget target, String instance, FanOutRequest request, List<String> args,
+            int port, long deadline) {
         List<String> tunnelCommand = az(target, "webapp", "create-remote-connection", "--instance", instance,
                 "--port", String.valueOf(port));
         ProcessRunner.Background tunnel;
@@ -134,9 +155,11 @@ final class AppServicePlatform implements FanOutPlatform {
             tunnel = runner.start(tunnelCommand);
         } catch (ProcessRunner.NotFound e) {
             return Reply.failed("az isn't installed or isn't on the PATH.");
+        } catch (ProcessRunner.Stopped e) {
+            return Reply.failed("stopped.");
         }
         try {
-            while (!ports.open(port)) {
+            while (!ports.open(port) || !ownTunnel(tunnel)) {
                 if (!tunnel.isAlive()) {
                     return Reply.failed("the tunnel to the instance didn't open: " + lastLine(tunnel.output()));
                 }
@@ -172,6 +195,58 @@ final class AppServicePlatform implements FanOutPlatform {
             return new Reply(result.exitCode(), result.stdout(), result.stderr(), null);
         } finally {
             tunnel.stop();
+        }
+    }
+
+    /**
+     * Whether the port is open because of this instance's own tunnel: its {@code az} is still running a moment
+     * after the port opened. An {@code az} that couldn't bind the port (another program took it after {@link
+     * Ports#free}) exits at once, and the port then belongs to someone else.
+     */
+    private boolean ownTunnel(ProcessRunner.Background tunnel) {
+        return tunnel.isAlive() && pause() && tunnel.isAlive();
+    }
+
+    private int reservePort() {
+        for (int attempt = 0; ; attempt++) {
+            int port = ports.free();
+            synchronized (portsInUse) {
+                if (portsInUse.add(port)) {
+                    return port;
+                }
+            }
+            if (attempt > 100) {
+                throw new IllegalStateException("no free local port for a tunnel");
+            }
+        }
+    }
+
+    private void releasePort(int port) {
+        synchronized (portsInUse) {
+            portsInUse.remove(port);
+        }
+    }
+
+    /**
+     * Refuses an OpenSSH older than 8.4, which reads the password from the terminal rather than from {@code
+     * SSH_ASKPASS} when there is one, so every instance would wait for a password nobody types. Another {@code
+     * ssh}, or a version it can't read, is let through.
+     */
+    private void checkSsh() {
+        ProcessRunner.Result result;
+        try {
+            result = runner.run(List.of("ssh", "-V"), Map.of(), KubernetesPlatform.LIST_TIMEOUT);
+        } catch (ProcessRunner.NotFound e) {
+            throw new CliError(CliError.NO_TARGET, "logctl: ssh isn't installed or isn't on the PATH. Nothing ran.");
+        }
+        Matcher version = OPENSSH_VERSION.matcher(result.stderr() + result.stdout());
+        if (version.find()) {
+            int major = Integer.parseInt(version.group(1));
+            int minor = Integer.parseInt(version.group(2));
+            if (major < 8 || (major == 8 && minor < 4)) {
+                throw new CliError(CliError.NO_TARGET, "logctl: --target appservice: needs OpenSSH 8.4 or later, "
+                        + "and this ssh is " + major + "." + minor + ". Nothing ran.");
+            }
         }
     }
 

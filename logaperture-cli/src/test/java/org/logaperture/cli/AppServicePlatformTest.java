@@ -43,7 +43,7 @@ class AppServicePlatformTest {
     private static final FanOutTarget TARGET = FanOutTarget.parse("appservice:orders-rg/orders/staging");
 
     /** Stand-in for {@code az} and {@code ssh}: answers {@code run} from a function, and a tunnel that opens or dies. */
-    private static final class FakeRunner implements ProcessRunner {
+    private static class FakeRunner implements ProcessRunner {
         final List<List<String>> calls = new ArrayList<>();
         final List<Map<String, String>> environments = new ArrayList<>();
         final Function<List<String>, Result> answer;
@@ -126,8 +126,9 @@ class AppServicePlatformTest {
         FanOutPlatform.Listing listing = platform(runner, 0).list(TARGET);
 
         assertEquals(List.of("5c9d1ea0", "8b21f03c"), listing.instances());
+        assertEquals(List.of("ssh", "-V"), runner.calls.get(0));
         assertEquals(List.of(AppServicePlatform.AZ, "webapp", "list-instances", "--query", "[].name", "-o", "tsv",
-                "-g", "orders-rg", "-n", "orders", "--slot", "staging"), runner.calls.get(0));
+                "-g", "orders-rg", "-n", "orders", "--slot", "staging"), runner.calls.get(1));
     }
 
     @Test
@@ -214,6 +215,94 @@ class AppServicePlatformTest {
 
         assertEquals(5, reply.exitCode());
         assertEquals("couldn't attach\n", reply.stderr());
+    }
+
+    @Test
+    void anOpenSshOlderThan84IsRefusedBeforeAnythingRuns() {
+        FakeRunner runner = new FakeRunner(command -> command.equals(List.of("ssh", "-V"))
+                ? new ProcessRunner.Result(0, "", "OpenSSH_8.0p1, OpenSSL 1.1.1k  FIPS 25 Mar 2021\n", false)
+                : ok("5c9d1ea0\n"));
+
+        CliError e = assertThrows(CliError.class, () -> platform(runner, 0).list(TARGET));
+        assertEquals(CliError.NO_TARGET, e.exitCode());
+        assertTrue(e.getMessage().contains("OpenSSH 8.4 or later, and this ssh is 8.0"), e.getMessage());
+        assertEquals(1, runner.calls.size(), "az was never asked");
+    }
+
+    @Test
+    void newerOpenSshPasses() {
+        FakeRunner runner = new FakeRunner(command -> command.equals(List.of("ssh", "-V"))
+                ? new ProcessRunner.Result(0, "", "OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2\n", false)
+                : ok("5c9d1ea0\n"));
+
+        assertEquals(List.of("5c9d1ea0"), platform(runner, 0).list(TARGET).instances());
+    }
+
+    @Test
+    void aPortThatOpensWithoutOurTunnelIsNotUsed() {
+        // the port answers at once, but this instance's az has already exited: someone else holds the port
+        FakeRunner runner = new FakeRunner(command -> ok("wrong instance\n"));
+        runner.tunnelAlive.set(false);
+        runner.tunnelOutput = "ERROR: [Errno 98] Address already in use\n";
+
+        FanOutPlatform.Reply reply = platform(runner, 0).run(TARGET, "5c9d1ea0", request(), List.of("status"));
+
+        assertNull(reply.exitCode());
+        assertTrue(reply.error().contains("Address already in use"), reply.error());
+        assertEquals(1, runner.calls.size(), "ssh never ran through someone else's port");
+    }
+
+    @Test
+    void parallelInstancesNeverShareAPort() throws Exception {
+        AtomicInteger next = new AtomicInteger();
+        int[] offered = {40123, 40123, 40123, 40124};
+        AppServicePlatform.Ports samePortTwice = new AppServicePlatform.Ports() {
+            @Override
+            public int free() {
+                return offered[Math.min(next.getAndIncrement(), offered.length - 1)];
+            }
+
+            @Override
+            public boolean open(int port) {
+                return true;
+            }
+        };
+        Function<List<String>, ProcessRunner.Result> slowSsh = command -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return ok("");
+        };
+        FakeRunner runner = new FakeRunner(slowSsh) {
+            @Override
+            public Result run(List<String> command, Map<String, String> environment, Duration timeout) {
+                return answer.apply(command); // unsynchronized, so the two instances overlap
+            }
+        };
+        AppServicePlatform platform = new AppServicePlatform(runner, samePortTwice, Duration.ofMillis(1));
+        Thread other = new Thread(() -> platform.run(TARGET, "a", request(), List.of("status")));
+        other.start();
+        Thread.sleep(50);
+        platform.run(TARGET, "b", request(), List.of("status"));
+        other.join();
+
+        List<String> tunnelPorts = runner.calls.stream().filter(c -> c.contains("create-remote-connection"))
+                .map(c -> c.get(c.indexOf("--port") + 1)).toList();
+        assertEquals(List.of("40123", "40124"), tunnelPorts);
+    }
+
+    @Test
+    void nothingStartsOnceStopping() {
+        FakeRunner runner = new FakeRunner(command -> ok("")) {
+            @Override
+            public synchronized Background start(List<String> command) {
+                throw new Stopped();
+            }
+        };
+
+        assertEquals("stopped.", platform(runner, 0).run(TARGET, "5c9d1ea0", request(), List.of("status")).error());
     }
 
     @Test

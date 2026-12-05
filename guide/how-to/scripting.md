@@ -50,6 +50,11 @@ are only ever added within a major version, so ignore fields you don't know.
 | `4` | Several JVMs with the agent were found: pass `--pid`. |
 | `5` | `logctl` couldn't attach to the JVM: run it as the user running the JVM. |
 | `6` | The agent's policy doesn't allow this operation. |
+| `8` | With `--target`: some instances succeeded and some failed, or they failed in different ways. |
+| `9` | With `--target`: the instances couldn't be listed, or none is running. Nothing ran. |
+
+With `--target` ([Run a command on several instances](several-instances.md)), `0` means every instance
+succeeded, and when every instance failed the same way, that code is the exit code.
 
 `doctor` exits `0` whatever it finds; read its findings from `--json` to act on them.
 
