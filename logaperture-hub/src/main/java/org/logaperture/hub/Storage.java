@@ -287,16 +287,33 @@ final class Storage {
 
     /** Sets up empty storage: the fleet folder, an empty list, and then the marker, so a crash leaves it not set up. */
     void setUp() throws SaveFailed {
-        try {
-            Files.createDirectories(dir.resolve(FLEETS));
-        } catch (IOException e) {
-            throw new SaveFailed("Couldn't create " + dir.resolve(FLEETS) + ": " + e.getMessage(), e, false);
-        }
+        createFleetFolder();
         writeList(List.of());
         Map<String, Object> marker = new LinkedHashMap<>();
         marker.put("format", FORMAT);
         marker.put("setUpAt", Instant.now().toString());
         save(dir.resolve(MARKER), withChecksum(marker));
+    }
+
+    /**
+     * Creates {@code fleets/} if it is missing, never the storage folder itself: if that has gone (its disk unmounted),
+     * creating it would put the hub's state on whatever disk is underneath.
+     */
+    private void createFleetFolder() throws SaveFailed {
+        Path fleets = dir.resolve(FLEETS);
+        if (Files.isDirectory(fleets)) {
+            return;
+        }
+        try {
+            Files.createDirectory(fleets);
+        } catch (java.nio.file.FileAlreadyExistsException raced) {
+            if (!Files.isDirectory(fleets)) {
+                throw new SaveFailed(fleets + " is not a folder.", raced, false);
+            }
+        } catch (IOException e) {
+            String why = Files.isDirectory(dir) ? e.toString() : "the storage folder " + dir + " is missing";
+            throw new SaveFailed("Couldn't create " + fleets + ": " + why, e, false);
+        }
     }
 
     /** The display names in the fleet list, in its order. */
@@ -381,11 +398,7 @@ final class Storage {
     }
 
     void writeFleet(Fleet fleet) throws SaveFailed {
-        try {
-            Files.createDirectories(dir.resolve(FLEETS));
-        } catch (IOException e) {
-            throw new SaveFailed("Couldn't create " + dir.resolve(FLEETS) + ": " + e.getMessage(), e, false);
-        }
+        createFleetFolder();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("format", FORMAT);
         body.put("fleet", fleet.name());

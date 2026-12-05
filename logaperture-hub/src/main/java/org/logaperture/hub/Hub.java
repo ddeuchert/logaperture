@@ -32,10 +32,15 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * The hub's state (doc/specs/hub.md "Administration" and "When things go wrong"; spike Q7.5, Q7.6, Q7.9, Q7.10).
@@ -47,6 +52,11 @@ import java.util.concurrent.TimeUnit;
  * serve}. It exits (code 2) only when it must not run at all: another hub holds the storage, or the storage is on a
  * network file system. While serving, a storage check that fails, or doesn't finish in time, stops it (code 3) so the
  * platform restarts it and it reads its storage again.
+ *
+ * <p>Every storage call made while holding the hub's lock runs on a thread of its own and is given at most
+ * {@code storage.check.limit} ({@link #timed}). A call that doesn't return in time means the storage has hung, in
+ * maintenance as when serving: the hub stops (code 3) rather than hang with it, so neither {@code logctl hub} nor the
+ * platform waits on it forever.
  */
 final class Hub implements HubControlMXBean {
 
@@ -87,8 +97,10 @@ final class Hub implements HubControlMXBean {
     private final Exit exit;
     private final long startedAt = System.currentTimeMillis();
     private final ScheduledExecutorService scheduler;
+    private final ExecutorService storageCalls;
 
     private volatile Mode mode = Mode.MAINTENANCE;
+    private volatile int stopCode = -1;
     private List<Problem> problems = List.of();
     private List<Loaded> fleets = List.of();
     private boolean requested;
@@ -113,6 +125,77 @@ final class Hub implements HubControlMXBean {
             return thread;
         };
         this.scheduler = Executors.newScheduledThreadPool(3, daemons);
+        ThreadFactory storageThreads = runnable -> {
+            Thread thread = new Thread(runnable, "logaperture-hub-storage");
+            thread.setDaemon(true);
+            thread.setContextClassLoader(null);
+            return thread;
+        };
+        // Cached, so one call stuck in a hung storage doesn't hold up the next one's time limit.
+        this.storageCalls = Executors.newCachedThreadPool(storageThreads);
+    }
+
+    /** A storage call, which may throw what the storage throws. */
+    @FunctionalInterface
+    private interface StorageCall<T> {
+        T call() throws Exception;
+    }
+
+    /** A {@link StorageCall} that threw a checked exception: the cause is that exception. */
+    private static final class StorageCallFailed extends RuntimeException {
+        StorageCallFailed(Exception cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+
+    private <T> T timed(String what, StorageCall<T> call) {
+        return timed(what, call, HubRefusedException.UNAVAILABLE);
+    }
+
+    /**
+     * Runs {@code call} on a storage thread and waits at most {@code storage.check.limit}. When it doesn't return in
+     * time, the hub stops (code 3) and the caller gets a refusal with {@code hungCode}: {@code NOT_CONFIRMED} for a
+     * save, which may then have happened (Q7.9).
+     *
+     * @throws StorageCallFailed when the call threw a checked exception
+     */
+    private <T> T timed(String what, StorageCall<T> call, String hungCode) {
+        Callable<T> onStorageThread = call::call;
+        Future<T> future;
+        try {
+            future = storageCalls.submit(onStorageThread);
+        } catch (java.util.concurrent.RejectedExecutionException stopping) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The hub is stopping.");
+        }
+        try {
+            return future.get(config.storageCheckLimit().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException hung) {
+            future.cancel(true);
+            storageLost("The storage didn't answer within " + format(config.storageCheckLimit()) + " while " + what
+                    + ".");
+            throw new HubRefusedException(hungCode, (hungCode.equals(HubRefusedException.NOT_CONFIRMED)
+                    ? "Not confirmed: " : "") + "The hub's storage isn't answering, so the hub is stopping to be "
+                    + "restarted.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "Interrupted while " + what + ".");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new StorageCallFailed((Exception) cause);
+        }
+    }
+
+    private void refuseIfStopped() {
+        if (mode == Mode.STOPPED) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE,
+                    "The hub is stopping. Run 'logctl hub status' once it is back.");
+        }
     }
 
     /** Looks at the storage and serves or enters maintenance; then keeps looking while in maintenance. */
@@ -124,7 +207,11 @@ final class Hub implements HubControlMXBean {
         Runnable recheckInMaintenance = () -> {
             synchronized (this) {
                 if (mode == Mode.MAINTENANCE) {
-                    evaluate();
+                    try {
+                        evaluate();
+                    } catch (HubRefusedException storageHung) {
+                        // the hub is stopping; storageLost has said why
+                    }
                 }
             }
         };
@@ -146,7 +233,10 @@ final class Hub implements HubControlMXBean {
     }
 
     private void evaluate() {
-        Checked checked = check();
+        if (mode == Mode.STOPPED) {
+            return;
+        }
+        Checked checked = timed("checking its storage", this::check);
         if (checked.fatal() != null) {
             stop(EXIT_REFUSED, checked.fatal());
             return;
@@ -254,9 +344,13 @@ final class Hub implements HubControlMXBean {
     private void enterServing() {
         String id = HexFormat.of().formatHex(RANDOM.generateSeed(16));
         try {
-            storage.claimOwner(id);
-        } catch (IOException e) {
-            problems = List.of(storageFailed(e));
+            timed("claiming its storage", () -> {
+                storage.claimOwner(id);
+                return null;
+            });
+        } catch (StorageCallFailed e) {
+            problems = List.of(storageFailed(e.getCause() instanceof IOException io ? io
+                    : new IOException(e.getMessage())));
             mode = Mode.MAINTENANCE;
             return;
         }
@@ -312,16 +406,33 @@ final class Hub implements HubControlMXBean {
     }
 
     private void stop(int code, String why) {
+        stopCode = code;
         mode = Mode.STOPPED;
         Log.info(why);
         exit.exit(code, why);
     }
 
-    /** Stops the checks and releases the storage, for a clean shutdown. */
+    /**
+     * Stops the checks and releases the storage. After a storage failure the lock is left for the process's exit to
+     * release: closing a file on hung storage can block, and the hub must still exit to be restarted. Otherwise the
+     * release gets a second, and is then also left to the exit.
+     */
     void close() {
+        boolean storageFailed = stopCode == EXIT_RESTART;
         mode = Mode.STOPPED;
         scheduler.shutdownNow();
-        storage.unlock();
+        storageCalls.shutdownNow();
+        if (storageFailed) {
+            return;
+        }
+        Thread release = new Thread(storage::unlock, "logaperture-hub-unlock");
+        release.setDaemon(true);
+        release.start();
+        try {
+            release.join(1000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override
@@ -346,47 +457,58 @@ final class Hub implements HubControlMXBean {
                     : new HubFleetData(fleet.name(), fleet.fleet().revision(), true, "",
                             fleet.fleet().settings().size()));
         }
-        Storage.Volume volume = storage.volume();
+        Storage.Volume volume = null;
+        if (mode != Mode.STOPPED) {
+            try {
+                volume = timed("reading its storage", () -> storage.folderExists() ? storage.volume() : null);
+            } catch (HubRefusedException storageHung) {
+                // shown as unknown; the hub is stopping
+            }
+        }
         List<String> warnings = new ArrayList<>();
-        if (volume != null && storage.folderExists()
+        if (volume != null
                 && (volume.freeBytes() < LOW_SPACE_BYTES || volume.freeBytes() < volume.totalBytes() / 20)) {
             warnings.add("Low disk space: " + volume.freeBytes() / (1 << 20) + " MiB free. A change fails on a full "
                     + "disk; the hub keeps answering nodes.");
         }
         String state = mode == Mode.SERVING ? HubStatusData.SERVING : HubStatusData.MAINTENANCE;
         return new HubStatusData(config.name(), version, state, waiting, shown, storage.dir().toString(),
-                volume == null || !storage.folderExists() ? "" : volume.device(),
-                volume == null || !storage.folderExists() ? "" : volume.type(),
+                volume == null ? "" : volume.device(), volume == null ? "" : volume.type(),
                 volume == null ? -1 : volume.freeBytes(), volume == null ? -1 : volume.totalBytes(), listen, keyPins,
                 startedAt, fleetData, warnings);
     }
 
     @Override
     public synchronized HubSetupData setup(boolean confirm) {
+        refuseIfStopped();
         if (mode == Mode.SERVING) {
             throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE,
                     "The hub's storage is set up and it is serving. Setup is only for new or lost storage.");
         }
-        if (!storage.folderExists()) {
+        if (!timed("checking the storage folder", storage::folderExists)) {
             throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The storage folder " + storage.dir()
                     + " is missing. Check that the hub's disk is mounted: setup never creates the folder, so that "
                     + "a missing disk can't look like new storage.");
         }
-        if (storage.isSetUp()) {
+        if (timed("checking the storage folder", storage::isSetUp)) {
             throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE,
                     "The storage folder " + storage.dir() + " is already set up.");
         }
-        if (!storage.holdsLock()) {
-            evaluate();
-            if (!storage.holdsLock()) {
-                throw new HubRefusedException(HubRefusedException.UNAVAILABLE,
-                        "The hub can't lock its storage folder " + storage.dir() + ".");
-            }
+        try {
+            // Taken again if the folder was replaced since the last look (a disk mounted over it).
+            timed("locking the storage folder", () -> {
+                storage.lock();
+                return null;
+            });
+        } catch (StorageCallFailed e) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, e.getCause() instanceof Storage.LockHeld
+                    ? e.getMessage() + " Only one hub may use a storage folder."
+                    : "The hub can't lock its storage folder " + storage.dir() + ": " + e.getMessage());
         }
         List<String> blocking;
         try {
-            blocking = storage.filesBlockingSetup();
-        } catch (IOException e) {
+            blocking = timed("reading the storage folder", storage::filesBlockingSetup);
+        } catch (StorageCallFailed e) {
             throw new HubRefusedException(HubRefusedException.UNAVAILABLE,
                     "The storage folder can't be read: " + e.getMessage());
         }
@@ -395,7 +517,7 @@ final class Hub implements HubControlMXBean {
                     + " isn't empty: " + blocking + ". Check that it's the right folder on the right disk; setup "
                     + "needs an empty one.");
         }
-        Storage.Volume volume = storage.volume();
+        Storage.Volume volume = timed("reading the storage folder", storage::volume);
         String warning = "Setting up gives this hub empty storage. A node that joins a fleet then removes the "
                 + "settings it holds for that fleet. If this folder should already hold the hub's state, the "
                 + "right disk is probably not mounted: check the device and file system before going on.";
@@ -403,10 +525,13 @@ final class Hub implements HubControlMXBean {
             return setupData(false, volume, warning);
         }
         try {
-            storage.setUp();
-        } catch (Storage.SaveFailed e) {
-            if (e.mayHaveHappened()) {
-                notConfirmed(e);
+            timed("setting up storage", () -> {
+                storage.setUp();
+                return null;
+            }, HubRefusedException.NOT_CONFIRMED);
+        } catch (StorageCallFailed e) {
+            if (e.getCause() instanceof Storage.SaveFailed failed && failed.mayHaveHappened()) {
+                notConfirmed(failed);
             }
             throw new HubRefusedException(HubRefusedException.UNAVAILABLE, e.getMessage());
         }
@@ -433,6 +558,7 @@ final class Hub implements HubControlMXBean {
 
     @Override
     public synchronized HubStatusData serve() {
+        refuseIfStopped();
         if (mode == Mode.SERVING) {
             throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE, "The hub is already serving.");
         }
@@ -441,6 +567,7 @@ final class Hub implements HubControlMXBean {
         requested = false;
         repaired = false;
         evaluate();
+        refuseIfStopped();
         if (mode != Mode.SERVING) {
             requested = wasRequested;
             repaired = wasRepaired;

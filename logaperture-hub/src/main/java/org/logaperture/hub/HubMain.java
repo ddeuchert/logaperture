@@ -43,6 +43,18 @@ public final class HubMain {
         System.setProperty("sun.net.httpserver.nodelay", "true");
         int code = run(args, System.out, System.err);
         if (code != 0) {
+            // A shutdown step stuck on hung storage must not keep the hub from exiting to be restarted.
+            Runnable haltIfStuck = () -> {
+                try {
+                    Thread.sleep(10_000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                Runtime.getRuntime().halt(code);
+            };
+            Thread halt = new Thread(haltIfStuck, "logaperture-hub-halt");
+            halt.setDaemon(true);
+            halt.start();
             System.exit(code);
         }
     }

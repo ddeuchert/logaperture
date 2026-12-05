@@ -26,6 +26,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -52,12 +53,13 @@ final class Listener {
         server.setHttpsConfigurator(new HttpsConfigurator(tls.context()));
         server.createContext("/live", health(live));
         server.createContext("/ready", health(ready));
-        ExecutorService executor = Executors.newFixedThreadPool(4, runnable -> {
+        ThreadFactory httpThreads = runnable -> {
             Thread thread = new Thread(runnable, "logaperture-hub-http");
             thread.setDaemon(true);
             thread.setContextClassLoader(null);
             return thread;
-        });
+        };
+        ExecutorService executor = Executors.newFixedThreadPool(4, httpThreads);
         server.setExecutor(executor);
         server.start();
         return new Listener(server, executor);

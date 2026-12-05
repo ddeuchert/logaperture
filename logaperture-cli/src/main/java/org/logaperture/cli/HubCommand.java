@@ -274,7 +274,14 @@ final class HubCommand {
                 throw new CliError(CliError.USAGE, "Setting up storage needs --yes, or a terminal to confirm it.");
             }
             out.println();
-            if (!question.askYesNo("", "Set up this storage?", false)) {
+            boolean confirmed;
+            try {
+                confirmed = question.askYesNo("", "Set up this storage?", false);
+            } catch (Prompter.Cancelled endOfInput) {
+                confirmed = false;
+            }
+            if (!confirmed) {
+                out.println();
                 out.println("Not set up.");
                 return CliError.OK;
             }

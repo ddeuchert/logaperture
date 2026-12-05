@@ -59,6 +59,7 @@ class HubTest {
 
     private final BlockingQueue<Integer> exits = new LinkedBlockingQueue<>();
     private final List<Hub> hubs = new ArrayList<>();
+    private Duration recheck = Duration.ofMillis(50);
 
     @BeforeAll
     static void quiet() {
@@ -72,7 +73,7 @@ class HubTest {
 
     private HubConfig config(Path storage) {
         return new HubConfig("test-hub", new InetSocketAddress("127.0.0.1", 0), temp.resolve("k.p12"),
-                temp.resolve("k.pw"), storage, Duration.ofMillis(50), Duration.ofMillis(400), Duration.ofMillis(50));
+                temp.resolve("k.pw"), storage, Duration.ofMillis(50), Duration.ofMillis(400), recheck);
     }
 
     private Hub hub(Path storage, FaultyOps ops, boolean maintenance) {
@@ -175,6 +176,8 @@ class HubTest {
         HubRefusedException refused = assertThrows(HubRefusedException.class, () -> hub.setup(true));
         assertEquals(HubRefusedException.UNAVAILABLE, refused.code());
         assertFalse(Files.exists(dir));
+        assertEquals(-1, hub.status().getFreeBytes(), "another disk's free space isn't shown as the storage's");
+        assertEquals("", hub.status().getStorageDevice());
 
         // The disk is mounted, with the hub's state on it: no repair, so it serves by itself (Q7.10).
         Path ready = setUpStorage("prepared", fleet("SMTPService", 8, 1));
@@ -344,6 +347,97 @@ class HubTest {
         Hub hub = hub(dir);
         assertEquals(List.of("not-set-up"), problemCodes(hub));
         assertTrue(hub.setup(true).isDone());
+    }
+
+    @Test
+    void savesNeverCreateTheStorageFolder() throws Exception {
+        Path dir = temp.resolve("unmounted/state");
+        Storage storage = new Storage(dir);
+        assertThrows(Storage.SaveFailed.class, storage::setUp);
+        assertThrows(Storage.SaveFailed.class, () -> storage.writeFleet(fleet("KeywordService", 1, 1)));
+        assertFalse(Files.exists(dir));
+        assertFalse(Files.exists(dir.getParent()));
+    }
+
+    @Test
+    void hungStorageInMaintenanceStopsTheHubWithoutHangingStatus() throws Exception {
+        FaultyOps ops = new FaultyOps();
+        Hub hub = hub(setUpStorage("state"), ops, true);
+        CountDownLatch hang = new CountDownLatch(1);
+        ops.hangReads = hang;
+        try {
+            java.util.concurrent.CompletableFuture<HubStatusData> status =
+                    java.util.concurrent.CompletableFuture.supplyAsync(hub::status);
+            assertEquals(Hub.EXIT_RESTART, exits.poll(5, TimeUnit.SECONDS));
+            assertNotNull(status.get(3, TimeUnit.SECONDS), "status answers while the storage hangs");
+            assertFalse(hub.live());
+            assertEquals(HubRefusedException.UNAVAILABLE,
+                    assertThrows(HubRefusedException.class, hub::serve).code());
+        } finally {
+            hang.countDown();
+        }
+    }
+
+    @Test
+    void afterAStorageFailureTheLockIsLeftForTheProcessExit() throws Exception {
+        Path dir = setUpStorage("state");
+        FaultyOps ops = new FaultyOps();
+        Hub hub = hub(dir, ops, false);
+        ops.failOwnerWrite = true;
+        assertEquals(Hub.EXIT_RESTART, exits.poll(5, TimeUnit.SECONDS));
+        hub.close();
+        assertThrows(Storage.LockHeld.class, () -> new Storage(dir).lock(),
+                "closing a file on failed storage could block the exit");
+    }
+
+    @Test
+    void aCleanCloseReleasesTheLock() throws Exception {
+        Path dir = setUpStorage("state");
+        Hub hub = hub(dir);
+        assertTrue(hub.ready());
+        hub.close();
+        Storage next = new Storage(dir);
+        next.lock();
+        next.unlock();
+    }
+
+    @Test
+    void aHubThatIsStoppingRefusesServeAndSetup() throws Exception {
+        Path dir = Files.createDirectories(temp.resolve("state"));
+        FaultyOps ops = new FaultyOps();
+        Hub hub = hub(dir, ops, false);
+        ops.failRename = true;
+        assertEquals(HubRefusedException.NOT_CONFIRMED,
+                assertThrows(HubRefusedException.class, () -> hub.setup(true)).code());
+        ops.failRename = false;
+        assertEquals(HubRefusedException.UNAVAILABLE, assertThrows(HubRefusedException.class, hub::serve).code());
+        assertEquals(HubRefusedException.UNAVAILABLE,
+                assertThrows(HubRefusedException.class, () -> hub.setup(true)).code());
+        assertFalse(hub.ready());
+        assertEquals(Hub.EXIT_RESTART, exits.poll(5, TimeUnit.SECONDS));
+        assertFalse(hub.ready(), "it never started serving on the way out");
+    }
+
+    @Test
+    void setupTakesTheLockAgainWhenTheFolderWasReplaced() throws Exception {
+        recheck = Duration.ofMinutes(1);
+        Path dir = Files.createDirectories(temp.resolve("state"));
+        Hub hub = hub(dir);
+        assertEquals(List.of("not-set-up"), problemCodes(hub));
+
+        // A different disk mounted over the path, already in use by another hub.
+        Files.move(dir, temp.resolve("old-state"));
+        Files.createDirectories(dir);
+        Storage other = new Storage(dir);
+        other.lock();
+        try {
+            HubRefusedException refused = assertThrows(HubRefusedException.class, () -> hub.setup(true));
+            assertTrue(refused.getMessage().contains("Another hub"), refused.getMessage());
+            assertFalse(Files.exists(dir.resolve(Storage.MARKER)));
+            assertFalse(Files.exists(dir.resolve(Storage.LIST)));
+        } finally {
+            other.unlock();
+        }
     }
 
     @Test

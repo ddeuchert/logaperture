@@ -158,6 +158,14 @@ class HubCommandTest {
     }
 
     @Test
+    void endOfInputAtTheQuestionIsNotAnError() {
+        assertEquals(0, run("", true, "hub", "setup"));
+        assertEquals(List.of("setup false"), hub.calls);
+        assertTrue(out().contains("Not set up."), out());
+        assertEquals("", err());
+    }
+
+    @Test
     void setupWithYesDoesNotAsk() {
         assertEquals(0, run("", true, "hub", "setup", "--yes"));
         assertEquals(List.of("setup false", "setup true"), hub.calls);

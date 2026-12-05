@@ -366,6 +366,14 @@ What slice 1 settled that the sections above leave open. Nothing here changes an
   watchdog on another thread stops the hub when no check has succeeded within the limit, counted from
   the start of the last good one. The lock is taken again only when the folder itself has changed (its
   file key: device and inode on Linux).
+- **Hung storage outside the checks.** Every storage call the hub makes in maintenance, or for a
+  `logctl hub` command, runs on its own thread and gets at most `storage.check.limit`; past it the
+  hub exits 3, so neither `logctl` nor the platform waits on it. A save that runs out of time is
+  reported as not confirmed. After a storage failure the hub leaves its lock for the process exit to
+  release, and forces the exit if shutdown is still stuck 10 s later. A hub that is stopping refuses
+  every command.
+- **Never creating the folder.** Saves create `fleets/` when it is missing, but never the storage
+  folder itself.
 - **`logctl hub`.** `logctl hub status|setup|serve [--hub <name>] [--pid <n>] [--json] [--yes]`. Hubs are
   found by `logaperture.hub.version` and `logaperture.hub.name`, which the hub sets; agent discovery
   doesn't list them. Exit codes: 9 in maintenance or when the hub can't do it now, 2 for a request that

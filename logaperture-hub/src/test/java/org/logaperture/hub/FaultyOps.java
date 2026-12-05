@@ -26,6 +26,7 @@ final class FaultyOps implements Storage.FileOps {
     volatile boolean failWrite;
     volatile boolean failOwnerWrite;
     volatile CountDownLatch hangOwnerWrite;
+    volatile CountDownLatch hangReads;
     volatile String fileSystemType;
 
     @Override
@@ -67,6 +68,14 @@ final class FaultyOps implements Storage.FileOps {
 
     @Override
     public byte[] readAll(Path file) throws IOException {
+        CountDownLatch hang = hangReads;
+        if (hang != null) {
+            try {
+                hang.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         return Storage.FileOps.REAL.readAll(file);
     }
 

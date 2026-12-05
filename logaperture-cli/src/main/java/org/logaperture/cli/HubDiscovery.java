@@ -50,10 +50,11 @@ final class HubDiscovery {
                 continue;
             }
             Found[] found = new Found[1];
-            Discovery.probeWithin(Discovery.PROBE_TIMEOUT_SECONDS, () -> {
+            java.util.concurrent.Callable<Discovery.Probe> probeForHub = () -> {
                 found[0] = probe(listed.pid());
                 return Discovery.Probe.NOT_APPLICABLE;
-            });
+            };
+            Discovery.probeWithin(Discovery.PROBE_TIMEOUT_SECONDS, probeForHub);
             if (found[0] != null) {
                 hubs.add(found[0]);
             }
