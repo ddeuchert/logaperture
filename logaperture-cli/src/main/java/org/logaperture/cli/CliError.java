@@ -31,6 +31,11 @@ final class CliError extends RuntimeException {
     static final int AMBIGUOUS = 4;
     static final int ATTACH_DENIED = 5;
     static final int REFUSED = 6;
+    // 7 is reserved: "not supported by the connected agent's version" (doc/specs/cli-transport.md, §11.1).
+    /** {@code --target}: some instances succeeded and some failed, or they failed with different codes (doc/specs/exec-fan-out.md E9). */
+    static final int MIXED = 8;
+    /** {@code --target}: the target's instances couldn't be listed, so nothing ran (doc/specs/exec-fan-out.md E9). */
+    static final int NO_TARGET = 9;
 
     private final int exitCode;
 

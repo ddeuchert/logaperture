@@ -7,6 +7,18 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ## [Unreleased]
 
+### Added
+
+- **One command on every instance of a clustered application.** `logctl <command> --target
+  appservice:orders-rg/orders` runs the command on each instance of an Azure App Service app (over SSH,
+  through your own `az` sign-in), and `--target k8s:shop/deploy/orders` on each `Running` pod of a
+  Kubernetes workload (through your own `kubectl exec`). It shows one result per instance; `--instance`
+  picks some of them. A change lists the instances and asks first (or needs `--yes`), and adds your `az`
+  or Kubernetes identity to the reason. `--json` gives one document with each instance's reply inside it,
+  and the exit code says whether every instance succeeded: `8` for mixed results, `9` when the instances
+  couldn't be listed. Each instance needs `logctl`: on App Service at `/home/logaperture/bin/logctl`, on
+  Kubernetes in the container (issue #429; `doc/specs/exec-fan-out.md`).
+
 ### Changed
 
 - **Each Azure App Service instance keeps its own state.** Every instance of an App Service app shares

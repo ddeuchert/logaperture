@@ -31,6 +31,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ParserTest {
 
+    // --- fan-out options without --target (doc/specs/exec-fan-out.md) --------
+
+    @Test
+    void aFanOutOptionWithoutTargetIsRefusedNotIgnored() {
+        CliError e = assertThrows(CliError.class,
+                () -> Parser.parse(new String[] {"set", "logger", "org.acme", "DEBUG", "--instance", "pod-a", "--yes"}));
+        assertEquals(CliError.USAGE, e.exitCode());
+        assertTrue(e.getMessage().startsWith("--instance applies only with --target"), e.getMessage());
+        assertThrows(CliError.class, () -> Parser.parse(new String[] {"status", "--parallel", "2"}));
+    }
+
+    @Test
+    void fanOutOptionsAlongsideHelpStillShowHelp() {
+        assertTrue(Parser.parse(new String[] {"status", "--target", "k8s:deploy/x", "--help"}).help());
+    }
+
     // --- tier resolution -----------------------------------------------------
 
     @Test

@@ -13,6 +13,9 @@
 `--pid <n>`
 :   Target this JVM instead of finding one. Without it, `logctl` uses the one JVM running the agent, or on a terminal lists several to pick from.
 
+`--target <platform>:<address>`
+:   Run the command on every instance of a cluster instead of a JVM here. See `logctl help target`.
+
 `--reason <text>`
 :   Why you made the change. Shown in `status` and kept in the audit trail.
 
@@ -55,6 +58,7 @@ On a terminal, `list`, `set`, `reset`, `add rule` and `alter rule` ask for anyth
 | [`top`](#top) | Show which loggers write the most. |
 | [`storms`](#storms) | Detect log storms, and switch detection on and off. |
 | [`attach`](#attach) | Load the agent into a JVM that is already running. |
+| [`target`](#target) | Run a command on every instance of a cluster. |
 | [`env`](#env) | Print facts for a bug report. |
 | [`export vendor-defaults`](#export-vendor-defaults) | Write a vendor defaults file from the current settings. |
 
@@ -544,6 +548,41 @@ logctl attach
 logctl attach 12345
 logctl attach 12345 --vendor-defaults vendor-defaults.yaml
 ```
+
+## target {#target}
+
+Run a command on every instance of a cluster.
+
+```text
+logctl <command> --target <where> [--instance <names>]
+```
+
+Runs the command on each instance and shows one result per instance, named as the platform names it, using your own `az` or `kubectl` sign-in. `logctl` stores no credential, and nothing else is installed on the instances.
+
+`appservice:<resource-group>/<app>[/<slot>]` is an Azure App Service app on Linux. Each instance is reached over SSH, through `az webapp create-remote-connection` and the system `ssh` (OpenSSH 8.4 or later), and needs `logctl` at `/home/logaperture/bin/logctl` or `/mnt/logaperture/bin/logctl`.
+
+`k8s:[<namespace>/]<kind>/<name>` is a Kubernetes deployment, statefulset or daemonset (`deploy`, `sts`, `ds`), for example `k8s:shop/deploy/orders`. Each pod is reached with `kubectl exec`, and needs `logctl` on its container's `PATH`. The namespace defaults to the current context's.
+
+A command that changes something lists the instances and asks first. Without a terminal, or with `--json`, it needs `--yes`. `--json` gives one document with each instance's own `--json` reply inside it. The exit code is 0 when every instance succeeded, the instances' code when they all failed the same way, 8 for mixed results, and 9 when the instances couldn't be listed.
+
+`attach`, `export vendor-defaults` and the guided forms can't be used with `--target`. A pod that isn't `Running` is skipped and listed as such.
+
+**Options**
+
+`--instance <names>`
+:   Only these instances, comma-separated.
+
+`--parallel <n>`
+:   How many instances run at once. Default 8.
+
+`--instance-timeout <duration>`
+:   How long each instance has to answer. Default `2m`.
+
+`--container <name>`
+:   The container `logctl` runs in. Default: the pod's default container.
+
+`--remote-logctl <path>`
+:   Where `logctl` is on each instance, instead of the usual places above.
 
 ## env {#env}
 

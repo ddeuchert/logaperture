@@ -743,6 +743,34 @@ final class Json {
                 .toString();
     }
 
+    /**
+     * The merged result of a command run with {@code --target} (doc/specs/exec-fan-out.md "What the operator sees").
+     * Each instance's {@code result} is its own {@code --json} reply, embedded unchanged, or {@code null}.
+     */
+    static String fanOut(String target, List<FanOut.Outcome> outcomes, List<FanOutPlatform.Skipped> skipped,
+            int succeeded, int failed) {
+        StringJoiner instances = new StringJoiner(",", "[", "]");
+        for (FanOut.Outcome outcome : outcomes) {
+            instances.add(new Obj()
+                    .str("instance", outcome.instance())
+                    .raw("exitCode", outcome.exitCode() == null ? "null" : String.valueOf(outcome.exitCode()))
+                    .raw("result", outcome.result() == null ? "null" : outcome.result().strip())
+                    .str("error", outcome.error())
+                    .toString());
+        }
+        StringJoiner skippedArray = new StringJoiner(",", "[", "]");
+        for (FanOutPlatform.Skipped row : skipped) {
+            skippedArray.add(new Obj().str("instance", row.instance()).str("reason", row.reason()).toString());
+        }
+        return new Obj()
+                .str("target", target)
+                .raw("instances", instances.toString())
+                .raw("skipped", skippedArray.toString())
+                .raw("succeeded", String.valueOf(succeeded))
+                .raw("failed", String.valueOf(failed))
+                .toString();
+    }
+
     private static final class Obj {
         private final StringJoiner body = new StringJoiner(",", "{", "}");
 

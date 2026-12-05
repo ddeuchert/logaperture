@@ -44,6 +44,11 @@ The same promise covers the agent's management interface; see the
 | `4` | Several JVMs were found, and `logctl` couldn't ask which: pass `--pid` (for `attach`, the process id). |
 | `5` | `logctl` couldn't attach to the JVM: run it as the user running the JVM. |
 | `6` | The agent's policy doesn't allow this operation. |
+| `8` | With `--target`: some instances succeeded and some failed, or they failed in different ways. |
+| `9` | With `--target`: `logctl` couldn't list the target's instances (`az` or `kubectl` is missing, not signed in, or can't see the target), or none of them is running. Nothing ran. |
+
+With `--target`, `0` means every instance succeeded. When every instance failed with the same code
+(for example `5` on each), that code is the exit code.
 
 ## Loggers
 
@@ -589,6 +594,64 @@ Kubernetes pod:
   "instanceSource": "kubernetes"
 }
 ```
+
+## Several instances
+
+### --target
+
+A command run with `--target` ([Run a command on several instances](../how-to/several-instances.md))
+prints one document for all the instances. Each instance's `result` is exactly what that instance's
+`logctl ... --json` printed, as described on this page, embedded unchanged. Captured on a local
+Kubernetes cluster:
+
+```sh
+logctl list loggers org.acme --target k8s:shop/deploy/orders --instance orders-7568fbc66b-gpntz --json
+```
+
+```json
+{
+  "target": "k8s:shop/deploy/orders",
+  "instances": [
+    {
+      "instance": "orders-7568fbc66b-gpntz",
+      "exitCode": 0,
+      "result": {
+        "loggers": [
+          {
+            "name": "org.acme.orders",
+            "configuredLevel": null,
+            "effectiveLevel": "DEBUG",
+            "overrideActive": true,
+            "overrideSource": "jmx",
+            "overrideReason": "incident 4412 (via logctl --target, by kubernetes-admin)",
+            "tier": "FOR",
+            "expiresAt": "2026-12-05T05:07:33.289449476Z",
+            "vendorDefaultLevel": null,
+            "resetToNative": false,
+            "recipe": null,
+            "forcedBy": null
+          }
+        ]
+      },
+      "error": null
+    }
+  ],
+  "skipped": [],
+  "succeeded": 1,
+  "failed": 0
+}
+```
+
+A failed instance has `"result": null`, its exit code in `exitCode`, and its message in `error`. A pod
+that isn't `Running` is listed in `skipped`, with its phase as `reason` (for example `"Pending"`).
+
+- `instances` are in the order the platform lists them.
+- `exitCode` is the instance's own `logctl` exit code. It is `null` when the command never got that far
+  or never finished (the tunnel didn't open, the pod went away, no reply within `--instance-timeout`), or when the reply wasn't
+  JSON. `error` then says what happened.
+- `error` is the instance's message on a failure, and `null` on success.
+- `skipped` lists the pods that weren't `Running`, with their phase (or `Terminating`). They count as
+  neither succeeded nor failed.
 
 ## Attaching
 

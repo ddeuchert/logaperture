@@ -92,6 +92,7 @@ final class Parser {
         String vendorDefaultsFile = null;
         String stormDetection = null;
         String agentJarFile = null;
+        String fanOutOption = null;
 
         for (int i = 0; i < argv.length; i++) {
             String arg = argv[i];
@@ -248,6 +249,14 @@ final class Parser {
                         throw usage("--limit value '" + argv[i] + "' is not a number.");
                     }
                 }
+                case "--target", "--instance", "--parallel", "--instance-timeout", "--container",
+                        "--remote-logctl" -> {
+                    // Fan-out options (doc/specs/exec-fan-out.md): a line with --target is run by FanOut, so they
+                    // reach here only alongside --help or --version (fine), or without --target (refused below,
+                    // so a forgotten --target never changes the JVM on this machine instead).
+                    fanOutOption = arg;
+                    i++;
+                }
                 default -> {
                     if (arg.startsWith("--")) {
                         throw usage("Unknown option '" + arg + "'.");
@@ -263,6 +272,10 @@ final class Parser {
         }
         if (version) {
             return Invocation.forVersion();
+        }
+        if (fanOutOption != null) {
+            throw usage(fanOutOption + " applies only with --target, which runs the command on a cluster's "
+                    + "instances: see 'logctl help target'.");
         }
         if (positionals.isEmpty()) {
             throw usage("No command given.");
@@ -836,7 +849,8 @@ final class Parser {
     static final Set<String> VALUE_OPTIONS = Set.of("--out", "--frames", "--message-contains",
             "--message-contains-ignore-case", "--throwable", "--throwable-message-contains", "--below",
             "--sample-full", "--pid", "--reason", "--from", "--limit", "--vendor-defaults", "--storm-detection",
-            "--agent-jar");
+            "--agent-jar", "--target", "--instance", "--parallel", "--instance-timeout", "--container",
+            "--remote-logctl");
 
     /**
      * The command words of a command line: everything that isn't an option or an option's value.

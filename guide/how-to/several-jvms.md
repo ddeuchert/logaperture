@@ -1,6 +1,7 @@
 # Work with several JVMs
 
-`logctl` controls one JVM per command. This page covers how it picks that JVM.
+`logctl` controls one JVM per command. This page covers how it picks that JVM. To run one command on
+every instance of a clustered application, see [Run a command on several instances](several-instances.md).
 
 ## How `logctl` finds the JVM
 

@@ -37,6 +37,8 @@ final class HelpTopics {
     static final List<Option> GLOBAL_OPTIONS = List.of(
             new Option("--pid <n>", "Target this JVM instead of finding one. Without it, `logctl` uses the one "
                     + "JVM running the agent, or on a terminal lists several to pick from."),
+            new Option("--target <platform>:<address>", "Run the command on every instance of a cluster instead "
+                    + "of a JVM here. See `logctl help target`."),
             new Option("--reason <text>", "Why you made the change. Shown in `status` and kept in the audit trail."),
             new Option("--json", "Machine-readable output. Nothing is asked."),
             new Option("--yes", "Never ask. A pattern target takes every match."),
@@ -339,6 +341,37 @@ final class HelpTopics {
                     List.of("logctl attach", "logctl attach 12345",
                             "logctl attach 12345 --vendor-defaults vendor-defaults.yaml")),
 
+            new HelpTopic("target", "Run a command on every instance of a cluster.",
+                    List.of("logctl <command> --target <where> [--instance <names>]"),
+                    List.of("Runs the command on each instance and shows one result per instance, named as the "
+                                    + "platform names it, using your own `az` or `kubectl` sign-in. `logctl` stores "
+                                    + "no credential, and nothing else is installed on the instances.",
+                            "`appservice:<resource-group>/<app>[/<slot>]` is an Azure App Service app on Linux. "
+                                    + "Each instance is reached over SSH, through `az webapp create-remote-connection` "
+                                    + "and the system `ssh` (OpenSSH 8.4 or later), and needs `logctl` at "
+                                    + "`/home/logaperture/bin/logctl` or `/mnt/logaperture/bin/logctl`.",
+                            "`k8s:[<namespace>/]<kind>/<name>` is a Kubernetes deployment, statefulset or "
+                                    + "daemonset (`deploy`, `sts`, `ds`), for example `k8s:shop/deploy/orders`. Each "
+                                    + "pod is reached with `kubectl exec`, and needs `logctl` on its container's "
+                                    + "`PATH`. The namespace defaults to the current context's.",
+                            "A command that changes something lists the instances and asks first. Without a "
+                                    + "terminal, or with `--json`, it needs `--yes`. `--json` gives one document "
+                                    + "with each instance's own `--json` reply inside it. The exit code is 0 when "
+                                    + "every instance succeeded, the instances' code when they all failed the same "
+                                    + "way, 8 for mixed results, and 9 when the instances couldn't be listed.",
+                            "`attach`, `export vendor-defaults` and the guided forms can't be used with "
+                                    + "`--target`. A pod that isn't `Running` is skipped and listed as such."),
+                    List.of(new Option("--instance <names>", "Only these instances, comma-separated."),
+                            new Option("--parallel <n>", "How many instances run at once. Default 8."),
+                            new Option("--instance-timeout <duration>", "How long each instance has to answer. "
+                                    + "Default `2m`."),
+                            new Option("--container <name>", "The container `logctl` runs in. Default: the pod's "
+                                    + "default container."),
+                            new Option("--remote-logctl <path>", "Where `logctl` is on each instance, instead of "
+                                    + "the usual places above.")),
+                    // No examples: each would be another command's (status, set logger), and lead back to its topic.
+                    // The guide's how-to page has them.
+                    List.of()),
             new HelpTopic("env", "Print facts for a bug report.",
                     List.of("logctl env"),
                     List.of("Prints one block to paste into a bug report: agent and `logctl` versions, Java, the "
