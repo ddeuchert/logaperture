@@ -263,6 +263,10 @@ ${logaperture.home}/instances/<instanceHash>-<slug>.state.yaml
   ([`instance-identity.md`](instance-identity.md) I1). That is display only: the hash still uses the
   value exactly as given.
 
+On Azure App Service, the platform's instance name is also part of the identity, so each instance
+of an app keeps its own file on the shared `/home`
+([`instance-keyed-state.md`](instance-keyed-state.md), #259).
+
 ### The same-working-directory collision
 
 Two JVMs launched from the identical working directory — a real and not-uncommon case for

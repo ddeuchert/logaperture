@@ -62,11 +62,14 @@ class InstanceIdentityIT {
 
     private Process app;
 
+    private final List<Process> others = new ArrayList<>();
+
     @AfterEach
     void stopFixture() {
         if (app != null) {
             app.destroyForcibly();
         }
+        others.forEach(Process::destroyForcibly);
     }
 
     @Test
@@ -105,6 +108,66 @@ class InstanceIdentityIT {
                 env.stdout());
     }
 
+    /**
+     * doc/specs/instance-keyed-state.md "Testing": two App Service instances share one {@code /home} (here, one
+     * {@code logaperture.home}) and one working directory. Each keeps its own {@code sticky} change across a
+     * restart, and neither sees the other's.
+     */
+    @Test
+    void twoAppServiceInstances_sharingAHome_eachKeepTheirOwnStickyChange() throws Exception {
+        String first = "aaaa1111bbbb2222";
+        String second = "cccc3333dddd4444";
+        Process a = startInstance("a1", first);
+        Process b = startInstance("b1", second);
+
+        Result setA = logctl("set", "logger", "com.acme.alpha", "DEBUG", "sticky", "--pid", Long.toString(a.pid()));
+        assertEquals(0, setA.exitCode(), setA.stdout() + setA.stderr());
+        Result setB = logctl("set", "logger", "com.acme.beta", "DEBUG", "sticky", "--pid", Long.toString(b.pid()));
+        assertEquals(0, setB.exitCode(), setB.stdout() + setB.stderr());
+        a.destroyForcibly().waitFor(30, TimeUnit.SECONDS);
+        b.destroyForcibly().waitFor(30, TimeUnit.SECONDS);
+
+        Process a2 = startInstance("a2", first);
+        Process b2 = startInstance("b2", second);
+        Result statusA = logctl("status", "--json", "--pid", Long.toString(a2.pid()));
+        Result statusB = logctl("status", "--json", "--pid", Long.toString(b2.pid()));
+
+        assertEquals(0, statusA.exitCode(), statusA.stderr());
+        assertTrue(statusA.stdout().contains("com.acme.alpha") && !statusA.stdout().contains("com.acme.beta"),
+                statusA.stdout());
+        assertEquals(0, statusB.exitCode(), statusB.stderr());
+        assertTrue(statusB.stdout().contains("com.acme.beta") && !statusB.stdout().contains("com.acme.alpha"),
+                statusB.stdout());
+        Result env = logctl("env", "--json", "--pid", Long.toString(a2.pid()));
+        assertEquals(0, env.exitCode(), env.stderr());
+        assertTrue(env.stdout().contains("-aaaa1111.state.yaml"), env.stdout());
+        for (String run : List.of("a1", "b1", "a2", "b2")) {
+            String startup = Files.readString(scratch.resolve(run + ".out"));
+            assertFalse(startup.contains("session-only"), run + ": " + startup); // no collision between instances
+        }
+    }
+
+    /**
+     * doc/specs/instance-keyed-state.md K2: without an App Service instance id, two JVMs sharing a home and a
+     * working directory still share one state file, and the second still degrades to session-only.
+     */
+    @Test
+    void twoJvmsWithoutAnInstanceId_sharingAHome_stillCollide() throws Exception {
+        startInstance("plain1", null);
+        startInstance("plain2", null);
+
+        String second = awaitOutput(scratch.resolve("plain2.out"), "session-only");
+        assertTrue(second.contains("already locked by live process"), second);
+    }
+
+    private Process startInstance(String run, String instance) throws Exception {
+        Path output = scratch.resolve(run + ".out");
+        Process process = startFixture(output, instance == null ? Map.of() : Map.of("WEBSITE_INSTANCE_ID", instance));
+        others.add(process);
+        awaitOutput(output, "fixture-started");
+        return process;
+    }
+
     @Test
     void noPlatform_printsNoInstance() throws Exception {
         Path output = scratch.resolve("fixture.out");
@@ -122,10 +185,12 @@ class InstanceIdentityIT {
         String classPath = String.join(File.pathSeparator, jarOf(org.slf4j.Logger.class),
                 jarOf(ch.qos.logback.classic.Logger.class), jarOf(ch.qos.logback.core.Appender.class));
         Path classes = Files.createDirectories(scratch.resolve("classes"));
-        Path source = Files.writeString(scratch.resolve("InstanceFixture.java"), FIXTURE);
-        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        assertNotNull(compiler, "these tests need a JDK");
-        assertEquals(0, compiler.run(null, null, null, "-cp", classPath, "-d", classes.toString(), source.toString()));
+        if (!Files.exists(classes.resolve("InstanceFixture.class"))) {
+            Path source = Files.writeString(scratch.resolve("InstanceFixture.java"), FIXTURE);
+            JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+            assertNotNull(compiler, "these tests need a JDK");
+            assertEquals(0, compiler.run(null, null, null, "-cp", classPath, "-d", classes.toString(), source.toString()));
+        }
         ProcessBuilder builder = new ProcessBuilder(javaExecutable(), "-javaagent:" + agentJar,
                 "-Dlogaperture.home=" + scratch.resolve("target-home"),
                 "-cp", classes + File.pathSeparator + classPath, "InstanceFixture")
@@ -151,17 +216,17 @@ class InstanceIdentityIT {
         return new Result(process.exitValue(), Files.readString(out), Files.readString(err));
     }
 
-    private static void awaitOutput(Path output, String text) throws Exception {
+    private static String awaitOutput(Path output, String text) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         String content = "";
         while (System.nanoTime() < deadline) {
             content = Files.exists(output) ? Files.readString(output) : "";
             if (content.contains(text)) {
-                return;
+                return content;
             }
             Thread.sleep(100);
         }
-        fail("'" + text + "' never appeared in the fixture's output:\n" + content);
+        return fail("'" + text + "' never appeared in the fixture's output:\n" + content);
     }
 
     private static String required(String property) {

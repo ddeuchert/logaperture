@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 /**
  * The one {@link StateStore} implementation this slice ships — a single
@@ -98,9 +99,17 @@ public final class FileStateStore implements StateStore, Closeable {
      *                                 instances directory or open the lock file
      */
     public static FileStateStore open() throws IOException {
+        return open(System::getenv);
+    }
+
+    /**
+     * {@link #open()} with the environment variables given, so a test can stand in for Azure App Service
+     * (doc/specs/instance-keyed-state.md).
+     */
+    static FileStateStore open(UnaryOperator<String> environment) throws IOException {
         Path home = resolveHome();
         try {
-            return open(home);
+            return open(home, environment);
         } catch (InstanceLockedException collision) {
             throw collision; // a different problem: the identity is taken, and another directory would hide that
         } catch (IOException unusable) {
@@ -117,7 +126,7 @@ public final class FileStateStore implements StateStore, Closeable {
             try {
                 // The temp directory is shared: only a directory that is ours alone may hold state.
                 PrivateDirectory.ensure(fallback.resolve("instances"), Path.of(System.getProperty("java.io.tmpdir")));
-                return open(fallback);
+                return open(fallback, environment);
             } catch (IOException alsoUnusable) {
                 alsoUnusable.addSuppressed(unusable);
                 throw alsoUnusable;
@@ -125,18 +134,18 @@ public final class FileStateStore implements StateStore, Closeable {
         }
     }
 
-    private static FileStateStore open(Path home) throws IOException {
+    private static FileStateStore open(Path home, UnaryOperator<String> environment) throws IOException {
         Path instancesDir = home.resolve("instances");
         Files.createDirectories(instancesDir);
 
-        String baseName = InstanceIdentity.hash(InstanceIdentity.resolveIdentityString())
-                + "-" + InstanceIdentity.slugOfCanonicalCwd();
+        String baseName = InstanceIdentity.stateBaseName(environment);
         Path stateFile = instancesDir.resolve(baseName + ".state.yaml");
         Path lockFile = instancesDir.resolve(baseName + ".lock");
 
         FileLock lock = acquireLock(lockFile);
         try {
             writeOwnPid(lock);
+            boolean warned = warnAboutSharedFile(instancesDir, stateFile, environment);
             StateFileFormat.Parsed existing = readExisting(stateFile);
             // doc/specs/export-round-trip.md "State file" (S9): an entry written before state ids
             // existed gets one now, and the file is rewritten once below, so the id an export
@@ -166,7 +175,9 @@ public final class FileStateStore implements StateStore, Closeable {
             }
             FileStateStore store = new FileStateStore(stateFile, lock, initial, initialHandlers,
                     existing.defaultHandlerMembers(), membersStateId, initialRules, existing.stormDetection());
-            if (assigned) {
+            if (assigned || warned) {
+                // After the K5 warning, the instance's own file exists from now on, so the warning is
+                // logged once, even if this instance never saves a change.
                 store.persist();
             }
             return store;
@@ -176,6 +187,42 @@ public final class FileStateStore implements StateStore, Closeable {
             // of the JVM's life even though no store was ever constructed.
             releaseQuietly(lock);
             throw e;
+        }
+    }
+
+    /**
+     * doc/specs/instance-keyed-state.md K5: the first time an App Service instance starts with its own state
+     * file, a file every instance used to share that still holds saved changes is named once and left as it
+     * was. Its changes are not carried over, because it holds whichever instance saved last.
+     *
+     * @return whether the warning was logged; the caller then writes the instance's own file, so it is once
+     */
+    private static boolean warnAboutSharedFile(Path instancesDir, Path stateFile, UnaryOperator<String> environment) {
+        String instance = InstanceIdentity.appServiceInstance(environment);
+        if (instance == null || Files.exists(stateFile)) {
+            return false;
+        }
+        Path shared = instancesDir.resolve(InstanceIdentity.legacyBaseName() + ".state.yaml");
+        if (!Files.exists(shared) || !holdsChanges(shared)) {
+            return false;
+        }
+        Diagnostics.warn("the state file " + shared + " was shared by every instance of this Azure App Service "
+                + "app. This instance (" + InstanceName.display(instance) + ") now keeps its own state in "
+                + stateFile + ". Changes saved in the shared file were not carried over: re-apply any sticky "
+                + "ones. The shared file was left as it was; delete it once no instance needs it, which also "
+                + "stops this warning on instances that start later.");
+        return true;
+    }
+
+    /** Whether a state file holds any saved change. One that can't be read might, so it counts. */
+    private static boolean holdsChanges(Path stateFile) {
+        try {
+            StateFileFormat.Parsed parsed = StateFileFormat.parse(Files.readString(stateFile, StandardCharsets.UTF_8));
+            return !parsed.overrides().isEmpty() || !parsed.handlerOverrides().isEmpty()
+                    || !parsed.defaultHandlerMembers().isEmpty() || !parsed.rules().isEmpty()
+                    || parsed.stormDetection() != null;
+        } catch (IOException | RuntimeException e) {
+            return true;
         }
     }
 
