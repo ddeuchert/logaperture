@@ -1963,6 +1963,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hub" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#env" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2485,6 +2496,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hub" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#env" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2627,6 +2649,10 @@
 <tr>
 <td><a href="#target"><code>target</code></a></td>
 <td>Run a command on every instance of a cluster.</td>
+</tr>
+<tr>
+<td><a href="#hub"><code>hub</code></a></td>
+<td>Look after the LogAperture Hub on this host.</td>
 </tr>
 <tr>
 <td><a href="#env"><code>env</code></a></td>
@@ -2970,6 +2996,27 @@ logctl<span class="w"> </span>attach<span class="w"> </span><span class="m">1234
 <dt><code>--remote-logctl &lt;path&gt;</code></dt>
 <dd>Where <code>logctl</code> is on each instance, instead of the usual places above.</dd>
 </dl>
+<h2 id="hub">hub<a class="headerlink" href="#hub" title="Permanent link">&para;</a></h2>
+<p>Look after the LogAperture Hub on this host.</p>
+<div class="highlight"><pre><span></span><code>logctl hub status|setup|serve [--hub &lt;name&gt;]
+</code></pre></div>
+<p>Run on the hub's host, as the hub's account (for example with <code>sudo -u</code>), or with <code>kubectl exec</code> in the hub's pod. <code>logctl</code> finds the hub as it finds a JVM; with several hubs on one host, name one with <code>--hub &lt;name&gt;</code>, its <code>name</code> in the hub's config file.</p>
+<p><code>status</code> shows whether the hub is serving or in maintenance and why, its storage, its key pin for the nodes' options, and its fleets.</p>
+<p><code>setup</code> sets up empty storage for a new hub. It shows the disk first and asks; without a terminal, or with <code>--json</code>, it needs <code>--yes</code>. It is refused once the storage is set up or the folder isn't empty, and never creates the folder.</p>
+<p><code>serve</code> starts answering nodes after a setup or repair, or after starting the hub with <code>--maintenance</code>. A hub whose storage problem goes away by itself, such as a disk mounted again, serves without it.</p>
+<p>Exit codes: 9 when the hub is in maintenance or can't do it now, 10 when a save may have happened but couldn't be confirmed (check with <code>status</code>).</p>
+<p><strong>Options</strong></p>
+<dl>
+<dt><code>--hub &lt;name&gt;</code></dt>
+<dd>The hub to use, when several run on this host.</dd>
+<dt><code>--yes</code></dt>
+<dd>Set up without asking.</dd>
+</dl>
+<p><strong>Examples</strong></p>
+<div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>hub<span class="w"> </span>status
+logctl<span class="w"> </span>hub<span class="w"> </span>setup
+logctl<span class="w"> </span>hub<span class="w"> </span>serve<span class="w"> </span>--hub<span class="w"> </span>prod-hub
+</code></pre></div>
 <h2 id="env">env<a class="headerlink" href="#env" title="Permanent link">&para;</a></h2>
 <p>Print facts for a bug report.</p>
 <div class="highlight"><pre><span></span><code>logctl env
