@@ -36,6 +36,10 @@ final class CliError extends RuntimeException {
     static final int MIXED = 8;
     /** {@code --target}: the target's instances couldn't be listed, so nothing ran (doc/specs/exec-fan-out.md E9). */
     static final int NO_TARGET = 9;
+    /** A hub, or the fleet asked for, can't be used now: in maintenance, or unavailable (doc/specs/hub.md C7). */
+    static final int UNAVAILABLE = 9;
+    /** A hub may have saved a change but couldn't confirm it (doc/specs/hub.md C7, spike Q7.9). */
+    static final int NOT_CONFIRMED = 10;
 
     private final int exitCode;
 

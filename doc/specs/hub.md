@@ -1,0 +1,411 @@
+# LogAperture Hub: manage a fleet's logging settings centrally
+
+Status: **signed off 2026-12-04.** C1 and C19 were agreed first, then C2–C18 and C20 as recommended. Everything
+under "Agreed in the spike" was agreed in [#428](https://github.com/ddeuchert/logaperture/issues/428) and is
+restated here as requirements, not reopened.
+Issue: [#448](https://github.com/ddeuchert/logaperture/issues/448). Release `1.1.0` (prioritized on
+2026-12-04). 1.1.0-beta.1 moves to mid-February 2027 and 1.1.0 to mid-March (C19).
+Spike: [`doc/spikes/state-configuration-service.md`](../spikes/state-configuration-service.md) (#428,
+closed 2026-12-04). Section and rule numbers below (S1–S6, #3–#18, Q7.1–Q7.10, A1–A12, questions 1–9)
+are the spike's.
+Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.8
+(authorization is the operating system's), **§9.9 (no outbound connections: amended by this feature,
+C18)**, §9.10 (the agent's supply chain), §11.1 (additive within a major), §18.6 (container and
+Kubernetes story).
+Related: [`instance-identity.md`](instance-identity.md) (#260, the name each node shows),
+[`exec-fan-out.md`](exec-fan-out.md) (#429, `--target`, which managed nodes refuse),
+[`quarkus-extension.md`](quarkus-extension.md) (#267, the second route that hosts the client),
+[`persistence.md`](persistence.md) (a managed node has no local state file).
+
+**The name is LogAperture Hub** (C1, agreed 2026-12-04). The spike called it the State Configuration
+Service (SCS); that name is kept only in the spike.
+
+## Functional summary
+
+After this feature, the user will be able to:
+
+- Start every instance of a service with one extra agent option (or Quarkus setting) that names a
+  central service and a fleet, for example `--hub=https://10.1.0.4/?fleet=KeywordService`, so that the
+  instances' logging is managed in one place.
+- Run `logctl` on that service's host and change a logger's level, or add a `drop` or `trim` rule, for
+  a whole fleet at once: `logctl --fleet KeywordService set logger com.acme DEBUG for 30m`.
+- See one row per instance after each change, showing whether that instance applied it, and which
+  instances are disconnected or out of date.
+- Read `status`, `list loggers`, `doctor`, `top` and `env` from one instance or every instance of a
+  fleet.
+- Rely on new instances, and instances that restart, taking the fleet's current settings as soon as
+  they connect, including `sticky` ones.
+- Run several services as separate fleets on one central service, each with its own settings.
+- Set up, back up and restore the central service's state, and repair it when its storage is lost.
+
+Guide pages: a new **Manage a fleet** section (setup on a Linux VM, setup on AKS, starting managed
+instances, daily use, backup and restore, troubleshooting), [`logctl` reference](../../guide/reference/logctl.md)
+(generated), [agent options](../../guide/reference/agent-options.md),
+[Quarkus extension configuration](../../guide/reference/quarkus-extension-config.md),
+[JSON output](../../guide/reference/json-output.md), [doctor checks](../../guide/reference/doctor-checks.md),
+[audit log](../../guide/reference/audit-log.md), [security](../../guide/concepts/security.md), and the
+release zip layout on [Download](../../guide/get-started/download.md).
+
+## Why
+
+A clustered application runs many copies of one JVM. `--target` (#429) reaches them through the
+platform's remote shell, but every change is a one-off: an instance that starts later doesn't get it,
+`sticky` means one file per instance, and nothing shows which instances drifted. Developers running
+services on AKS and an App Service Environment told us (2026-12-04) that a central service is how they
+want to manage these fleets: one place that holds each fleet's settings, gives them to every instance
+including new ones, and shows who has what.
+
+## Scope
+
+**In scope (1.1.0):**
+
+- The service itself (the **Hub**): a Java program in the release zip, run on a Linux VM or as an AKS
+  StatefulSet (Q7.1), with examples for both (Q7.8).
+- **Managed nodes**: the agent and the Quarkus extension connect out to one configured hub (S1, S6),
+  on a plain JVM (`java.util.logging`, Logback, Log4j 2) and in Quarkus JVM mode (C12).
+- **Fleets**: several on one hub, created on demand (S5, #16), each with its own state, revisions and
+  audit records.
+- **Changes** (#10): levels of exactly named loggers (with the handler changes made when the default
+  handlers follow a logger), `drop` and `trim` rules, their resets, and `alter rule`. Tiers `for` and
+  `sticky` (#7).
+- **Reads** (#10): `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top`, `env`, from
+  one node or every node of a fleet. No message text crosses the network (S3, C13).
+- **Administration**: set up storage, maintenance, backup, restore, compare, rebuild the fleet list,
+  start a fleet empty, delete a fleet (Q7.6, Q7.9, Q7.10, #16, C8).
+
+**Out of scope (1.1.0):** patterns and `--force` in changes; `reset --to-native`; direct handler
+changes; storm detection; recipes; `export vendor-defaults` (all #10: **not available on managed
+nodes** until added); changes to some of a fleet's nodes (#3); per-fleet operator permissions (#18);
+a locked fleet list (#16); client certificates per node (S2.1); signed commands (S2's reserved field
+only); WebSocket (C2); a published container image (Q7.8); an App Service app or Azure Container Apps
+as the hub's host (Q7.1); emergency local access to a managed node (#13); moving a fleet between hubs
+with a tool (#18); a storage id that catches a wrong disk (C14).
+
+## Agreed in the spike
+
+These are requirements. The spike has the reasoning and the evidence for each.
+
+| Rule | Requirement |
+|---|---|
+| **S1** | Connecting out is opt-in, to one configured hub. The agent never listens. |
+| **S2, Q5** | Nodes verify the hub by **pinned public keys** (SHA-256 of SubjectPublicKeyInfo, more than one allowed) over TLS. The pin replaces CA, host name and expiry checks. The command format reserves a signature field. |
+| **S2.1** | One **join token per hub**, for all its fleets. It shows a node may join; it doesn't prove which node it is. Read from a file at each connection attempt (or an environment variable where the platform supplies secrets that way), never from an agent argument or `-D` property. The hub accepts two tokens during a change, and closes sessions that used a revoked one. |
+| **S3** | Logger names, levels and counts go through the hub. Message text needs a capability that is off unless granted (C13). |
+| **S4, #5** | A node starts at its configured levels and never waits for the hub. It takes the fleet state once connected. No local cache of fleet state. During an outage it keeps its settings until they expire or the JVM stops; nobody can change them on the node meanwhile. |
+| **S5, #16, #17, #18** | One hub serves several independent fleets. A fleet is created by the first node that joins with a new name; names are case-insensitive, of limited characters and length, and a limited number of fleets is allowed. `logctl` needs `--fleet` for every change, and for reads of one fleet; on a terminal it may ask. Similar names are warned about. Control is separated by hub, not by fleet. |
+| **S6, #12, #15** | A node started with `--hub` is **managed**: direct `logctl` (including `attach`) is refused with exit 6 and a message naming the fleet and address; it registers no platform MBean and sets no `logaperture.version`; it opens no local state file and leaves any existing one untouched. A recognised `--hub` that can't be used still makes the node managed, states the problem once on stderr and keeps retrying where that can help. `--hub` is looked for before any other argument is parsed. |
+| **#3** | Every change applies to a whole fleet. Reads may be limited to one node. |
+| **#4** | Settings go to nodes as **complete snapshots**, ordered by a per-session sequence; the node takes its session's first snapshot whatever its revision, and ignores lower sequence numbers and older sessions. The hub always sends a snapshot after a join, even an empty one. Each fleet has revisions, saved durably before a change is confirmed. A node compares whole settings, not ids; ids are random and never reused. |
+| **#6** | The hub sends the **time left**, not an expiry time; the node counts it down on a monotonic clock. |
+| **#7** | Fleet settings are `for` or `sticky`, never `session`. |
+| **#8** | The hub is the **single source of truth**: whatever state it has loaded, nodes follow. "No settings" (empty, loaded) and "unavailable" (missing or unreadable file) differ: an unavailable fleet gets no snapshot and refuses changes. Each state file has a checksum. Only one hub may use a set of stored state (a lock). |
+| **#9** | If one setting fails, the node applies the rest and reports **partly applied** with a coded reason; with no logging context yet, **waiting**. |
+| **#10** | What managed nodes can do in this release: see Scope. Rules report `rules-unsupported` on Logback (#440). |
+| **#13** | No emergency local access. Restore the hub, or restart the node without `--hub`. |
+| **#14** | Pins and the token file are separate options, not in the URL. The fleet name is in the URL. |
+| **Q3** | Clients connect only after the application's logging is ready, and their own errors go to stderr, never through the logging they control, and only when their state changes. Check for `java.net.http` before loading client code. |
+| **Q7.1–Q7.3** | Hosts: a Linux VM, or an AKS StatefulSet with one replica, an Azure Disk (`ReadWriteOncePod` where supported) and `Retain`. TLS ends at the hub itself. Back up the private key and give nodes a spare key's pin from the start. |
+| **Q7.4** | Refuse known network file systems for storage. |
+| **Q7.5** | Regularly check ownership and make a small durable write (overwrite one file in place); stop answering nodes if that fails or is too slow. |
+| **Q7.6, Q7.10** | Start in **maintenance** (answer no nodes, allow local repair) when storage isn't set up, the fleet list is missing or doesn't match the files, or when asked. Never set up storage by itself. Leave maintenance by itself only if the problem goes away without a repair. On AKS, live but not ready. |
+| **Q7.7** | Operators reach the hub host, not the nodes; on AKS the hub has its own namespace and access rules. |
+| **Q7.8** | Ship a Java program with a `systemd` unit, a Dockerfile and AKS manifests as examples. No published image yet. |
+| **Q7.9** | If a save might have happened, report the change as **not confirmed** and restart the hub. |
+| **Q8** | Borrow OpAMP's shape (an id per agent process, capabilities, status with sequence numbers, config hash, effective vs offered, heartbeats, backoff with jitter, goodbye, size limits); add a request id, a deadline and the fleet id to every message. No package delivery, no restart command, no server-sent connection settings. |
+| **Q9** | One client for the agent and the Quarkus extension, in a module of its own that neither `core` nor the extension's runtime depends on beyond shading. The token never becomes a system property. The extension stops the client first, before withdrawing the surface. In Quarkus dev and test mode the client is off unless turned on for that mode. |
+
+## Behaviour
+
+### Starting a managed node
+
+On the agent (names per C1):
+
+```sh
+java '-javaagent:logaperture-agent.jar=--hub=https://10.1.0.4/?fleet=KeywordService,--hub-pin=sha256/<base64>,--hub-pin=sha256/<spare>,--hub-token-file=/run/secrets/logaperture-join' -jar app.jar
+```
+
+- `--hub=<https URL>?fleet=<name>`: the hub's address and the fleet. `https` only.
+- `--hub-pin=sha256/<base64>`: a pinned key. Repeat for a spare (Q7.2). At least one is required.
+- `--hub-token-file=<path>`, or `--hub-token-env=<VARIABLE>` (C6): where the join token is read at each
+  connection attempt.
+- Quarkus: the same settings as `quarkus.logaperture.hub.url`, `.pins`, `.token-file`, `.token-env`, and
+  `.dev-and-test` (Q9's opt-in). Any `quarkus.logaperture.hub.*` setting except `dev-and-test` makes the
+  node managed (#12).
+
+A managed node's name is its #260 instance name, or, where there is none, the host name (C9). Its
+**node id** is random for each engine start (C9).
+
+### The connection
+
+- **Transport (C2):** HTTPS long-poll with `java.net.http`. Each poll is held at most 25 s by the hub
+  (configurable, Q3); the node opens its next poll before running what it received, so commands wait at
+  most one network round trip.
+- **Messages (C3):** JSON, UTF-8, with a fixed list of message types and operations, size limits on
+  both sides (C11), and the fleet id, node id, session id and protocol version in every message. A
+  command carries a request id, a deadline (counted from receipt on the node, Q4) and a reserved
+  `signature` field (S2).
+- **Join:** the node sends its fleet, node id, instance name, versions, backend, container and
+  capabilities, with the join token. The hub answers with a session id, a session secret that later
+  requests in that session must carry (spike question 5), its capabilities, and the fleet's snapshot.
+- **Heartbeats:** every poll is one. The hub drops a node after three missed polls (about 90 s, C10) and
+  closes its session. The node treats a poll that gets no answer within its own limit as a lost
+  connection and reconnects with backoff and jitter (250 ms doubling to 30 s; a refused token or key
+  waits longer but never stops, Q6).
+- **Goodbye:** on a clean stop the node sends a goodbye with a 500 ms limit, so a planned stop and a
+  lost node look different (Q8, C9).
+- **Status:** after each snapshot, the node reports the snapshot's session sequence, its revision, and
+  per setting `applied`, `failed` (with a code), `waiting` or `unsupported`, plus its effective levels
+  for the named loggers (Q8's effective vs offered). A failed setting is retried at the agent's next
+  30-second sweep (C22).
+
+### Settings on a managed node
+
+- Every override on a managed node is a fleet setting, held in the engine's existing override slot, with
+  `source=hub` (names per C1) instead of `jmx`.
+- The engine gains an expiry that counts time left on `System.nanoTime` (#6), and uses the hub's rule
+  ids as its own (spike, "Other findings").
+- Applying a snapshot replaces the node's fleet settings: missing settings are removed, unchanged ones
+  left alone (whole-setting comparison, #4), new ones added.
+- The node's state store is `StateStore.noOp()` from the start (S6.2, #15).
+
+### `logctl` on the hub host
+
+`logctl` attaches to the hub locally, as it attaches to an agent today (§9.8), and finds it by the same
+discovery. The hub registers its own MBean, `org.logaperture:type=Fleets` (C5), not `LevelControl`, so
+an older `logctl` doesn't mistake it for an agent.
+
+```sh
+logctl list fleets
+logctl --fleet KeywordService status
+logctl --fleet KeywordService set logger com.acme DEBUG for 30m --reason "incident 4412"
+logctl --fleet KeywordService add rule drop com.acme.noisy --message-contains "retrying" for 2h
+logctl --fleet KeywordService reset logger com.acme
+logctl --fleet KeywordService doctor --node orders-7d9f-x2lqp
+```
+
+- **`--fleet <name>`** is required for every command except `list fleets` and the administration
+  commands (#17). On a terminal, `logctl` lists the fleets and asks; with `--json` or `--yes`, leaving
+  it out is exit 2. An unknown name is exit 2 and suggests similar ones.
+- **`--node <name or id>`** limits a read to one node (#3). It is refused for a change. A name shared by
+  two nodes is ambiguous (exit 2), listing their ids.
+- **Changes** are saved as the fleet's next revision, then `logctl` waits for the connected nodes to
+  report, up to `--wait <duration>` (default 10 s, C6), and prints one row per node:
+
+  ```
+  Fleet KeywordService, revision 42 (saved).
+  NODE                      STATE        DETAIL
+  keyword-5f8c9-2kq4z       applied
+  keyword-5f8c9-8wn1d       applied
+  keyword-5f8c9-x7p3m       partly       rule r-8f2a: rules-unsupported (Logback, #440)
+  keyword-5f8c9-zz91a       out of date  disconnected 4m ago
+  3 of 4 connected nodes applied it. 1 node disconnected.
+  ```
+
+- **Reads** run on every connected node, or `--node`, and print one section per node, like `--target`
+  (#429 E2, the shared result shape of E13).
+- **`--json`** gives one document per command: for a change, the fleet, revision and a row per node; for
+  a read, the same `instances` array as `--target`, under `fleet` instead of `target` (C7).
+- **Exit codes (C7):** `0` when the change was saved and every connected node applied it (or the read
+  succeeded on every node); `8` when some nodes didn't; `9` when the fleet is unavailable or the hub is
+  in maintenance (nothing changed); `10` (new) when the hub may have saved the change but couldn't
+  confirm it (Q7.9).
+- A command not available on managed nodes (#10) is refused before it is sent: exit 2, naming what is
+  available.
+
+### Administration (C8)
+
+Through `logctl` on the hub host, against the same local attach:
+
+| Command | What it does |
+|---|---|
+| `logctl hub status` | Serving or maintenance and why; storage path, device and file system; lock; fleets and node counts; join tokens accepted; free space |
+| `logctl hub setup [--yes]` | Set up empty storage, after showing the disk, file system and a warning (Q7.6); refused once serving |
+| `logctl hub serve` | Leave maintenance after a setup or repair, or when maintenance was asked for |
+| `logctl hub backup --out <file>` | Write every fleet's state and the fleet list as one file, consistently |
+| `logctl hub compare <file>` | Show how a backup differs from the loaded state |
+| `logctl hub restore <file> [--fleet <name>] [--yes]` | Show what would change, then make it the next revision; keep a copy of a damaged file first (spike, second run) |
+| `logctl hub rebuild-list [--missing <fleet>…] [--yes]` | Rebuild the fleet list from the state files; name fleets whose files are lost, which become unavailable |
+| `logctl hub start-empty --fleet <name> [--yes]` | Make an unavailable fleet empty: nodes remove their settings |
+| `logctl hub delete-fleet <name> [--yes]` | Delete a fleet with no nodes connected |
+
+Starting the hub itself (C4):
+
+```sh
+bin/logaperture-hub --config /etc/logaperture-hub/hub.conf [--maintenance]
+```
+
+The config file names the listen address and port, the TLS key and certificate, the token file, the
+storage folder (a folder on the mounted disk, not the mount point), and the timing and limit settings
+(C10, C11). The hub needs a JDK where `logctl` runs (Q7.7). It sets `sun.net.httpserver.nodelay=true`
+before the server classes load (Q4).
+
+### Audit (C17)
+
+- On the **Hub**: one append-only audit file per fleet in its storage, and a line on stdout, for every
+  change, restore, empty start and deletion: time, fleet, revision, request id, operator, reason.
+- On each **node**: the usual audit line, with `source=hub`, `fleet=<name>`, `revision=<n>`,
+  `request=<id>` and `operator=<claimed>`. `principal` stays the JVM's account.
+- The **operator** is a claim by the trusted hub (spike question 4): `SUDO_USER` when `logctl` was run
+  through `sudo -u`, else `logctl`'s own `user.name`. On AKS through `kubectl exec` it is the container's
+  account, so the guide says to put a name in `--reason` there.
+
+### When things go wrong
+
+| Situation | Node | `logctl` |
+|---|---|---|
+| Hub unreachable | Keeps its settings (#5); retries; one stderr line when its state changes | Can't connect, or shows nodes `out of date` |
+| Hub in maintenance | As unreachable | `logctl hub status` says why; changes exit 9 |
+| Fleet unavailable (#8) | Keeps its settings; a new node starts at its baseline | Changes exit 9 |
+| Bad `--hub` settings (#12) | Managed, refuses `logctl`, logs normally, states the problem once | Node never appears; `list fleets` doesn't show it |
+| Wrong pin | Refuses the server before sending the token | Node never appears |
+| Wrong or revoked token | Refused (401), retries slowly | Node never appears; the hub log names the refusal |
+| Node can't apply a setting (#9) | Applies the rest | `partly`, with the code |
+| Restart during an outage | Baseline until it connects | Node shows as new when it joins |
+
+### `doctor` on a managed node
+
+New checks, run through the hub: `hub.connection` (connected, since when, last snapshot), `hub.settings`
+(any setting not applied), `hub.http-client-log` (`jdk.httpclient.HttpClient.log` is set, so the
+client's traffic appears in the application's logging, Q6), and `hub.routes` (the agent and the
+extension both present, with hub settings only on the extension: unmanaged, #12).
+
+### Exec fan-out on managed nodes
+
+`--target` runs `logctl` on each instance, which a managed node refuses (#13). It shows those instances
+as failed with exit 6 and the refusal's message, which names the fleet and hub. No change to #429.
+
+## Decisions
+
+All agreed on 2026-12-04: C1 and C19 first, then the rest as recommended. The last column is what was agreed.
+
+| # | Decision | Options | Agreed |
+|---|---|---|---|
+| C1 | **The name. AGREED (2026-12-04): Hub.** It appears in options, properties, commands, the program, the module, the protocol and the guide, and is hard to change later. | (a) **Hub**: "LogAperture Hub", `--hub=`, `quarkus.logaperture.hub.*`, `logctl hub …`, `bin/logaperture-hub`, `source=hub`. (b) **Fleet service**: `--fleet-service=`, `logctl fleet-service …`. (c) **Control server**: `--control-server=`. (d) Keep **State Configuration Service** / `--scs`. | **(a) Hub.** Short to type and say, reads well in every place it appears (`--hub=https://…`, `logctl hub status`), and says what it is: where the nodes connect. "Fleet" stays the word for a group of nodes. (d) is accurate but an acronym users must learn. |
+| C2 | **Transport.** | (a) HTTPS long-poll only, WebSocket later if the Azure checks need it. (b) WebSocket only. (c) Both from the start. | **(a).** The hub stays on the JDK's `jdk.httpserver` with no dependency, a revoked token takes effect at the next request, and each request finishes inside platform idle limits (spike Q3). Messages are independent of the transport, so WebSocket can be added. |
+| C3 | **Message encoding.** | (a) JSON, with a small strict reader and writer in the shared protocol module (depth, size and number limits; no reflection; only the fixed message types). (b) A line-based key/value format. (c) Protobuf with a hand-written codec. | **(a).** Readable in logs and tests, enough for the open types the MXBean uses, and no dependency (§9.10). `logctl` already writes JSON; the reader is new code to fuzz in tests. (b) gets awkward for lists of rules. (c) costs an encoder for no interoperability (Q8). |
+| C4 | **Modules and packaging.** | (a) Three new modules: `logaperture-hub-protocol` (messages, JSON, no dependencies), `logaperture-hub-client` (the node side; used by `logaperture-startup`, shaded into the agent and the extension), `logaperture-hub` (the server program, `jdk.httpserver`). The release zip gains `bin/logaperture-hub`, `lib/logaperture-hub.jar` and `examples/hub/` (systemd unit, Dockerfile, AKS manifests). The hub jar is published to Maven Central like the others. (b) One module for client and server. | **(a).** Keeps server code out of every application JVM (Q9, §9.11's absence beats configuration), and the client out of `core` so an embedder gets no network code. Names follow C1. *Launcher name confirmed 2026-12-04:* `bin/logaperture-hub`, not `logctl-hub`. "ctl" names the client, and `logctl-hub` would be one hyphen from the `logctl hub …` admin commands. The rest of C4 is open. |
+| C5 | **How `logctl` reaches fleets.** | (a) The hub registers a new MXBean, `org.logaperture:type=Fleets`, with fleet-scoped operations that return a row per node; `logctl` detects it in discovery and uses it when `--fleet` or a `hub` command is given. (b) The hub impersonates `LevelControl` for one selected node, as the prototype did. | **(a).** Changes are for the whole fleet (#3), so the results are rows, and the selector travels with each call (spike question 4: shared selection isn't safe with several operators). A typed error code in each row keeps `logctl`'s exit codes right, which (b) lost for policy refusals. |
+| C6 | **Defaults that `logctl` and nodes need.** | `--wait` default 10 s after a change; `--hub-token-env` alongside `--hub-token-file` for App Service (whose settings arrive as environment variables). | **As listed.** 10 s covers one poll round trip on every connected node with room to spare. App Service has no secrets file mount for a token without extra setup, so the variable is needed there; the guide prefers the file elsewhere. |
+| C7 | **Results and exit codes.** | (a) Per-node rows; `--json` shares #429's document shape under `fleet`; exit `0` all applied, `8` some didn't, `9` fleet unavailable or maintenance, **new `10`** not confirmed (Q7.9). (b) Exit 0 once saved, whatever the nodes did. | **(a).** "Saved but 1 of 13 nodes failed" is what a script needs to see. A change is still saved when exit is 8; the message says so. `10` is the case the operator must check by hand. |
+| C8 | **Where administration lives.** | (a) `logctl hub …` subcommands over the same local attach; the hub process runs in maintenance, so there is always something to attach to (Q7.6). (b) The hub program's own command line, run while it's stopped. | **(a).** One tool and one access path, the same OS-level authorization (§9.8), and repairs work on AKS through `kubectl exec` without scaling to zero. Only starting the hub uses its own launcher. |
+| C9 | **Node identity across restarts and reloads.** | (a) A new random id for each engine start (a Quarkus reload is a new node); goodbye on stop: the extension's stop step, and a shutdown hook on the agent, both with a 500 ms limit. The display name is the #260 instance name, else the host name. (b) Keep the id across reloads. | **(a).** The prototype showed (a) working on six reloads; the goodbye keeps the old node from lingering. The agent's hook only sends the goodbye and never logs. A missing #260 name was `null` in the prototype, so the host name is the fallback. |
+| C10 | **Timings** (all configurable on the hub; poll hold and backoff cap on nodes). | Poll hold 25 s; a node dropped after 3 missed polls; client backoff 250 ms doubling to 30 s with jitter; storage check every 5 s with a 15 s limit (Q7.5); maintenance recheck every 5 s (Q7.10). | **As listed.** 25 s stays under the 4-minute Azure load-balancer idle limit with a wide margin (Q3). On the Azure VM, `fsync` had a p99 of 32 ms and a slowest of 35 ms (A8), so 15 s won't trip on a slow disk while still bounding how long a detached hub answers. |
+| C11 | **Limits.** | Fleets per hub, nodes per fleet and per hub, message size, settings per fleet. All configurable. | **100 fleets, 1,000 nodes per fleet, 5,000 per hub, 1 MiB per message, 1,000 settings per fleet.** Generous for the target fleets (13 instances in the first ASE), small enough that a bad deployment script can't exhaust the hub. Each is a setting. A refused join says which limit. |
+| C12 | **Which nodes can be managed in 1.1.0.** | (a) Plain JVM (`java.util.logging`, Logback, Log4j 2) and Quarkus JVM mode, agent or extension; WildFly refuses `--hub` with a clear message and runs unmanaged. (b) Everything the agent supports, WildFly untested. | **(a).** These are the AKS and ASE targets, and what the prototype ran. WildFly's multi-context broadcast and its handler names need their own look. Refusing is safer than an untested managed mode; it can be added on request. |
+| C13 | **Message text (S3).** | (a) Nothing that carries message text crosses in 1.1.0: `top` without message samples, storms not available (#10). The capability comes with the first command that needs it. (b) Add the capability now, off by default. | **(a).** No 1.1.0 command needs text, and an unused capability is a setting to get wrong. |
+| C14 | **A wrong but valid disk (Q7.10).** | (a) Later. (b) Now: setup writes a storage id, and the config file names the expected one. | **(a).** Not prototyped, and the guide's setup steps (state in a folder on the disk, not the mount point) catch the common case of a missing disk. Filed as [#449](https://github.com/ddeuchert/logaperture/issues/449). |
+| C15 | **Several hubs on one host.** | (a) Discovery lists each hub with its configured name; `logctl --hub <name>` picks one for scripts; on a terminal `logctl` asks. (b) `--pid` only. | **(a).** A PID changes at every restart (#18, "For the spec"). |
+| C16 | **Protocol versions.** | (a) A protocol version in every message plus capabilities in the join (Q8). Within a major, any node and hub versions work together: each uses only what both declare. A node with a newer major is refused at join with a message naming both versions. (b) Require the same release. | **(a).** Matches §11.1's additive rule and lets a fleet be upgraded node by node. |
+| C17 | **Operator identity.** | (a) A claimed operator from `logctl` (`SUDO_USER`, else `user.name`), recorded on the hub and on each node as `operator=`; the engine gains a per-call identity (Q9). (b) Nothing beyond `--reason`. | **(a).** Better than recording the hub's account on every change (spike question 4). It is a claim, documented as such: anyone who can attach can claim any name. A verified identity comes with per-fleet permissions (#18). |
+| C18 | **§9.9's wording.** The parent spec says "the agent never transmits anything. No outbound network connections, ever." | (a) Amend: the agent never listens; it connects out **only** when the operator configures a hub, to that one address, verified by a pinned key, carrying logger names, levels, counts and diagnostics but no message text unless a capability is granted (S1, S3). The capture-bundle rules stay. (b) Leave §9.9 and treat the client as a separate product. | **(a).** The claim must stay verifiable by inspection, so it is restated precisely rather than dropped. The amendment lands with the code (CONTRIBUTING). |
+| C19 | **The 1.1.0 dates. AGREED (2026-12-04): (a), dates moved in §17.1.** 1.1.0-beta.1 (feature freeze) was early January 2027 and 1.1.0 late January. This feature is the largest since 1.0. | (a) Move them: beta.1 when the hub is feature complete (estimated mid-February 2027), 1.1.0 about a month later. (b) Keep the dates and ship the hub as a preview in 1.1.0, finished in 1.1.x. (c) Keep the dates and cut scope to levels only. | **(a).** A preview of the component that holds the only copy of a fleet's settings is a hard thing to support. (c) drops rules, which leaves a log flood with no answer (#10). The estimate is refined after slice 1. |
+| C20 | **Slices.** | See "Slices". | **As listed.** Each slice lands on `develop` behind nothing user-visible until slice 3, so 1.1.0 pre-releases can go out meanwhile. |
+
+## Slices
+
+The issue stays at **In progress** until the last slice's review (multi-slice rule).
+
+1. **Protocol and the hub's storage.** The protocol module (JSON reader and writer, limits, names),
+   the hub program with its config file, TLS, the lock, Q7.4–Q7.6, Q7.9, Q7.10, the fleet list and state
+   files with checksums, the `Fleets` MXBean's administration operations, and `logctl hub status`,
+   `setup`, `serve`. No nodes yet.
+2. **Managed nodes.** The node messages and the client module; `--hub` parsed first; managed mode (no platform MBean, no
+   markers but its own, `noOp` store, `logctl` and `attach` refused); join, poll, heartbeat, backoff,
+   goodbye; the engine's monotonic expiry, hub rule ids and per-call identity; applying snapshots and
+   reporting status.
+3. **Fleet changes from `logctl`.** `--fleet`, `list fleets`, set and reset logger levels, `drop` and
+   `trim` rules, `alter rule`, results and exit codes, audit on both sides, similar-name warnings.
+4. **Reads.** `status`, `list`, `doctor` (with the `hub.*` checks), `top`, `env`, per node and per fleet.
+5. **Quarkus.** The extension's settings, the client's start and stop, dev and test mode.
+6. **Backup and repair, examples, guide.** `backup`, `compare`, `restore`, `rebuild-list`,
+   `start-empty`, `delete-fleet`; the `systemd` unit, Dockerfile and AKS manifests; the guide section.
+7. **On Azure.** The checks below, then the guide's captured examples.
+
+### Slice 1, as built (2026-12-05)
+
+What slice 1 settled that the sections above leave open. Nothing here changes an agreed decision.
+
+- **Modules.** `logaperture-hub-protocol` holds the JSON reader and writer (`org.logaperture.hub.protocol`),
+  the name rules, and the control interface `logctl` uses (`org.logaperture.hub.control`:
+  `HubControlMXBean`, its data types and `HubRefusedException`, whose code picks `logctl`'s exit code).
+  The node messages join it in slice 2. `logaperture-hub` is the program; its build refuses a dependency
+  on the agent, the engine, `startup` or `logctl`. Neither is published yet (slice 6).
+- **JSON (C3).** Only whole numbers that fit a `long`; duplicate keys, unpaired surrogates and text
+  after the value are refused. Limits: 1 MiB of text, 32 levels, 64 KiB per string, 100,000 values. The
+  writer has no whitespace and keeps map order, so the same value always gives the same text.
+- **Names (#16, C15).** 1 to 64 ASCII letters, digits, `.`, `_` and `-`, starting with a letter or digit;
+  compared and stored in lower case (`Locale.ROOT`).
+- **Config file.** A properties file: `name` (default `hub`), `listen` (default `0.0.0.0:8443`),
+  `tls.keystore` (PKCS#12 with exactly one key), `tls.keystore.password-file`, `storage`,
+  `storage.check.every` (5 s), `storage.check.limit` (15 s, at least twice `every`) and
+  `maintenance.recheck.every` (5 s). Relative paths are resolved against the file's folder. An unknown
+  key is an error, and every problem is reported at once.
+- **The process.** `logaperture-hub --config <file> [--maintenance]`. Exit 2 when it must not run (bad
+  config, keystore or address; the storage locked by another hub or on a network file system); exit 3
+  when it stopped answering nodes to be restarted (Q7.5, Q7.9). It logs one line per event on stdout,
+  including its key pin at start.
+- **Health checks (Q7.6).** On the HTTPS listener: `/live` is 200 while the process runs, `/ready` only
+  while serving.
+- **Storage layout.** In the `storage` folder: `hub-storage.json` (written last by setup), `fleets.json`
+  (the list, with display names), `fleets/<name in lower case>.json`, `hub.lock` and `owner`. Every
+  JSON file carries `"checksum":"sha256:<hex>"` over its other members as the writer writes them.
+  Saves write a temporary file, sync, rename, then sync the folder; a failure at the rename or after is
+  "may have happened" (Q7.9).
+- **Network file systems (Q7.4).** Refused: `cifs`, `smb`, `smb2`, `smb3`, `smbfs`, `nfs`, `nfs4`, `9p`,
+  `afs`, `ceph`, `glusterfs`, `lustre`, `gpfs`, `beegfs`, `davfs`, `ocfs2`, `gfs2`, and the FUSE
+  `sshfs`, `s3fs`, `blobfuse`, `blobfuse2`, `glusterfs` and `davfs`. Any other type, including other
+  FUSE file systems, is allowed.
+- **Maintenance reasons**, as `status` codes: `storage-missing`, `storage-failed`, `not-set-up`,
+  `storage-damaged`, `list-missing`, `list-damaged`, `unlisted-file`, plus `requested` and `repaired`
+  while waiting for `serve`. A fleet whose file is missing or damaged is unavailable without stopping
+  the others (#8).
+- **Setup** needs the folder to exist and to be empty apart from the lock and owner files and an empty
+  list (left by a setup that stopped before its marker). It shows the device, file system and free
+  space, and warns before it asks.
+- **Storage checks (Q7.5)** rewrite a 64-byte `owner` record in place, checking the id first; a
+  watchdog on another thread stops the hub when no check has succeeded within the limit, counted from
+  the start of the last good one. The lock is taken again only when the folder itself has changed (its
+  file key: device and inode on Linux).
+- **Hung storage outside the checks.** Every storage call the hub makes in maintenance, or for a
+  `logctl hub` command, runs on its own thread and gets at most `storage.check.limit`; past it the
+  hub exits 3, so neither `logctl` nor the platform waits on it. A save that runs out of time is
+  reported as not confirmed. After a storage failure the hub leaves its lock for the process exit to
+  release, and forces the exit if shutdown is still stuck 10 s later. A hub that is stopping refuses
+  every command.
+- **Never creating the folder.** Saves create `fleets/` when it is missing, but never the storage
+  folder itself.
+- **`logctl hub`.** `logctl hub status|setup|serve [--hub <name>] [--pid <n>] [--json] [--yes]`. Hubs are
+  found by `logaperture.hub.version` and `logaperture.hub.name`, which the hub sets; agent discovery
+  doesn't list them. Exit codes: 9 in maintenance or when the hub can't do it now, 2 for a request that
+  doesn't apply (setup on a serving hub), 10 when a save may have happened or the connection was lost
+  during setup.
+
+## Testing
+
+- **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);
+  every message type round trip; snapshot application (add, remove, unchanged, whole-setting
+  comparison, sequence and session ordering, late and repeated snapshots); expiry on the monotonic
+  clock; #12's bad settings; fleet names (case, characters, length, path traversal); limits.
+- **The hub, on one machine:** everything the spike's prototype ran, rerun against the real code:
+  storage (lock, network file systems refused, full disk, detached and frozen storage with `fuse2fs`,
+  maintenance and its exits, Q7.9's not-confirmed save), fleets (on demand, similar names, deletion,
+  unavailable, restore, empty start, rebuild-list), tokens (wrong, rotated, revoked, two at once),
+  pins (wrong, rotated, spare).
+- **Integration:** real agents (JUL, Logback, Log4j 2) and Quarkus (agent and extension, dev, test and
+  production mode, reloads) against a real hub: join, changes, expiry, reconnect, hub restart, node
+  restart during an outage, `logctl` refused on managed nodes, `--target` refusal, the audit lines.
+  Levels checked in what each application logged, as in the spike.
+- **Kubernetes, locally:** a `kind` cluster with the hub as a StatefulSet and a Deployment of managed
+  nodes, from the AKS example manifests.
+- **On Azure, before 1.1.0 ships** (from the spike; tracked with #444): A1–A3 and questions 1–3 from an
+  App Service Environment and from AKS (outbound HTTPS, the hub's own key seen through the network, 30
+  minutes of polling with quiet periods and Always On both ways); A4–A7 and A11–A12 on AKS; A8 is done
+  on the VM (2026-12-02); A9 and A10 by review.
+
+## Not settled by this spec
+
+- Everything in the spike's "Not established" list not covered by the tests above, notably real
+  proxies and idle timeouts, fleets larger than a few nodes, and several operators at once.
+- WebSocket (C2), message text (C13), per-fleet permissions and verified identity (#18, C17), a locked
+  fleet list (#16), client certificates (S2.1), signed commands (S2), moving a fleet between hubs (#18),
+  a wrong-disk check (C14, #449), managed WildFly nodes (C12).

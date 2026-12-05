@@ -59,6 +59,7 @@ On a terminal, `list`, `set`, `reset`, `add rule` and `alter rule` ask for anyth
 | [`storms`](#storms) | Detect log storms, and switch detection on and off. |
 | [`attach`](#attach) | Load the agent into a JVM that is already running. |
 | [`target`](#target) | Run a command on every instance of a cluster. |
+| [`hub`](#hub) | Look after the LogAperture Hub on this host. |
 | [`env`](#env) | Print facts for a bug report. |
 | [`export vendor-defaults`](#export-vendor-defaults) | Write a vendor defaults file from the current settings. |
 
@@ -583,6 +584,40 @@ A command that changes something lists the instances and asks first. Without a t
 
 `--remote-logctl <path>`
 :   Where `logctl` is on each instance, instead of the usual places above.
+
+## hub {#hub}
+
+Look after the LogAperture Hub on this host.
+
+```text
+logctl hub status|setup|serve [--hub <name>]
+```
+
+Run on the hub's host, as the hub's account (for example with `sudo -u`), or with `kubectl exec` in the hub's pod. `logctl` finds the hub as it finds a JVM; with several hubs on one host, name one with `--hub <name>`, its `name` in the hub's config file.
+
+`status` shows whether the hub is serving or in maintenance and why, its storage, its key pin for the nodes' options, and its fleets.
+
+`setup` sets up empty storage for a new hub. It shows the disk first and asks; without a terminal, or with `--json`, it needs `--yes`. It is refused once the storage is set up or the folder isn't empty, and never creates the folder.
+
+`serve` starts answering nodes after a setup or repair, or after starting the hub with `--maintenance`. A hub whose storage problem goes away by itself, such as a disk mounted again, serves without it.
+
+Exit codes: 9 when the hub is in maintenance or can't do it now, 10 when a save may have happened but couldn't be confirmed (check with `status`).
+
+**Options**
+
+`--hub <name>`
+:   The hub to use, when several run on this host.
+
+`--yes`
+:   Set up without asking.
+
+**Examples**
+
+```sh
+logctl hub status
+logctl hub setup
+logctl hub serve --hub prod-hub
+```
 
 ## env {#env}
 

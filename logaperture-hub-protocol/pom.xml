@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ - Copyright 2026 David Deuchert
+ -
+ - Licensed under the Apache License, Version 2.0 (the "License");
+ - you may not use this file except in compliance with the License.
+ - You may obtain a copy of the License at
+ -
+ -     http://www.apache.org/licenses/LICENSE-2.0
+ -
+ - Unless required by applicable law or agreed to in writing, software
+ - distributed under the License is distributed on an "AS IS" BASIS,
+ - WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ - See the License for the specific language governing permissions and
+ - limitations under the License.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.logaperture</groupId>
+    <artifactId>logaperture-parent</artifactId>
+    <version>1.1.0-alpha.2-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>logaperture-hub-protocol</artifactId>
+
+  <description>
+    What LogAperture Hub shares with its clients (doc/specs/hub.md C4): a strict JSON reader and
+    writer with limits, the rules for fleet and hub names, and the hub's control interface that
+    logctl attaches to. JDK only, no dependencies -- not even on core, so the hub program and
+    the node-side client can both use it without pulling in the engine.
+  </description>
+
+  <properties>
+    <!-- Built into the hub, the agent and logctl, never published on its own (doc/specs/maven-central-publishing.md). -->
+    <maven.deploy.skip>true</maven.deploy.skip>
+  </properties>
+</project>

@@ -372,6 +372,25 @@ final class HelpTopics {
                     // No examples: each would be another command's (status, set logger), and lead back to its topic.
                     // The guide's how-to page has them.
                     List.of()),
+            new HelpTopic("hub", "Look after the LogAperture Hub on this host.",
+                    List.of("logctl hub status|setup|serve [--hub <name>]"),
+                    List.of("Run on the hub's host, as the hub's account (for example with `sudo -u`), or with "
+                                    + "`kubectl exec` in the hub's pod. `logctl` finds the hub as it finds a JVM; "
+                                    + "with several hubs on one host, name one with `--hub <name>`, its `name` in "
+                                    + "the hub's config file.",
+                            "`status` shows whether the hub is serving or in maintenance and why, its storage, "
+                                    + "its key pin for the nodes' options, and its fleets.",
+                            "`setup` sets up empty storage for a new hub. It shows the disk first and asks; "
+                                    + "without a terminal, or with `--json`, it needs `--yes`. It is refused once the "
+                                    + "storage is set up or the folder isn't empty, and never creates the folder.",
+                            "`serve` starts answering nodes after a setup or repair, or after starting the hub "
+                                    + "with `--maintenance`. A hub whose storage problem goes away by itself, such "
+                                    + "as a disk mounted again, serves without it.",
+                            "Exit codes: 9 when the hub is in maintenance or can't do it now, 10 when a save "
+                                    + "may have happened but couldn't be confirmed (check with `status`)."),
+                    List.of(new Option("--hub <name>", "The hub to use, when several run on this host."),
+                            new Option("--yes", "Set up without asking.")),
+                    List.of("logctl hub status", "logctl hub setup", "logctl hub serve --hub prod-hub")),
             new HelpTopic("env", "Print facts for a bug report.",
                     List.of("logctl env"),
                     List.of("Prints one block to paste into a bug report: agent and `logctl` versions, Java, the "
