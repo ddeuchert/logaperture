@@ -601,22 +601,49 @@ Kubernetes pod:
 
 A command run with `--target` ([Run a command on several instances](../how-to/several-instances.md))
 prints one document for all the instances. Each instance's `result` is exactly what that instance's
-`logctl ... --json` printed, as described on this page, embedded unchanged. Shortened, for
-`list loggers --json`:
+`logctl ... --json` printed, as described on this page, embedded unchanged. Captured on a local
+Kubernetes cluster:
+
+```sh
+logctl list loggers org.acme --target k8s:shop/deploy/orders --instance orders-7568fbc66b-gpntz --json
+```
 
 ```json
 {
   "target": "k8s:shop/deploy/orders",
   "instances": [
-    { "instance": "orders-7d9f6c5b8-4kq2n", "exitCode": 0, "result": { "loggers": [ … ] }, "error": null },
-    { "instance": "orders-7d9f6c5b8-9wz7d", "exitCode": 5, "result": null,
-      "error": "couldn't attach to the JVM: run it as the user running the JVM." }
+    {
+      "instance": "orders-7568fbc66b-gpntz",
+      "exitCode": 0,
+      "result": {
+        "loggers": [
+          {
+            "name": "org.acme.orders",
+            "configuredLevel": null,
+            "effectiveLevel": "DEBUG",
+            "overrideActive": true,
+            "overrideSource": "jmx",
+            "overrideReason": "incident 4412 (via logctl --target, by kubernetes-admin)",
+            "tier": "FOR",
+            "expiresAt": "2026-12-05T05:07:33.289449476Z",
+            "vendorDefaultLevel": null,
+            "resetToNative": false,
+            "recipe": null,
+            "forcedBy": null
+          }
+        ]
+      },
+      "error": null
+    }
   ],
-  "skipped": [ { "instance": "orders-7d9f6c5b8-x2lqp", "reason": "Pending" } ],
+  "skipped": [],
   "succeeded": 1,
-  "failed": 1
+  "failed": 0
 }
 ```
+
+A failed instance has `"result": null`, its exit code in `exitCode`, and its message in `error`. A pod
+that isn't `Running` is listed in `skipped`, with its phase as `reason` (for example `"Pending"`).
 
 - `instances` are in the order the platform lists them.
 - `exitCode` is the instance's own `logctl` exit code. It is `null` when the command never got that far

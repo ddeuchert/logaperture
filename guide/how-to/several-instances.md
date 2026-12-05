@@ -61,6 +61,31 @@ Name the workload as `k8s:[<namespace>/]<kind>/<name>`. The kind is `deployment`
 logctl status --target k8s:shop/deploy/orders
 ```
 
+```
+=== orders-7568fbc66b-2dzr6 ===
+Instance: orders-7568fbc66b-2dzr6 (Kubernetes pod)
+
+Storm detection: disabled
+
+No active overrides.
+
+=== orders-7568fbc66b-gpntz ===
+Instance: orders-7568fbc66b-gpntz (Kubernetes pod)
+
+Storm detection: disabled
+
+No active overrides.
+
+=== orders-7568fbc66b-nxz9g ===
+Instance: orders-7568fbc66b-nxz9g (Kubernetes pod)
+
+Storm detection: disabled
+
+No active overrides.
+
+3 of 3 instances done.
+```
+
 `logctl` asks `kubectl` for the workload's pods, runs `kubectl exec` into each one that is `Running`,
 and prints each pod's output under its name, then a summary line. Each pod needs `logctl` on its
 container's `PATH`: in the application's image (which keeps it at the agent's version), or in an
@@ -80,7 +105,24 @@ A workload that selects its pods with `matchExpressions` can't be followed yet. 
 A command that changes something lists the instances and asks first:
 
 ```sh
-logctl set logger org.acme DEBUG for 30m --reason "incident 4412" --target k8s:shop/deploy/orders
+logctl set logger org.acme.orders TRACE session --target k8s:shop/deploy/orders --instance orders-7568fbc66b-2dzr6,orders-7568fbc66b-gpntz
+```
+
+```
+Instances of k8s:shop/deploy/orders:
+  orders-7568fbc66b-2dzr6
+  orders-7568fbc66b-gpntz
+Run 'set logger org.acme.orders TRACE session' on 2 instances of orders? [y/N]
+> y
+=== orders-7568fbc66b-2dzr6 ===
+org.acme.orders → TRACE   (SESSION — until the JVM stops)
+handler console → AUTO, currently TRACE   (follows org.acme.orders)
+
+=== orders-7568fbc66b-gpntz ===
+org.acme.orders → TRACE   (SESSION — until the JVM stops)
+handler console → AUTO, currently TRACE   (follows org.acme.orders)
+
+2 of 2 instances done.
 ```
 
 Without a terminal, or with `--json`, it needs `--yes` instead. With `--yes`, a pattern target takes
@@ -88,9 +130,14 @@ every match on every instance, as it does on one JVM.
 
 The audit line on each instance names the user the JVM runs as, as it always does. On App Service
 that is `root`, since the remote shell runs as `root`. So that it also says who made the change,
-`--target` adds your own identity to the reason, for example
-`reason=incident 4412 (via logctl --target, by ops@example.com)`: the signed-in `az` account, or the
-Kubernetes user from `kubectl auth whoami`. It is left out when the platform doesn't say.
+`--target` adds your own identity to the reason: the signed-in `az` account, or the Kubernetes user
+from `kubectl auth whoami`. It is left out when the platform doesn't say. After
+`logctl set logger org.acme.orders DEBUG for 30m --reason "incident 4412" --target k8s:shop/deploy/orders --yes`,
+each pod's audit line reads:
+
+```
+[logaperture-audit] 2026-12-05T04:37:33.289449476Z action=MUTATION principal=root source=jmx logger=org.acme.orders previous=INFO new=DEBUG reason=incident 4412 (via logctl --target, by kubernetes-admin) instance=orders-7568fbc66b-gpntz
+```
 
 A new pod doesn't get a change made before it started. To keep a change across restarts on each
 instance, use `sticky`.
@@ -101,7 +148,15 @@ instance, use `sticky`.
 App Service instance id, or the pod name):
 
 ```sh
-logctl list loggers org.acme --target k8s:shop/deploy/orders --instance orders-7d9f6c5b8-4kq2n
+logctl list loggers org.acme --target k8s:shop/deploy/orders --instance orders-7568fbc66b-gpntz
+```
+
+```
+=== orders-7568fbc66b-gpntz ===
+LOGGER           CONFIGURED  EFFECTIVE  OVERRIDE
+org.acme.orders  —           DEBUG      FOR, reverts 05:07:33 (in 29m) — "incident 4412 (via logctl --target, by kubernetes-admin)"
+
+1 of 1 instance done.
 ```
 
 A name that isn't one of the target's instances is an error, and nothing runs.

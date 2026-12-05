@@ -259,6 +259,16 @@ overview still fits on a screen. The topic has no examples: each would be anothe
    operator is `az account show --query user.name`.
 3. **Checks on real platforms:** a local `kind` cluster, then the Azure test kit (O1, O6, E7's
    timings), and the guide's captured examples.
+   **Kubernetes, done 2026-12-04** on kind v0.33.0 (Kubernetes from kubectl v1.37.3), a Deployment of 3
+   pods (`eclipse-temurin:21-jdk`, a JUL app with the agent, the release unpacked in
+   `/opt/logaperture`): `status`, `set logger … for 30m --yes`, `list loggers --instance`, `--json`,
+   `reset loggers --yes`, the prompt on a real terminal (n and y), a change without `--yes` (exit 2), an
+   unknown `--instance` (exit 2), one pod whose `logctl` was broken (exit 7, the others done), a `Pending`
+   pod (skipped and named), Ctrl-C (every instance stopped, results printed, no `kubectl` left running),
+   and the audit line on each pod (`reason=incident 4412 (via logctl --target, by kubernetes-admin)`).
+   One command on 3 pods took about 1.7 s. Found: `bin/logctl` linked onto the `PATH` can't find its
+   jar ([#445](https://github.com/ddeuchert/logaperture/issues/445)); the image put `bin` on the `PATH`
+   instead. **App Service** waits on the Azure test kit.
 
 ## Decisions
 
