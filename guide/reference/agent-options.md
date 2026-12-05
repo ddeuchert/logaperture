@@ -118,7 +118,9 @@ supported configuration.
 `logaperture.version` is set by the agent itself once it is running; `logctl` uses it to find JVMs
 with the agent. `logaperture.delivery` says whether the agent or the
 [Quarkus extension](quarkus-extension-config.md) is running in this JVM. `logaperture.waiting` is set
-while `--wait-for-log-manager=on` is holding `logctl` back. Don't set any of them.
+while `--wait-for-log-manager=on` is holding `logctl` back. `logaperture.hub.version` and
+`logaperture.hub.name` are set by LogAperture Hub, not the agent, so that `logctl hub` can find it.
+Don't set any of them.
 
 On Quarkus with the LogAperture extension there is no `-javaagent` line: the same settings are
 `quarkus.logaperture.*` configuration properties. See

@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ - Copyright 2026 David Deuchert
+ -
+ - Licensed under the Apache License, Version 2.0 (the "License");
+ - you may not use this file except in compliance with the License.
+ - You may obtain a copy of the License at
+ -
+ -     http://www.apache.org/licenses/LICENSE-2.0
+ -
+ - Unless required by applicable law or agreed to in writing, software
+ - distributed under the License is distributed on an "AS IS" BASIS,
+ - WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ - See the License for the specific language governing permissions and
+ - limitations under the License.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.logaperture</groupId>
+    <artifactId>logaperture-parent</artifactId>
+    <version>1.1.0-alpha.2-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>logaperture-hub</artifactId>
+  <name>LogAperture Hub</name>
+
+  <description>
+    LogAperture Hub, the server that holds each fleet's logging settings and gives them to the
+    fleet's nodes (doc/specs/hub.md). A program of its own, run on a Linux VM or as an AKS
+    StatefulSet; it is never on an application's class path. It uses only the JDK
+    (jdk.httpserver for its HTTPS listener) and logaperture-hub-protocol, and must not depend on
+    the agent or the engine (enforced below): the hub holds settings, it doesn't apply them.
+  </description>
+
+  <properties>
+    <!-- Published with the release zip from slice 6 of doc/specs/hub.md; not yet. -->
+    <maven.deploy.skip>true</maven.deploy.skip>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.logaperture</groupId>
+      <artifactId>logaperture-hub-protocol</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>logaperture-hub</finalName>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>hub-stands-alone</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <excludes>
+                    <exclude>org.logaperture:logaperture-agent</exclude>
+                    <exclude>org.logaperture:logaperture-core</exclude>
+                    <exclude>org.logaperture:logaperture-startup</exclude>
+                    <exclude>org.logaperture:logaperture-cli</exclude>
+                  </excludes>
+                  <message>
+                    logaperture-hub must not depend on the agent, the engine or logctl
+                    (doc/specs/hub.md C4): it shares only logaperture-hub-protocol with them.
+                  </message>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+
+      <!-- Executable single jar: java -jar target/logaperture-hub.jar, with the config file option -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <configuration>
+              <transformers>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <manifestEntries>
+                    <Main-Class>org.logaperture.hub.HubMain</Main-Class>
+                    <Implementation-Version>${project.version}</Implementation-Version>
+                  </manifestEntries>
+                </transformer>
+              </transformers>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

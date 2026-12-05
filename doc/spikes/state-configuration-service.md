@@ -1,13 +1,12 @@
 # Spike — State Configuration Service
 
-Status: **in progress.** Questions 4 (round trip), 5 (TLS and token) and 6 (SCS unreachable) are
-answered as far as one machine allows. Questions 8 (OpAMP) and 9 (sharing the client with the
-Quarkus extension) are answered, and question 9's prototype was run inside Quarkus. The rules for
-managed nodes and fleet state (S4 and S6) are agreed and prototyped, including two additions to #12
-from the Quarkus run (the first is not built). Question 3 is partly answered: the images are checked, the platforms are
-not. Question 7 (hosting) is agreed (Q7.1–Q7.10). Q7.5, Q7.6, Q7.9 and Q7.10 are prototyped
-locally. A rehearsal on Azure, with the nodes on a regular App Service plan instead of an App Service
-Environment, passed on 2026-12-02. Questions 1 and 2 are open.
+Status: **closed (2026-12-04).** The SCS was moved into release 1.1.0, named LogAperture Hub, and its spec started:
+[`doc/specs/hub.md`](../specs/hub.md)
+([#448](https://github.com/ddeuchert/logaperture/issues/448)). Everything agreed here (S1–S6, #3–#18,
+Q7.1–Q7.10) is carried into that spec as requirements. What stays open, questions 1 and 2 and the
+Azure checks (A1–A12), moved to the spec's Testing section. Questions 4, 5, 6, 8 and 9 are answered as
+far as one machine allows; question 3 is partly answered (the images are checked, the platforms are
+not). A rehearsal on Azure, with the nodes on a regular App Service plan, passed on 2026-12-02.
 
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.2 (restrictions compose), §9.9
 (no outbound connections, to be amended with the SCS spec and code, not by this spike), §9.10 (the

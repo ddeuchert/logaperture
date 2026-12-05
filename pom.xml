@@ -75,9 +75,11 @@
     <module>logaperture-container-wildfly</module>
     <module>logaperture-container-quarkus</module>
     <module>logaperture-control-jmx</module>
+    <module>logaperture-hub-protocol</module>
     <module>logaperture-startup</module>
     <module>logaperture-agent</module>
     <module>logaperture-cli</module>
+    <module>logaperture-hub</module>
     <module>logaperture-it</module>
     <module>logaperture-sample-war</module>
     <module>logaperture-dist</module>
@@ -211,6 +213,11 @@
       <dependency>
         <groupId>org.logaperture</groupId>
         <artifactId>logaperture-startup</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.logaperture</groupId>
+        <artifactId>logaperture-hub-protocol</artifactId>
         <version>${project.version}</version>
       </dependency>
 
