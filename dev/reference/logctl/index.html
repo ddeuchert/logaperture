@@ -834,6 +834,8 @@
       
         
       
+        
+      
     
     
     
@@ -1146,6 +1148,34 @@
     
   
     Work with several JVMs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/several-instances/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a command on several instances
   
 
     
@@ -1922,6 +1952,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        target
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#env" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2433,6 +2474,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        target
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#env" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2486,6 +2538,8 @@
 <dl>
 <dt><code>--pid &lt;n&gt;</code></dt>
 <dd>Target this JVM instead of finding one. Without it, <code>logctl</code> uses the one JVM running the agent, or on a terminal lists several to pick from.</dd>
+<dt><code>--target &lt;platform&gt;:&lt;address&gt;</code></dt>
+<dd>Run the command on every instance of a cluster instead of a JVM here. See <code>logctl help target</code>.</dd>
 <dt><code>--reason &lt;text&gt;</code></dt>
 <dd>Why you made the change. Shown in <code>status</code> and kept in the audit trail.</dd>
 <dt><code>--json</code></dt>
@@ -2569,6 +2623,10 @@
 <tr>
 <td><a href="#attach"><code>attach</code></a></td>
 <td>Load the agent into a JVM that is already running.</td>
+</tr>
+<tr>
+<td><a href="#target"><code>target</code></a></td>
+<td>Run a command on every instance of a cluster.</td>
 </tr>
 <tr>
 <td><a href="#env"><code>env</code></a></td>
@@ -2890,6 +2948,28 @@ logctl<span class="w"> </span>disable<span class="w"> </span>storms
 logctl<span class="w"> </span>attach<span class="w"> </span><span class="m">12345</span>
 logctl<span class="w"> </span>attach<span class="w"> </span><span class="m">12345</span><span class="w"> </span>--vendor-defaults<span class="w"> </span>vendor-defaults.yaml
 </code></pre></div>
+<h2 id="target">target<a class="headerlink" href="#target" title="Permanent link">&para;</a></h2>
+<p>Run a command on every instance of a cluster.</p>
+<div class="highlight"><pre><span></span><code>logctl &lt;command&gt; --target &lt;where&gt; [--instance &lt;names&gt;]
+</code></pre></div>
+<p>Runs the command on each instance and shows one result per instance, named as the platform names it, using your own <code>az</code> or <code>kubectl</code> sign-in. <code>logctl</code> stores no credential, and nothing else is installed on the instances.</p>
+<p><code>appservice:&lt;resource-group&gt;/&lt;app&gt;[/&lt;slot&gt;]</code> is an Azure App Service app on Linux. Each instance is reached over SSH, through <code>az webapp create-remote-connection</code> and the system <code>ssh</code> (OpenSSH 8.4 or later), and needs <code>logctl</code> at <code>/home/logaperture/bin/logctl</code> or <code>/mnt/logaperture/bin/logctl</code>.</p>
+<p><code>k8s:[&lt;namespace&gt;/]&lt;kind&gt;/&lt;name&gt;</code> is a Kubernetes deployment, statefulset or daemonset (<code>deploy</code>, <code>sts</code>, <code>ds</code>), for example <code>k8s:shop/deploy/orders</code>. Each pod is reached with <code>kubectl exec</code>, and needs <code>logctl</code> on its container's <code>PATH</code>. The namespace defaults to the current context's.</p>
+<p>A command that changes something lists the instances and asks first. Without a terminal, or with <code>--json</code>, it needs <code>--yes</code>. <code>--json</code> gives one document with each instance's own <code>--json</code> reply inside it. The exit code is 0 when every instance succeeded, the instances' code when they all failed the same way, 8 for mixed results, and 9 when the instances couldn't be listed.</p>
+<p><code>attach</code>, <code>export vendor-defaults</code> and the guided forms can't be used with <code>--target</code>. A pod that isn't <code>Running</code> is skipped and listed as such.</p>
+<p><strong>Options</strong></p>
+<dl>
+<dt><code>--instance &lt;names&gt;</code></dt>
+<dd>Only these instances, comma-separated.</dd>
+<dt><code>--parallel &lt;n&gt;</code></dt>
+<dd>How many instances run at once. Default 8.</dd>
+<dt><code>--instance-timeout &lt;duration&gt;</code></dt>
+<dd>How long each instance has to answer. Default <code>2m</code>.</dd>
+<dt><code>--container &lt;name&gt;</code></dt>
+<dd>The container <code>logctl</code> runs in. Default: the pod's default container.</dd>
+<dt><code>--remote-logctl &lt;path&gt;</code></dt>
+<dd>Where <code>logctl</code> is on each instance, instead of the usual places above.</dd>
+</dl>
 <h2 id="env">env<a class="headerlink" href="#env" title="Permanent link">&para;</a></h2>
 <p>Print facts for a bug report.</p>
 <div class="highlight"><pre><span></span><code>logctl env

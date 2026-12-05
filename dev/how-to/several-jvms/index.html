@@ -16,7 +16,7 @@
         <link rel="prev" href="../run-with-jbang/">
       
       
-        <link rel="next" href="../windows-service/">
+        <link rel="next" href="../several-instances/">
       
       
         
@@ -836,6 +836,8 @@
       
         
       
+        
+      
     
     
     
@@ -1250,6 +1252,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../several-instances/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a command on several instances
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2123,7 +2153,8 @@
 
 
 <h1 id="work-with-several-jvms">Work with several JVMs<a class="headerlink" href="#work-with-several-jvms" title="Permanent link">&para;</a></h1>
-<p><code>logctl</code> controls one JVM per command. This page covers how it picks that JVM.</p>
+<p><code>logctl</code> controls one JVM per command. This page covers how it picks that JVM. To run one command on
+every instance of a clustered application, see <a href="../several-instances/">Run a command on several instances</a>.</p>
 <h2 id="how-logctl-finds-the-jvm">How <code>logctl</code> finds the JVM<a class="headerlink" href="#how-logctl-finds-the-jvm" title="Permanent link">&para;</a></h2>
 <p><code>logctl</code> looks for running JVMs that have the agent started, among those it is allowed to attach to:
 on the same machine, run by the same operating-system user.</p>
@@ -2216,13 +2247,13 @@ from. Two JVMs started from the same directory can't share one: the second to st
         
         
           
-          <a href="../windows-service/" class="md-footer__link md-footer__link--next" aria-label="Next: Use logctl with a Windows service">
+          <a href="../several-instances/" class="md-footer__link md-footer__link--next" aria-label="Next: Run a command on several instances">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Use logctl with a Windows service
+                Run a command on several instances
               </div>
             </div>
             <div class="md-footer__button md-icon">

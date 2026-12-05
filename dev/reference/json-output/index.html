@@ -834,6 +834,8 @@
       
         
       
+        
+      
     
     
     
@@ -1146,6 +1148,34 @@
     
   
     Work with several JVMs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/several-instances/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a command on several instances
   
 
     
@@ -2052,6 +2082,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#several-instances" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several instances
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Several instances">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#-target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        --target
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#attaching" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2531,6 +2589,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#several-instances" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several instances
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Several instances">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#-target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        --target
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#attaching" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2645,8 +2731,18 @@ doesn't imply <code>--yes</code>; give both to apply a pattern or a recipe and g
 <td><code>6</code></td>
 <td>The agent's policy doesn't allow this operation.</td>
 </tr>
+<tr>
+<td><code>8</code></td>
+<td>With <code>--target</code>: some instances succeeded and some failed, or they failed in different ways.</td>
+</tr>
+<tr>
+<td><code>9</code></td>
+<td>With <code>--target</code>: <code>logctl</code> couldn't list the target's instances (<code>az</code> or <code>kubectl</code> is missing, not signed in, or can't see the target), or none of them is running. Nothing ran.</td>
+</tr>
 </tbody>
 </table>
+<p>With <code>--target</code>, <code>0</code> means every instance succeeded. When every instance failed with the same code
+(for example <code>5</code> on each), that code is the exit code.</p>
 <h2 id="loggers">Loggers<a class="headerlink" href="#loggers" title="Permanent link">&para;</a></h2>
 <h3 id="list-loggers">list loggers<a class="headerlink" href="#list-loggers" title="Permanent link">&para;</a></h3>
 <p>The loggers shown, one object per logger, under <code>loggers</code>.</p>
@@ -3095,6 +3191,57 @@ Kubernetes pod:</p>
 <span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="s2">"kubernetes"</span>
 <span class="p">}</span>
 </code></pre></div>
+<h2 id="several-instances">Several instances<a class="headerlink" href="#several-instances" title="Permanent link">&para;</a></h2>
+<h3 id="-target">--target<a class="headerlink" href="#-target" title="Permanent link">&para;</a></h3>
+<p>A command run with <code>--target</code> (<a href="../../how-to/several-instances/">Run a command on several instances</a>)
+prints one document for all the instances. Each instance's <code>result</code> is exactly what that instance's
+<code>logctl ... --json</code> printed, as described on this page, embedded unchanged. Captured on a local
+Kubernetes cluster:</p>
+<div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>list<span class="w"> </span>loggers<span class="w"> </span>org.acme<span class="w"> </span>--target<span class="w"> </span>k8s:shop/deploy/orders<span class="w"> </span>--instance<span class="w"> </span>orders-7568fbc66b-gpntz<span class="w"> </span>--json
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"k8s:shop/deploy/orders"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instances"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"instance"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orders-7568fbc66b-gpntz"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"exitCode"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"result"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"loggers"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">          </span><span class="p">{</span>
+<span class="w">            </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"org.acme.orders"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"configuredLevel"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"effectiveLevel"</span><span class="p">:</span><span class="w"> </span><span class="s2">"DEBUG"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"overrideActive"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"overrideSource"</span><span class="p">:</span><span class="w"> </span><span class="s2">"jmx"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"overrideReason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"incident 4412 (via logctl --target, by kubernetes-admin)"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"tier"</span><span class="p">:</span><span class="w"> </span><span class="s2">"FOR"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"expiresAt"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-05T05:07:33.289449476Z"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"vendorDefaultLevel"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"resetToNative"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"recipe"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"forcedBy"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
+<span class="w">          </span><span class="p">}</span>
+<span class="w">        </span><span class="p">]</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<span class="w">  </span><span class="nt">"succeeded"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"failed"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>A failed instance has <code>"result": null</code>, its exit code in <code>exitCode</code>, and its message in <code>error</code>. A pod
+that isn't <code>Running</code> is listed in <code>skipped</code>, with its phase as <code>reason</code> (for example <code>"Pending"</code>).</p>
+<ul>
+<li><code>instances</code> are in the order the platform lists them.</li>
+<li><code>exitCode</code> is the instance's own <code>logctl</code> exit code. It is <code>null</code> when the command never got that far
+  or never finished (the tunnel didn't open, the pod went away, no reply within <code>--instance-timeout</code>), or when the reply wasn't
+  JSON. <code>error</code> then says what happened.</li>
+<li><code>error</code> is the instance's message on a failure, and <code>null</code> on success.</li>
+<li><code>skipped</code> lists the pods that weren't <code>Running</code>, with their phase (or <code>Terminating</code>). They count as
+  neither succeeded nor failed.</li>
+</ul>
 <h2 id="attaching">Attaching<a class="headerlink" href="#attaching" title="Permanent link">&para;</a></h2>
 <h3 id="attach">attach<a class="headerlink" href="#attach" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>attach<span class="w"> </span><span class="m">1344371</span><span class="w"> </span>--json

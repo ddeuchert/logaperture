@@ -836,6 +836,8 @@
       
         
       
+        
+      
     
     
     
@@ -1151,6 +1153,34 @@
     
   
     Work with several JVMs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../several-instances/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a command on several instances
   
 
     
@@ -2208,8 +2238,18 @@ are only ever added within a major version, so ignore fields you don't know.</p>
 <td><code>6</code></td>
 <td>The agent's policy doesn't allow this operation.</td>
 </tr>
+<tr>
+<td><code>8</code></td>
+<td>With <code>--target</code>: some instances succeeded and some failed, or they failed in different ways.</td>
+</tr>
+<tr>
+<td><code>9</code></td>
+<td>With <code>--target</code>: the instances couldn't be listed, or none is running. Nothing ran.</td>
+</tr>
 </tbody>
 </table>
+<p>With <code>--target</code> (<a href="../several-instances/">Run a command on several instances</a>), <code>0</code> means every instance
+succeeded, and when every instance failed the same way, that code is the exit code.</p>
 <p><code>doctor</code> exits <code>0</code> whatever it finds; read its findings from <code>--json</code> to act on them.</p>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h2>
 <p>Raise a level for the length of a support call, with the ticket number in the audit trail:</p>
