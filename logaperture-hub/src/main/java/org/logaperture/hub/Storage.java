@@ -418,6 +418,101 @@ final class Storage {
         save(fleetFile(fleet.name()), withChecksum(body));
     }
 
+    /** The fleet name saved in the file of the fleet with key {@code key}; {@code null} when the file is damaged. */
+    String readFleetName(String key) {
+        try {
+            Map<String, Object> fleet = readChecked(dir.resolve(FLEETS).resolve(key + ".json"));
+            String saved = Json.string(fleet, "fleet");
+            return Names.isValid(saved) && Names.key(saved).equals(key) ? saved : null;
+        } catch (Damaged | JsonException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Copies {@code file} aside, as {@code <name>.damaged-<time>} in its folder, before a repair replaces it (spike,
+     * "Keep a copy of a damaged file"). The copy's name ends in neither {@code .json} nor {@code .tmp}, so the hub
+     * never reads it as state.
+     *
+     * @return the copy, or {@code null} when there was no file to copy
+     */
+    Path keepCopy(Path file, java.time.Instant now) throws IOException {
+        if (!Files.exists(file)) {
+            return null;
+        }
+        String stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+                .withZone(java.time.ZoneOffset.UTC).format(now);
+        Path copy = file.resolveSibling(file.getFileName() + ".damaged-" + stamp);
+        for (int n = 2; Files.exists(copy); n++) {
+            copy = file.resolveSibling(file.getFileName() + ".damaged-" + stamp + "-" + n);
+        }
+        Files.copy(file, copy);
+        ops.syncFolder(file.getParent());
+        return copy;
+    }
+
+    /** Deletes a fleet's file, syncing the folder; a failure after the delete may have happened (Q7.9). */
+    void deleteFleetFile(String name) throws SaveFailed {
+        Path file = fleetFile(name);
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            throw new SaveFailed("Couldn't delete " + file.getFileName() + ": " + e.getMessage(), e, false);
+        }
+        try {
+            ops.syncFolder(file.getParent());
+        } catch (IOException e) {
+            throw new SaveFailed("Couldn't finish deleting " + file.getFileName() + ": " + e.getMessage(), e, true);
+        }
+    }
+
+    private static final java.util.regex.Pattern REVISION = java.util.regex.Pattern.compile(
+            "\"revision\"\\s*:\\s*(\\d{1,18})");
+
+    /**
+     * How much of the end of a fleet's audit file {@link #lastRecordedRevision} reads: revisions are recorded in the
+     * order they are made, so the latest are at the end, and an audit file that is never rotated can't slow a repair.
+     */
+    static final int AUDIT_TAIL_BYTES = 1 << 20;
+
+    /**
+     * The highest revision recorded for the fleet in its file, read as text so a damaged file still tells, and in the
+     * last {@link #AUDIT_TAIL_BYTES} of its audit file; 0 when neither has one. A repair, and a fleet created again
+     * after it was deleted, numbers its revision past it.
+     */
+    long lastRecordedRevision(String fleetName) throws IOException {
+        long highest = 0;
+        Path file = fleetFile(fleetName);
+        if (Files.isRegularFile(file)) {
+            byte[] saved = Files.readAllBytes(file); // small: a fleet holds at most Protocol.MAX_SETTINGS settings
+            highest = highestRevisionIn(saved, 0, saved.length);
+        }
+        Path audit = dir.resolve(AUDIT).resolve(Names.key(fleetName) + ".log");
+        if (Files.isRegularFile(audit)) {
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(audit,
+                    java.nio.file.StandardOpenOption.READ)) {
+                long size = channel.size();
+                java.nio.ByteBuffer tail = java.nio.ByteBuffer.allocate((int) Math.min(size, AUDIT_TAIL_BYTES));
+                long from = size - tail.capacity();
+                while (tail.hasRemaining() && channel.read(tail, from + tail.position()) >= 0) {
+                    // read until the buffer is full
+                }
+                highest = Math.max(highest, highestRevisionIn(tail.array(), 0, tail.position()));
+            }
+        }
+        return highest;
+    }
+
+    private static long highestRevisionIn(byte[] bytes, int from, int length) {
+        // Decoding replaces bytes that aren't UTF-8, such as a character cut at the start of an audit tail.
+        java.util.regex.Matcher matcher = REVISION.matcher(new String(bytes, from, length, StandardCharsets.UTF_8));
+        long highest = 0;
+        while (matcher.find()) {
+            highest = Math.max(highest, Long.parseLong(matcher.group(1)));
+        }
+        return highest;
+    }
+
     /**
      * Appends one line to the fleet's audit file, {@code audit/<key>.log} (C17), and syncs it. Only ever appended to:
      * the hub never reads it back, so a damaged line can't stop it.

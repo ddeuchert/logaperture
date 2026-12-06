@@ -61,6 +61,40 @@ class FleetCommandTest {
 
     /** A hub with three fleets that records changes and answers results from a queue. */
     private static final class FakeHub implements HubControlMXBean {
+        @Override
+        public String backup() {
+            throw new UnsupportedOperationException("not a fleet command");
+        }
+
+        @Override
+        public org.logaperture.hub.control.HubRepairData compare(String backup) {
+            throw new UnsupportedOperationException("not a fleet command");
+        }
+
+        @Override
+        public org.logaperture.hub.control.HubRepairData restore(String backup, String fleet, boolean confirm,
+                String operator, String reason) {
+            throw new UnsupportedOperationException("not a fleet command");
+        }
+
+        @Override
+        public org.logaperture.hub.control.HubRepairData rebuildList(List<String> missing, boolean confirm,
+                String operator) {
+            throw new UnsupportedOperationException("not a fleet command");
+        }
+
+        @Override
+        public org.logaperture.hub.control.HubRepairData startEmpty(String fleet, boolean confirm, String operator,
+                String reason) {
+            throw new UnsupportedOperationException("not a fleet command");
+        }
+
+        @Override
+        public org.logaperture.hub.control.HubRepairData deleteFleet(String fleet, boolean confirm, String operator,
+                String reason) {
+            throw new UnsupportedOperationException("not a fleet command");
+        }
+
         final List<String> changes = new ArrayList<>();
         final Deque<List<HubNodeResultData>> results = new ArrayDeque<>();
         boolean saved = true;
@@ -132,9 +166,11 @@ class FleetCommandTest {
             }
         }
 
+        String state = HubStatusData.SERVING;
+
         @Override
         public HubStatusData status() {
-            return new HubStatusData("prod-hub", "1.1.0", HubStatusData.SERVING, false, List.of(), "/d/state",
+            return new HubStatusData("prod-hub", "1.1.0", state, false, List.of(), "/d/state",
                     "/dev/sdc1", "ext4", 4L << 30, 8L << 30, "0.0.0.0:8443", List.of("sha256/AAAA"), 0L,
                     List.of(new HubFleetData("KeywordService", 41, true, "", 3, 4),
                             new HubFleetData("KeywordServices", 0, true, "", 0, 1),
@@ -393,12 +429,22 @@ class FleetCommandTest {
     }
 
     @Test
+    void inMaintenanceAFleetCommandIsExit9_notAMissingFleet() {
+        hub.state = HubStatusData.MAINTENANCE;
+        assertEquals(CliError.UNAVAILABLE, run("", false, "--fleet", "Nope", "reset", "loggers"));
+        assertTrue(err().contains("Hub prod-hub is in maintenance"), err());
+        assertEquals(CliError.UNAVAILABLE, run("", false, "--fleet", "KeywordService", "status"));
+        assertEquals(CliError.OK, run("", false, "list", "fleets"));
+        assertTrue(out().startsWith("Hub prod-hub is in maintenance, not answering nodes"), out());
+    }
+
+    @Test
     void listFleetsWarnsAboutSimilarNames() {
         assertEquals(CliError.OK, run("", false, "list", "fleets"));
         assertEquals("""
                 FLEET            REVISION  SETTINGS  NODES  STATE
-                KeywordService   41        3         4
-                KeywordServices  0         0         1
+                KeywordService   41        3         4      available
+                KeywordServices  0         0         1      available
                 Orders           -         0         0      unavailable: its file is missing
                 Fleets KeywordService and KeywordServices have similar names: if they were meant to be one fleet, \
                 a node's --hub address names the wrong one.

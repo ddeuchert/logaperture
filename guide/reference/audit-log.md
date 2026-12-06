@@ -38,6 +38,72 @@ and may contain spaces, so a script that splits the line should take `instance=`
 line, not assume every field is one word. A script that took everything after `reason=` as the reason
 now also gets ` instance=…` wherever the instance has a name.
 
+## Changes made through a hub
+
+On a [managed instance](../fleets/managed-instances.md), every change comes from its hub. Its audit
+line has `source=hub`, and four more fields before `instance=`:
+
+| Field | Contains |
+|---|---|
+| `fleet` | The fleet the change was made in. |
+| `revision` | The fleet's revision that brought the change. |
+| `request` | The id of the request that made the setting, the same as in the hub's record of it. A setting restored from a backup keeps the id of the change that first made it. |
+| `operator` | Who ran `logctl` on the hub's host: the user behind `sudo -u`, or else `logctl`'s own account. It is what the hub says; `principal` is still the instance's own account. |
+
+```
+[logaperture-audit] 2026-12-06T05:45:03.163456450Z action=MUTATION principal=orders source=hub logger=com.acme.orders.Payments previous=INFO new=DEBUG reason=INC-4127 payment retries fleet=orders revision=1 request=5f2ca2c3-c9c5-4b65-83a6-95babd52ad0f operator=alice instance=orders-1
+[logaperture-audit] 2026-12-06T05:45:04.055347372Z action=MUTATION principal=orders source=hub logger=com.acme.orders.Checkout previous=INFO new=WARN reason=quieter checkout fleet=orders revision=2 request=ffb06554-3b10-423f-a3dc-821d615cfcc9 operator=alice instance=orders-1
+[logaperture-audit] 2026-12-06T05:45:07.393743187Z action=REVERSION principal=orders source=hub logger=com.acme.orders.Payments previous=DEBUG new=<inherited> reason= fleet=orders revision=3 request=ced1abea-d444-4350-b203-f57d4d6c110c operator=alice instance=orders-1
+```
+
+The hub keeps its own record of every change, restore, empty start and deletion: one file per fleet,
+`audit/<fleet>.log` in its storage folder, one JSON object a line. It writes the same line to its
+standard output, after `audit `. A change:
+
+```json
+{
+  "time": "2026-12-06T05:45:02.761Z",
+  "fleet": "orders",
+  "revision": 1,
+  "request": "5f2ca2c3-c9c5-4b65-83a6-95babd52ad0f",
+  "operator": "alice",
+  "reason": "INC-4127 payment retries",
+  "change": {
+    "kind": "set-level",
+    "logger": "com.acme.orders.Payments",
+    "level": "DEBUG",
+    "tier": "for",
+    "forMillis": 1800000,
+    "reason": "INC-4127 payment retries",
+    "operator": "alice",
+    "request": "5f2ca2c3-c9c5-4b65-83a6-95babd52ad0f"
+  },
+  "result": [
+    "com.acme.orders.Payments → DEBUG (for 30m)"
+  ]
+}
+```
+
+A restore, with `action`, and which backup it came from (`backupOf` names the hub that made it):
+
+```json
+{
+  "time": "2026-12-06T05:45:11.375Z",
+  "fleet": "orders",
+  "revision": 4,
+  "request": "ea4e1377-4794-4a99-8c1e-10c94f57b7c8",
+  "operator": "alice",
+  "reason": "undo the reset",
+  "action": "restore",
+  "backupOf": "prod-hub",
+  "backupMadeAt": "2026-12-06T05:45:06.456Z"
+}
+```
+
+`start-empty` and `delete` records have the same fields as a restore, without the backup's. The hub
+only appends to these files. It reads them back only in a repair, for the highest revision a fleet
+reached, so a damaged line can't stop it.
+
 ## Examples
 
 A level change, and its reset:

@@ -4,11 +4,39 @@ Changing what an application logs is a security-relevant act. Raising a level ca
 passwords, tokens or personal data to disk. Silencing a logger can hide what an attacker is doing.
 This page says who can do either with LogAperture, and what it records.
 
-## No network
+## No network, unless you name a hub
 
-The agent opens no network connection, inbound or outbound. It adds no port to the JVM, and
-nothing in it calls out. A JVM with LogAperture is reachable over the network exactly as it was
-without it.
+The agent opens no port: a JVM with LogAperture is reachable over the network exactly as it was
+without it. It opens no network connection either, unless you start it with `--hub`, or set the
+Quarkus extension's `quarkus.logaperture.hub.*`, to make it a [managed instance](../fleets/index.md).
+Then it connects out to that one hub, and to nothing else.
+
+## A hub
+
+A [LogAperture Hub](../fleets/index.md) changes the logging of every instance of a fleet, so it
+deserves the care of anything that can change many servers at once.
+
+- **The instances trust only the hub's pinned keys.** They check the hub by the SHA-256 of its
+  public key, in place of a certificate authority, a host name or dates, and send nothing, not even
+  the join token, to a server that shows another key. A spare key pinned from the start lets you
+  replace a lost or exposed key without touching the instances.
+- **The join token lets an instance in; it doesn't prove which instance it is.** One token serves
+  all of a hub's fleets. Anyone who has it can join any fleet, see the fleet's settings, and answer
+  reads in its name, but can't change a setting: changes come only from the hub. Keep the token as a
+  secret, give it to instances as a file or an environment variable (never an argument), and replace
+  it if it leaks: the hub closes the connections that used the old one.
+- **Whoever can run commands as the hub's account can change every fleet.** `logctl` reaches the hub
+  the way it reaches any JVM, on the hub's own host, as the hub's account. The hub has no accounts or
+  passwords of its own.
+- **A managed instance can't be changed locally.** `logctl` on its host refuses it, so a fleet's
+  settings are the same everywhere. A read through the hub returns what the same command shows on
+  one JVM, never logged messages.
+- **The hub's records.** Every change, restore, empty start and deletion is recorded on the hub, with
+  the operator and reason, and on each instance with `source=hub` ([Audit log](../reference/audit-log.md#changes-made-through-a-hub)).
+  The operator is what the hub's host says: the user behind `sudo -u`, or else the account that ran
+  `logctl`.
+- **Backups hold settings, not secrets.** A backup has no key and no token. Back the keystore, its
+  password file and the token file up apart from it, and more strictly.
 
 ## Who can use `logctl`
 

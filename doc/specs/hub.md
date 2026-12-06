@@ -38,8 +38,8 @@ After this feature, the user will be able to:
 - Run several services as separate fleets on one central service, each with its own settings.
 - Set up, back up and restore the central service's state, and repair it when its storage is lost.
 
-Guide pages: a new **Manage a fleet** section (setup on a Linux VM, setup on AKS, starting managed
-instances, daily use, backup and restore, troubleshooting), [`logctl` reference](../../guide/reference/logctl.md)
+Guide pages: a new [**Manage a fleet**](../../guide/fleets/index.md) section (setup on a Linux VM, setup
+on AKS, starting managed instances, daily use, backup and restore, repair, troubleshooting), [`logctl` reference](../../guide/reference/logctl.md)
 (generated), [agent options](../../guide/reference/agent-options.md),
 [Quarkus extension configuration](../../guide/reference/quarkus-extension-config.md),
 [JSON output](../../guide/reference/json-output.md), [doctor checks](../../guide/reference/doctor-checks.md),
@@ -356,7 +356,8 @@ What slice 1 settled that the sections above leave open. Nothing here changes an
   `sshfs`, `s3fs`, `blobfuse`, `blobfuse2`, `glusterfs` and `davfs`. Any other type, including other
   FUSE file systems, is allowed.
 - **Maintenance reasons**, as `status` codes: `storage-missing`, `storage-failed`, `not-set-up`,
-  `storage-damaged`, `list-missing`, `list-damaged`, `unlisted-file`, plus `requested` and `repaired`
+  `storage-damaged`, `list-missing`, `list-damaged`, `unlisted-file`, `stray-file` (a `.json` file in
+  `fleets/` whose name isn't a fleet's key, such as `orders copy.json`), plus `requested` and `repaired`
   while waiting for `serve`. A fleet whose file is missing or damaged is unavailable without stopping
   the others (#8).
 - **Setup** needs the folder to exist and to be empty apart from the lock and owner files and an empty
@@ -596,6 +597,96 @@ What slice 5 settled that the sections above leave open. Nothing here changes an
   spike (question 9) and are not repeated in CI.
 - The guide's Quarkus extension configuration page lists the five settings; the doctor checks page lists
   `hub.routes`.
+
+### Slice 6a, as built (2026-12-05): backup and repair
+
+Slice 6 lands in two PRs. The first is **6a**, the backup and repair commands, with **6c**, the guide
+section captured from real runs, and the release zip's `bin/logaperture-hub` and `lib/logaperture-hub.jar`
+(C4), which the guide's setup pages start from. The second is **6b**: `examples/hub/` (the `systemd` unit,
+Dockerfile and AKS manifests, checked on `kind`), the guide's AKS setup page, and the unit on the Linux
+setup page. What the first settled that the sections above leave open. Nothing here changes an agreed
+decision.
+
+- **The backup file.** One JSON object, with a checksum like the storage's own files: `kind`
+  `logaperture-hub-backup`, the hub's name and version, when it was made, and each fleet's stored state
+  (revision, settings, the last request and operator). A fleet that was unavailable is named, with why,
+  and no settings. It holds no join token and no key; the guide says to back those up apart from it, and
+  more strictly. The hub takes it under the lock that changes take, so it is one moment's state. It is
+  refused while the fleet list isn't loaded. `logctl hub backup --out <file>` never replaces a file.
+- **Reading a backup.** All of it is checked before anything is taken from it: the checksum, every name,
+  and every stored setting. One that fails any check is refused (exit 2), as is a file that isn't a hub
+  backup. Its limits are far above the messages' (256 MiB), since a backup can hold 100 fleets of 1,000
+  settings. A backup made by another hub is used, with a warning naming it.
+- **Comparing.** Setting by setting, as nodes compare them (#4): the same setting whose ends are within
+  2 s is the same. Settings that have ended on either side are left out. Per fleet: settings the backup
+  adds or removes, unchanged, a fleet only in the backup (`new-fleet`) or only on the hub (`only-on-hub`,
+  which a restore leaves alone), and a fleet unavailable on either side. It works in maintenance too,
+  against what is loaded or, when the list is lost, against the fleet files themselves (spike, Q7.6).
+- **Restoring.** Each fleet that would change gets the backup's settings as its next revision, after the
+  higher of the hub's and the backup's (nodes are sent a fleet only when its revision differs from what
+  they last received). A `for` setting keeps its original end, so one that has ended stays ended (spike).
+  Unchanged fleets aren't written. A damaged file is copied aside first, as `<file>.damaged-<UTC time>`,
+  which the hub never reads as state. `--fleet` restores one fleet and is refused while the list is
+  lost; restoring the whole backup then writes the list again: the backup's fleets, then any fleet whose
+  file the backup doesn't name. Serving, the restored fleets take effect at once; in maintenance it is a
+  repair and waits for `serve` (Q7.10). Each restored fleet gets an audit record with `action`
+  `restore`, the operator, the reason, and which backup.
+- **`rebuild-list`** is for maintenance with the list missing, damaged or not naming every file; otherwise
+  exit 2. It lists every fleet file (a damaged one under its file name, unavailable) and each
+  `--missing` fleet (unavailable: its file is missing), and warns that a fleet whose entry and file are
+  both lost can't be found from the files (spike). It keeps a copy of a damaged list.
+- **`start-empty`** is only for an unavailable fleet; for an available one it is exit 2, pointing at
+  `reset`. The fleet starts at revision 1 with no settings, its old file kept as a copy, and its nodes
+  remove the settings they hold for it. **`delete-fleet`** is refused (exit 2) while any node of the fleet
+  is connected. It deletes the file, then the list entry (a crash between leaves a listed fleet with no
+  file: unavailable, never an unlisted file), and keeps the audit file. Both write an audit record.
+- **`logctl hub`.** Each repair shows its preview, then asks on a terminal or takes `--yes`; with `--json`
+  or without a terminal it needs `--yes`. A preview that would change nothing isn't asked about. Results
+  as `--json`: `{done, waitingForServe, serving, items:[{fleet, action, detail}], warnings}`, with the action codes
+  `add-setting`, `remove-setting`, `unchanged`, `new-fleet`, `replace-unavailable`, `only-on-hub`,
+  `unavailable-in-backup`, `list`, `missing`, `start-empty`, `delete`, `kept-copy`, `saved` (a fleet's
+  new revision, once done) and `stray-file`. `logctl` says a saved fleet reaches its connected nodes
+  only when `serving` is true. A repair whose audit record couldn't be written says so in `warnings`,
+  as a change does in its notes. Exit codes as for
+  `setup`: 2 for one that doesn't apply, 9 when the hub can't do it now, 10 when a save may have happened.
+- **Revisions only go up.** A restore's revision, and an empty start's, come after the highest the fleet
+  is known to have reached: in the hub, in its file (read as text, so a damaged file still tells), in its
+  audit file, or at a connected node. So a node never takes a repaired fleet for a revision it has, and an
+  audit file never holds one revision twice. The audit file is read from its last 1 MiB only, since
+  revisions are recorded in order and the file is never rotated: a long-lived fleet can't hold the hub's
+  lock past the storage limit. A fleet created again by a node after it was deleted starts one past its
+  kept audit file's last revision; a fleet never seen starts at 0.
+- **A restore that fails partway** keeps what it saved in effect: the fleets written before the failure
+  are served and sent to their nodes, and the refusal names them. A new fleet whose file was written but
+  not yet listed is removed again, as when creating a fleet fails (Q7.9); a file that was there before,
+  unlisted, stays, with the backup's settings, and still unlisted. On success, an unlisted file that already
+  matched the backup is listed without being written, and a serving hub takes it up at once. A deletion whose list save
+  fails leaves the fleet listed with no file: unavailable, as on disk.
+- **Checks before a repair.** A restore that would add fleets past `limits.fleets` is refused (exit 2);
+  `rebuild-list` only warns, since the files are there already. An unlisted file is checked setting by
+  setting as a listed one is, so one bad setting makes it unavailable rather than failing the command.
+  A fleet folder that can't be read refuses the repair (exit 9) with nothing changed.
+- **`rebuild-list` with the list loaded** (only `unlisted-file`) keeps every fleet the list names, one
+  whose file is gone too, and adds the unlisted files' fleets. A file whose name isn't a fleet's key is
+  never listed, by `rebuild-list` or a whole restore: it shows as `stray-file`, to be moved aside.
+- **In maintenance**, `logctl --fleet` is exit 9 naming maintenance, before it looks for the fleet,
+  which the hub hasn't loaded; `list fleets` says the hub is in maintenance. `hub status` names
+  `restore` and `rebuild-list` in its repair hints.
+- **The launcher.** `bin/logaperture-hub` runs the jar in the foreground with `exec`, so a service
+  manager's stop signal reaches the JVM; `JAVA_HOME` and `JAVA_OPTS` as for `logctl`. POSIX only, as the
+  hub runs on Linux (Q7.1).
+- **The guide** gains the "Manage a fleet" section: overview, set up a hub (Linux), start managed
+  instances, change and read a fleet, back up and restore, repair, troubleshooting; and fleet sections
+  on JSON output, audit log, security and Download. Its examples were captured from the release zip on
+  one Linux host, two instances of a small `java.util.logging` application, with only the storage path
+  and the addresses rewritten to the ones the pages describe.
+- **Tests.** The hub's unit tests cover each command, including a restore that repairs a lost list in
+  maintenance, a damaged file kept as a copy, settings that ended, a restore that fails partway, the
+  fleet limit, revisions past a damaged file's and the audit file's, an unreadable fleet folder,
+  `rebuild-list` keeping a listed fleet with no file, stray files, a failed restore keeping an unlisted
+  file, a serving restore listing a matching file, a fleet created again after a delete, a long audit
+  file read from its end, and a repair whose audit record couldn't be written. `HubRepairIT` runs `backup`,
+  `compare`, `restore` and a refused `delete-fleet` through the real `logctl` against a real hub.
 
 ## Testing
 

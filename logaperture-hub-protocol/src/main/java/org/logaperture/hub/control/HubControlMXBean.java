@@ -84,4 +84,40 @@ public interface HubControlMXBean {
      *                             didn't answer in time, or the hub isn't answering nodes
      */
     String read(String fleet, String node, String read);
+
+    // --- backup and repair (doc/specs/hub.md "Administration", slice 6) ---------------------------------------------
+
+    /**
+     * Every fleet's state and the fleet list, as one backup file's text, taken consistently. Also in maintenance, of
+     * what is loaded. A fleet that is unavailable is named in it, without settings.
+     *
+     * @throws HubRefusedException {@code UNAVAILABLE} when no fleet list is loaded (it is missing or damaged)
+     */
+    String backup();
+
+    /** How the backup {@code backup} differs from the hub's state. Changes nothing. */
+    HubRepairData compare(String backup);
+
+    /**
+     * Makes the backup's settings each fleet's next revision: every fleet in it, or only {@code fleet}. Settings that
+     * ended since the backup was made stay ended. A damaged fleet file, or a damaged fleet list, is copied aside first.
+     *
+     * @param fleet    one fleet only, or empty for all of them
+     * @param confirm  {@code false} for the preview only
+     * @param operator who asks (C17)
+     * @param reason   why, or empty
+     */
+    HubRepairData restore(String backup, String fleet, boolean confirm, String operator, String reason);
+
+    /**
+     * Writes the fleet list again from the fleet files in storage, in maintenance, when the list is missing, damaged or
+     * doesn't name every file. {@code missing} names fleets whose files are lost too: they are listed, unavailable.
+     */
+    HubRepairData rebuildList(java.util.List<String> missing, boolean confirm, String operator);
+
+    /** Gives an unavailable fleet empty settings: its nodes remove the settings they hold for it. */
+    HubRepairData startEmpty(String fleet, boolean confirm, String operator, String reason);
+
+    /** Deletes a fleet that has no node connected: its file, then its list entry. */
+    HubRepairData deleteFleet(String fleet, boolean confirm, String operator, String reason);
 }
