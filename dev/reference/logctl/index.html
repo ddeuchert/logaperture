@@ -1974,6 +1974,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#fleet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        fleet
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#env" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2507,6 +2518,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#fleet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        fleet
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#env" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2653,6 +2675,10 @@
 <tr>
 <td><a href="#hub"><code>hub</code></a></td>
 <td>Look after the LogAperture Hub on this host.</td>
+</tr>
+<tr>
+<td><a href="#fleet"><code>fleet</code></a></td>
+<td>Change the settings of a fleet of managed nodes.</td>
 </tr>
 <tr>
 <td><a href="#env"><code>env</code></a></td>
@@ -3016,6 +3042,30 @@ logctl<span class="w"> </span>attach<span class="w"> </span><span class="m">1234
 <div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>hub<span class="w"> </span>status
 logctl<span class="w"> </span>hub<span class="w"> </span>setup
 logctl<span class="w"> </span>hub<span class="w"> </span>serve<span class="w"> </span>--hub<span class="w"> </span>prod-hub
+</code></pre></div>
+<h2 id="fleet">fleet<a class="headerlink" href="#fleet" title="Permanent link">&para;</a></h2>
+<p>Change the settings of a fleet of managed nodes.</p>
+<div class="highlight"><pre><span></span><code>logctl --fleet &lt;name&gt; &lt;change&gt; [--wait &lt;duration&gt;] [--hub &lt;name&gt;]
+logctl list fleets
+</code></pre></div>
+<p>Run on the hub's host, as the hub's account, like <code>logctl hub</code>. The hub saves the change as the fleet's next revision and sends it to every node of the fleet; <code>logctl</code> then waits for the connected nodes and shows one row per node: <code>applied</code>, <code>partly</code> (with what didn't apply), or <code>out of date</code>. For example: <code>logctl --fleet orders set logger com.acme DEBUG for 30m</code>.</p>
+<p>The changes: <code>set logger &lt;logger&gt; &lt;level&gt;</code>, <code>reset logger &lt;logger&gt;</code>, <code>reset loggers</code>, <code>add rule drop|trim &lt;logger&gt;</code>, <code>alter rule &lt;id&gt;</code>, <code>reset rule &lt;id&gt;</code> and <code>reset rules</code>, with the options they take on one JVM. A logger is named exactly: no patterns. A tier is <code>for &lt;duration&gt;</code> or <code>sticky</code>, never <code>session</code>; without one it is <code>for 4h</code>. A reset leaves <code>sticky</code> settings unless <code>--include-sticky</code> is given.</p>
+<p>Without <code>--fleet</code>, on a terminal, <code>logctl</code> lists the fleets and asks; otherwise it is exit 2. A name the hub doesn't know is exit 2, naming fleets with similar names. <code>list fleets</code> warns about fleets whose names look alike: a node with a mistyped fleet in its <code>--hub</code> address makes a fleet of its own.</p>
+<p>The hub and every node audit the change with a request id and the operator: <code>SUDO_USER</code> when run through <code>sudo</code>, otherwise your account. Put a name in <code>--reason</code> where that is a shared account, as in <code>kubectl exec</code>.</p>
+<p>Exit codes: 0 when every connected node applied the change, 8 when some didn't (the change is still saved), 9 when the hub is in maintenance or the fleet is unavailable (nothing changed), 10 when the hub may have saved it but couldn't confirm it.</p>
+<p><strong>Options</strong></p>
+<dl>
+<dt><code>--fleet &lt;name&gt;</code></dt>
+<dd>The fleet to change, as <code>list fleets</code> names it, in any case.</dd>
+<dt><code>--wait &lt;duration&gt;</code></dt>
+<dd>How long to wait for the nodes. Default <code>10s</code>.</dd>
+<dt><code>--hub &lt;name&gt;</code></dt>
+<dd>The hub to use, when several run on this host.</dd>
+<dt><code>--include-sticky</code></dt>
+<dd>A reset removes <code>sticky</code> settings too.</dd>
+</dl>
+<p><strong>Examples</strong></p>
+<div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>list<span class="w"> </span>fleets
 </code></pre></div>
 <h2 id="env">env<a class="headerlink" href="#env" title="Permanent link">&para;</a></h2>
 <p>Print facts for a bug report.</p>
