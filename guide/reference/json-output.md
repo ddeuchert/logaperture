@@ -45,7 +45,8 @@ The same promise covers the agent's management interface; see the
 | `5` | `logctl` couldn't attach to the JVM: run it as the user running the JVM. |
 | `6` | The agent's policy doesn't allow this operation. |
 | `8` | With `--target`: some instances succeeded and some failed, or they failed in different ways. |
-| `9` | With `--target`: `logctl` couldn't list the target's instances (`az` or `kubectl` is missing, not signed in, or can't see the target), or none of them is running. Nothing ran. |
+| `9` | With `--target`: `logctl` couldn't list the target's instances (`az` or `kubectl` is missing, not signed in, or can't see the target), or none of them is running. Nothing ran. With `--fleet`: the fleet is unavailable, or the hub is in maintenance. Nothing changed. |
+| `10` | With `--fleet` or `logctl hub`: the hub may have saved the change but couldn't confirm it. |
 
 With `--target`, `0` means every instance succeeded. When every instance failed with the same code
 (for example `5` on each), that code is the exit code.
@@ -652,6 +653,210 @@ that isn't `Running` is listed in `skipped`, with its phase as `reason` (for exa
 - `error` is the instance's message on a failure, and `null` on success.
 - `skipped` lists the pods that weren't `Running`, with their phase (or `Terminating`). They count as
   neither succeeded nor failed.
+
+## Fleets
+
+The commands of [Manage a fleet](../fleets/index.md), run on the hub's host. Captured against a hub
+serving one fleet of two instances.
+
+### A change
+
+```sh
+logctl --json --fleet orders set logger com.acme.orders.Payments DEBUG for 30m --reason "INC-4127 payment retries"
+```
+
+```json
+{
+  "fleet": "orders",
+  "revision": 1,
+  "saved": true,
+  "request": "cab288df-a075-46bf-8bea-0e5436608bf0",
+  "changes": [
+    "com.acme.orders.Payments → DEBUG (for 30m)"
+  ],
+  "notes": [],
+  "nodes": [
+    {
+      "node": "orders-1",
+      "id": "eb27805e5618aa024fbbf1494083c49d",
+      "state": "applied",
+      "detail": "",
+      "connected": true,
+      "revision": 1
+    },
+    {
+      "node": "orders-2",
+      "id": "30941fb1d528a3297f682bd49f87f55d",
+      "state": "applied",
+      "detail": "",
+      "connected": true,
+      "revision": 1
+    }
+  ]
+}
+```
+
+- `revision` is the fleet's revision the change was saved as, and `saved` is `true`. A change that
+  wasn't saved exits with 9 or 10 and prints no document.
+- `changes` says what the change did, as the text output does; `notes` holds anything else worth
+  saying, such as an audit record the hub couldn't write.
+- `nodes` has one row per instance, connected or not. `state` is `applied`, `partly` or
+  `out-of-date`; `detail` says what didn't apply, or since when an instance is disconnected.
+  `revision` is the latest revision the instance reported, or `-1` before it reported one.
+
+### A read
+
+```sh
+logctl --json --fleet orders list loggers com.acme --node orders-1
+```
+
+```json
+{
+  "fleet": "orders",
+  "instances": [
+    {
+      "instance": "orders-1",
+      "node": "eb27805e5618aa024fbbf1494083c49d",
+      "exitCode": 0,
+      "result": {
+        "loggers": [
+          {
+            "name": "com.acme.orders.Payments",
+            "configuredLevel": null,
+            "effectiveLevel": "DEBUG",
+            "overrideActive": true,
+            "overrideSource": "hub",
+            "overrideReason": "INC-4127 payment retries",
+            "tier": "FOR",
+            "expiresAt": "2026-12-06T07:31:43.968130269Z",
+            "vendorDefaultLevel": null,
+            "resetToNative": false,
+            "recipe": null,
+            "forcedBy": null
+          }
+        ]
+      },
+      "error": null
+    }
+  ],
+  "skipped": [],
+  "succeeded": 1,
+  "failed": 0
+}
+```
+
+The same shape as [`--target`](#several-instances), with `fleet` in place of `target`. Each instance's `result`
+is what `logctl --json` prints for that command on one JVM, and `node` is the instance's id on the hub.
+An instance that didn't answer has `exitCode` `null` and the reason in `error`. `skipped` is always
+empty.
+
+### list fleets
+
+```sh
+logctl --json list fleets
+```
+
+```json
+{
+  "hub": "prod-hub",
+  "fleets": [
+    {
+      "name": "orders",
+      "available": true,
+      "revision": 1,
+      "settings": 1,
+      "nodes": 2
+    }
+  ],
+  "warnings": []
+}
+```
+
+An unavailable fleet has `"available": false` and why in `reason`. `warnings` holds the warning
+about fleets with similar names.
+
+### hub status
+
+```sh
+logctl --json hub status
+```
+
+```json
+{
+  "name": "prod-hub",
+  "version": "1.1.0-alpha.2-SNAPSHOT",
+  "state": "serving",
+  "waitingForServe": false,
+  "problems": [],
+  "storage": {
+    "path": "/var/lib/logaperture-hub/disk/state",
+    "device": "/dev/sdb2",
+    "fileSystemType": "ext4",
+    "freeBytes": 567561441280,
+    "totalBytes": 2956339462144
+  },
+  "listen": "0.0.0.0:8443",
+  "keyPins": [
+    "sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I="
+  ],
+  "startedAt": "2026-12-06T07:01:30.624Z",
+  "fleets": [
+    {
+      "name": "orders",
+      "available": true,
+      "revision": 1,
+      "settings": 1,
+      "nodes": 2,
+      "reason": ""
+    }
+  ],
+  "warnings": []
+}
+```
+
+`state` is `serving` or `maintenance`. `problems` lists why the hub isn't serving, or what
+is wrong while it serves, each with a `code`, a `message` and a `repair`. `waitingForServe` is `true`
+once a setup or repair is done and the hub waits for `logctl hub serve`. A size the hub couldn't read
+is `-1`.
+
+### Backup and repair
+
+`compare`, `restore`, `rebuild-list`, `start-empty` and `delete-fleet` print the same document:
+
+```sh
+logctl --json hub restore backups/hub-2026-12-06.json --yes --reason "undo the reset"
+```
+
+```json
+{
+  "done": true,
+  "waitingForServe": false,
+  "items": [
+    {
+      "fleet": "orders",
+      "action": "add-setting",
+      "detail": "level DEBUG on com.acme.orders.Payments (for 29m 56s)"
+    },
+    {
+      "fleet": "orders",
+      "action": "saved",
+      "detail": "revision 3"
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `done` is `false` for `compare`, which changes nothing, and for a preview.
+- Each item names a fleet (`""` for the fleet list itself), an `action`, and a `detail` for people.
+  The actions: `add-setting` and `remove-setting` (what a restore would change), `unchanged`,
+  `new-fleet`, `replace-unavailable`, `only-on-hub`, `unavailable-in-backup`, `list` (the fleet list
+  is written, or a fleet is added to it), `missing` (a fleet named with `--missing`), `start-empty`,
+  `delete`, `kept-copy` (a damaged file copied aside; `detail` is its path) and `saved` (the fleet's
+  new revision).
+
+`backup` prints where it wrote the backup and what it holds:
+`{"file":"…","fleets":1,"unavailable":0,"bytes":867}`.
 
 ## Attaching
 

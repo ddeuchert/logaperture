@@ -60,6 +60,11 @@
       <artifactId>logaperture-cli</artifactId>
       <version>${project.version}</version>
     </dependency>
+    <dependency>
+      <groupId>org.logaperture</groupId>
+      <artifactId>logaperture-hub</artifactId>
+      <version>${project.version}</version>
+    </dependency>
   </dependencies>
 
   <build>

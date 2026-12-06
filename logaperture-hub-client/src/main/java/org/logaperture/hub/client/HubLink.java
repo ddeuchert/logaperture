@@ -517,8 +517,10 @@ public final class HubLink {
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof SSLHandshakeException || hasCertificateProblem(cause)) {
-                throw new Retry("the hub's key isn't one of the pinned keys (" + rootMessage(cause) + ")",
-                        REFUSED_BACKOFF);
+                // The pin check's own message names the key the hub showed; any other handshake failure says so.
+                String root = rootMessage(cause);
+                throw new Retry(root.contains("isn't one of the pinned keys") ? root
+                        : "the TLS handshake with the hub failed (" + root + ")", REFUSED_BACKOFF);
             }
             throw new Retry(cause instanceof java.net.http.HttpTimeoutException ? "no answer in time"
                     : rootMessage(cause), null);

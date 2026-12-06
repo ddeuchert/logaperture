@@ -575,6 +575,20 @@ final class Nodes {
         return count;
     }
 
+    /** The highest revision sent to, or reported by, any connected node of the fleet; 0 with none. */
+    synchronized long highestRevision(String fleetKey) {
+        long highest = 0;
+        for (Session session : sessions.values()) {
+            if (session.fleetKey.equals(fleetKey)) {
+                highest = Math.max(highest, session.sentRevision);
+                if (session.status.sequence() != 0) {
+                    highest = Math.max(highest, session.status.revision());
+                }
+            }
+        }
+        return highest;
+    }
+
     /** The latest status each connected node of the fleet reported, by node id (for tests and slice 4's reads). */
     synchronized Map<String, Status> statuses(String fleetKey) {
         Map<String, Status> statuses = new LinkedHashMap<>();

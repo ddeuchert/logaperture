@@ -558,6 +558,7 @@ final class FleetCommand {
 
     /** The fleet's name as the hub has it; exit 2, suggesting similar names, when it has no such fleet (#17). */
     static String knownFleet(HubStatusData status, String asked) {
+        requireServing(status);
         List<String> similar = new ArrayList<>();
         for (HubFleetData fleet : status.getFleets()) {
             if (Names.key(fleet.getName()).equals(Names.key(asked))) {
@@ -580,10 +581,22 @@ final class FleetCommand {
     }
 
     /**
+     * Exit 9 when the hub isn't serving (C7): in maintenance it hasn't loaded its fleets, so "no such fleet" would be
+     * wrong, and it would refuse the change or read anyway.
+     */
+    static void requireServing(HubStatusData status) {
+        if (!status.getState().equals(HubStatusData.SERVING)) {
+            throw new CliError(CliError.UNAVAILABLE, "Hub " + status.getName() + " is in maintenance, not answering "
+                    + "nodes, so nothing was done. 'logctl hub status' says why.");
+        }
+    }
+
+    /**
      * The fleet to change when {@code --fleet} wasn't given (#17): asked for on a terminal, otherwise exit 2 naming
      * the fleets.
      */
     static String askFleet(HubStatusData status, Prompter question) {
+        requireServing(status);
         List<HubFleetData> fleets = status.getFleets();
         if (fleets.isEmpty()) {
             throw usage("Hub " + status.getName() + " has no fleets yet: a fleet is made when its first node connects.");
@@ -649,7 +662,13 @@ final class FleetCommand {
             out.println(Json.write(doc));
             return CliError.OK;
         }
-        if (status.getFleets().isEmpty()) {
+        if (!status.getState().equals(HubStatusData.SERVING)) {
+            out.println("Hub " + status.getName() + " is in maintenance, not answering nodes: 'logctl hub status' says "
+                    + "why.");
+            if (status.getFleets().isEmpty()) {
+                return CliError.OK;
+            }
+        } else if (status.getFleets().isEmpty()) {
             out.println("Hub " + status.getName() + " has no fleets yet: a fleet is made when its first node "
                     + "connects.");
             return CliError.OK;
@@ -658,7 +677,7 @@ final class FleetCommand {
         for (HubFleetData fleet : status.getFleets()) {
             rows.add(List.of(fleet.getName(), fleet.isAvailable() ? Long.toString(fleet.getRevision()) : "-",
                     Integer.toString(fleet.getSettings()), Integer.toString(fleet.getNodes()),
-                    fleet.isAvailable() ? "" : "unavailable: " + fleet.getReason()));
+                    fleet.isAvailable() ? "available" : "unavailable: " + fleet.getReason()));
         }
         out.println(Format.table(List.of("FLEET", "REVISION", "SETTINGS", "NODES", "STATE"), rows).stripTrailing());
         for (String warning : warnings) {

@@ -20,6 +20,8 @@ import org.logaperture.hub.control.HubControlMXBean;
 import org.logaperture.hub.control.HubFleetData;
 import org.logaperture.hub.control.HubProblemData;
 import org.logaperture.hub.control.HubRefusedException;
+import org.logaperture.hub.control.HubRepairData;
+import org.logaperture.hub.control.HubRepairItemData;
 import org.logaperture.hub.control.HubSetupData;
 import org.logaperture.hub.control.HubStatusData;
 import org.logaperture.hub.protocol.Json;
@@ -98,6 +100,54 @@ class HubCommandTest {
         @Override
         public org.logaperture.hub.control.HubResultsData results(String fleet, long revision) {
             throw new UnsupportedOperationException("not a hub command");
+        }
+
+        /** What a repair's preview and its result hold. */
+        List<HubRepairItemData> items = List.of(new HubRepairItemData("Orders", "add-setting",
+                "level DEBUG on com.acme (sticky)"), new HubRepairItemData("Billing", "unchanged",
+                        "the same 1 setting as the backup"));
+        boolean waiting = true;
+
+        private HubRepairData repair(String call, boolean confirm) {
+            calls.add(call + " " + confirm);
+            List<HubRepairItemData> shown = new ArrayList<>(items);
+            if (confirm) {
+                shown.add(new HubRepairItemData("Orders", "kept-copy", "/d/state/fleets/orders.json.damaged-1"));
+                shown.add(new HubRepairItemData("Orders", "saved", "revision 7"));
+            }
+            return new HubRepairData(confirm, confirm && waiting, shown, List.of("The backup was made by hub old."));
+        }
+
+        @Override
+        public String backup() {
+            calls.add("backup");
+            return "{\"format\":1,\"kind\":\"logaperture-hub-backup\",\"fleets\":[{\"fleet\":\"Orders\"},"
+                    + "{\"fleet\":\"Billing\",\"unavailable\":\"its file is missing\"}]}\n";
+        }
+
+        @Override
+        public HubRepairData compare(String backup) {
+            return repair("compare " + backup.strip(), false);
+        }
+
+        @Override
+        public HubRepairData restore(String backup, String fleet, boolean confirm, String operator, String reason) {
+            return repair("restore " + fleet + " " + reason, confirm);
+        }
+
+        @Override
+        public HubRepairData rebuildList(List<String> missing, boolean confirm, String operator) {
+            return repair("rebuild-list " + missing, confirm);
+        }
+
+        @Override
+        public HubRepairData startEmpty(String fleet, boolean confirm, String operator, String reason) {
+            return repair("start-empty " + fleet, confirm);
+        }
+
+        @Override
+        public HubRepairData deleteFleet(String fleet, boolean confirm, String operator, String reason) {
+            return repair("delete-fleet " + fleet, confirm);
         }
     }
 
@@ -221,6 +271,7 @@ class HubCommandTest {
         assertEquals(CliError.USAGE, run("", false, "hub", "status", "--pid", "x"));
         assertEquals(CliError.USAGE, run("", false, "hub", "status", "--frobnicate"));
         assertTrue(err().contains("logctl hub status|setup|serve"), err());
+        assertTrue(err().contains("logctl hub backup|compare|restore"), err());
         assertEquals(List.of(), connections);
         assertEquals(0, run("", false, "hub", "--help"));
         assertTrue(out().contains("logctl hub — Look after the LogAperture Hub"), out());
@@ -248,5 +299,96 @@ class HubCommandTest {
                 new PrintStream(asked, true, StandardCharsets.UTF_8));
         assertEquals(200, HubDiscovery.resolve(null, null, question, two));
         assertTrue(asked.toString(StandardCharsets.UTF_8).contains("'9' isn't in the list."));
+    }
+
+    // --- backup and repair (doc/specs/hub.md "Administration", slice 6) ---------------------------------------------
+
+    @org.junit.jupiter.api.io.TempDir
+    java.nio.file.Path temp;
+
+    @Test
+    void backupWritesItsFile_andNeverReplacesOne() throws Exception {
+        java.nio.file.Path file = temp.resolve("hub.backup");
+        assertEquals(0, run("", false, "hub", "backup", "--out", file.toString()));
+        assertTrue(java.nio.file.Files.readString(file).contains("logaperture-hub-backup"));
+        assertTrue(out().startsWith("Backup of 2 fleets written to " + file), out());
+        assertTrue(out().contains("1 of them is unavailable"), out());
+        assertTrue(out().contains("(131 bytes)"), out());
+        assertEquals("1.5 KB", HubCommand.size(1536));
+
+        assertEquals(CliError.USAGE, run("", false, "hub", "backup", "--out", file.toString()));
+        assertTrue(err().contains("never replaces a file"), err());
+        assertEquals(CliError.USAGE, run("", false, "hub", "backup"));
+    }
+
+    @Test
+    void compareOnlyShows() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.writeString(temp.resolve("b"), "BACKUP");
+        assertEquals(0, run("", true, "hub", "compare", file.toString()));
+        assertEquals(List.of("compare BACKUP false"), hub.calls);
+        assertTrue(out().startsWith("""
+                Fleet Orders:
+                  + level DEBUG on com.acme (sticky)
+                Fleet Billing:
+                  the same 1 setting as the backup
+                """), out());
+        assertTrue(out().contains("Warning: The backup was made by hub old."), out());
+    }
+
+    @Test
+    void restoreShowsAsksAndApplies() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.writeString(temp.resolve("b"), "BACKUP");
+        assertEquals(0, run("n\n", true, "hub", "restore", file.toString()));
+        assertEquals(List.of("restore   false"), hub.calls);
+        assertTrue(out().contains("Nothing changed."), out());
+
+        hub.calls.clear();
+        assertEquals(0, run("y\n", true, "hub", "restore", file.toString(), "--fleet", "Orders", "--reason", "r"));
+        assertEquals(List.of("restore Orders r false", "restore Orders r true"), hub.calls);
+        assertTrue(out().contains("Fleet Orders's old file is kept as /d/state/fleets/orders.json.damaged-1"), out());
+        assertTrue(out().contains("Fleet Orders saved as revision 7.\n"), out());
+        assertTrue(out().endsWith("Done. The hub answers nodes again once you run: logctl hub serve\n"), out());
+
+        assertEquals(CliError.USAGE, run("", false, "hub", "restore", file.toString()));
+        assertTrue(err().contains("needs --yes, or a terminal"), err());
+        assertEquals(CliError.USAGE, run("", false, "hub", "restore", temp.resolve("none").toString(), "--yes"));
+        assertTrue(err().contains("Can't read the backup"), err());
+    }
+
+    @Test
+    void nothingToDoIsNotAsked() throws Exception {
+        hub.items = List.of(new HubRepairItemData("Billing", "unchanged", "the same 1 setting as the backup"));
+        java.nio.file.Path file = java.nio.file.Files.writeString(temp.resolve("b"), "BACKUP");
+        assertEquals(0, run("", true, "hub", "restore", file.toString()));
+        assertEquals(List.of("restore   false"), hub.calls);
+        assertTrue(out().endsWith("Nothing to do: the hub already has this.\n"), out());
+    }
+
+    @Test
+    void writingTheListAloneIsSomethingToDo() throws Exception {
+        hub.items = List.of(new HubRepairItemData("Billing", "unchanged", "the same 1 setting as the backup"),
+                new HubRepairItemData("", "list", "written again, with 1 fleet: Billing"));
+        java.nio.file.Path file = java.nio.file.Files.writeString(temp.resolve("b"), "BACKUP");
+        assertEquals(0, run("", false, "hub", "restore", file.toString(), "--yes"));
+        assertEquals(List.of("restore   false", "restore   true"), hub.calls);
+        assertTrue(out().contains("The fleet list:\n  written again, with 1 fleet: Billing\n"), out());
+    }
+
+    @Test
+    void theRepairsTakeTheirOwnArguments() {
+        assertEquals(0, run("", false, "hub", "rebuild-list", "--missing", "Lost", "--missing", "Gone", "--yes"));
+        assertEquals(0, run("", false, "hub", "start-empty", "--fleet", "Billing", "--yes"));
+        assertEquals(0, run("", false, "--json", "hub", "delete-fleet", "Billing", "--yes"));
+        assertEquals(List.of("rebuild-list [Lost, Gone] false", "rebuild-list [Lost, Gone] true",
+                "start-empty Billing false", "start-empty Billing true", "delete-fleet Billing false",
+                "delete-fleet Billing true"), hub.calls);
+        assertTrue(out().contains("{\"done\":true,\"waitingForServe\":true,\"items\":[{\"fleet\":\"Orders\","
+                + "\"action\":\"add-setting\""), out());
+
+        assertEquals(CliError.USAGE, run("", false, "hub", "start-empty", "Billing"));
+        assertEquals(CliError.USAGE, run("", false, "hub", "delete-fleet"));
+        assertEquals(CliError.USAGE, run("", false, "hub", "status", "--out", "x"));
+        assertTrue(err().contains("--out doesn't apply to logctl hub status."), err());
+        assertEquals(CliError.USAGE, run("", false, "hub", "serve", "--missing", "x"));
     }
 }

@@ -1,0 +1,56 @@
+#!/bin/sh
+#
+# Copyright 2026 David Deuchert
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Launcher for LogAperture Hub (doc/specs/hub.md, C4):
+#
+#   bin/logaperture-hub --config <file> [--maintenance]
+#
+# Runs in the foreground, logging to stdout, so a service manager or container
+# runtime can start, stop and log it. JAVA_HOME, when set, is the only Java
+# considered; JAVA_OPTS is passed to the JVM (for example -Xmx256m).
+
+here=$(cd "$(dirname "$0")" && pwd)
+
+# The distribution zip puts the jar in ../lib; a source-tree build leaves it in
+# ../target.
+jar=""
+for candidate in "$here/../lib/logaperture-hub.jar" "$here/../target/logaperture-hub.jar"; do
+  if [ -f "$candidate" ]; then
+    jar="$candidate"
+    break
+  fi
+done
+
+if [ -z "$jar" ]; then
+  echo "logaperture-hub: logaperture-hub.jar not found in ../lib or ../target — in a source tree, run 'mvn -pl logaperture-hub package' first." >&2
+  exit 1
+fi
+
+if [ -n "${JAVA_HOME:-}" ]; then
+  java_cmd="$JAVA_HOME/bin/java"
+  if [ ! -x "$java_cmd" ]; then
+    echo "logaperture-hub: JAVA_HOME is set to $JAVA_HOME but $java_cmd was not found." >&2
+    exit 1
+  fi
+else
+  java_cmd=java
+fi
+
+# exec, so the service manager's stop signal reaches the JVM, which then says
+# goodbye to nothing (nodes reconnect) and releases its storage lock.
+# JAVA_OPTS is deliberately unquoted so it splits into separate arguments.
+# shellcheck disable=SC2086
+exec "$java_cmd" ${JAVA_OPTS:-} -jar "$jar" "$@"

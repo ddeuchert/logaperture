@@ -723,4 +723,281 @@ class HubTest {
         assertEquals(HubRefusedException.NOT_APPLICABLE, assertThrows(HubRefusedException.class,
                 () -> proxy.nodes("Billing")).code());
     }
+
+    // --- backup and repair (doc/specs/hub.md "Administration", slice 6) ---------------------------------------------
+
+    private static List<String> actions(org.logaperture.hub.control.HubRepairData data) {
+        return data.getItems().stream().map(item -> item.getFleet() + " " + item.getAction()).toList();
+    }
+
+    private static org.logaperture.hub.protocol.Setting level(String logger, Long timeLeftMillis) {
+        return new org.logaperture.hub.protocol.Setting("id-" + logger.replace('.', '-'), org.logaperture.hub.protocol.Setting.Kind.LEVEL,
+                logger, "DEBUG", null, null, 0, false, timeLeftMillis == null
+                        ? org.logaperture.hub.protocol.Setting.Tier.STICKY
+                        : org.logaperture.hub.protocol.Setting.Tier.FOR, timeLeftMillis, null, "alice", 1L);
+    }
+
+    @Test
+    void aBackupComparesAndRestoresAsTheNextRevision_withoutWhatHasEnded() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 0), fleet("Billing", 1, 1));
+        Hub hub = hub(dir);
+        await(hub::ready);
+        hub.saveFleet("Orders", List.of(level("com.acme.kept", null), level("com.acme.ending", 300L)));
+        String backup = hub.backup();
+        assertTrue(backup.contains("\"kind\":\"logaperture-hub-backup\""), backup);
+        hub.saveFleet("Orders", List.of());
+
+        var compared = hub.compare(backup);
+        assertEquals(List.of("Orders add-setting", "Orders add-setting", "Billing unchanged"), actions(compared));
+        assertFalse(compared.isDone());
+
+        Thread.sleep(400); // the for-setting ends
+        var preview = hub.restore(backup, "", false, "alice", "");
+        assertEquals(List.of("Orders add-setting", "Billing unchanged"), actions(preview));
+        assertEquals(4, new Storage(dir).readFleet("Orders").revision(), "a preview changes nothing");
+
+        var done = hub.restore(backup, "", true, "alice", "back to before the incident");
+        assertTrue(done.isDone());
+        Storage.Fleet restored = new Storage(dir).readFleet("Orders");
+        assertEquals(5, restored.revision(), "the next revision");
+        assertEquals(1, restored.settings().size(), "what ended stays ended");
+        assertEquals(1, new Storage(dir).readFleet("Billing").revision(), "an unchanged fleet isn't written");
+        String audit = Files.readString(dir.resolve("audit/orders.log"));
+        assertTrue(audit.contains("\"action\":\"restore\"") && audit.contains("back to before the incident"), audit);
+    }
+
+    @Test
+    void aDamagedOrForeignBackupIsRefused() throws Exception {
+        Hub hub = hub(setUpStorage("state", fleet("Orders", 2, 1)));
+        await(hub::ready);
+        String backup = hub.backup();
+        HubRefusedException edited = assertThrows(HubRefusedException.class,
+                () -> hub.compare(backup.replace("\"revision\":2", "\"revision\":9")));
+        assertEquals(HubRefusedException.NOT_APPLICABLE, edited.code());
+        assertTrue(edited.getMessage().contains("checksum"), edited.getMessage());
+        assertTrue(assertThrows(HubRefusedException.class, () -> hub.compare("{\"fleets\":[]}")).getMessage()
+                .contains("isn't a hub backup"));
+        assertTrue(assertThrows(HubRefusedException.class, () -> hub.restore(backup, "Nope", true, "alice", ""))
+                .getMessage().contains("no fleet Nope"));
+    }
+
+    @Test
+    void aWholeRestoreRepairsALostList_thenWaitsForServe() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        Hub first = hub(dir);
+        await(first::ready);
+        String backup = first.backup();
+        first.close();
+        Files.delete(dir.resolve(Storage.LIST));
+        new Storage(dir).writeFleet(fleet("Search", 3, 1)); // a fleet the backup doesn't have
+
+        Hub hub = hub(dir);
+        assertEquals(List.of("list-missing"), problemCodes(hub));
+        assertThrows(HubRefusedException.class, hub::backup);
+        assertEquals(HubRefusedException.NOT_APPLICABLE, assertThrows(HubRefusedException.class,
+                () -> hub.restore(backup, "Orders", true, "alice", "")).code(), "one fleet can't mend the list");
+
+        var preview = hub.restore(backup, "", false, "alice", "");
+        assertEquals(List.of("Orders unchanged", "Billing unchanged", " list"), actions(preview),
+                "files that match the backup still need the list written, so the preview says so");
+        var done = hub.restore(backup, "", true, "alice", "");
+        assertTrue(done.isDone());
+        assertTrue(done.isWaitingForServe(), "a repair in maintenance waits for serve");
+        assertEquals(2, new Storage(dir).readFleet("Orders").revision(), "a matching file isn't written");
+        assertEquals(List.of("Orders", "Billing", "Search"), new Storage(dir).readList(),
+                "the backup's fleets, then the files it doesn't name");
+        hub.serve();
+        assertTrue(hub.ready());
+    }
+
+    @Test
+    void aRestoreReplacesADamagedFleetFile_keepingACopy() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1));
+        Hub first = hub(dir);
+        await(first::ready);
+        String backup = first.backup();
+        first.close();
+        Path file = dir.resolve("fleets/orders.json");
+        Files.writeString(file, "{damaged");
+
+        Hub hub = hub(dir);
+        await(hub::ready);
+        assertFalse(hub.status().getFleets().get(0).isAvailable());
+        var done = hub.restore(backup, "orders", true, "alice", "");
+        assertTrue(actions(done).contains("Orders replace-unavailable"), actions(done).toString());
+        String copy = done.getItems().stream().filter(item -> item.getAction().equals("kept-copy")).findFirst()
+                .orElseThrow().getDetail();
+        assertEquals("{damaged", Files.readString(Path.of(copy)));
+        assertTrue(hub.status().getFleets().get(0).isAvailable(), "serving: it takes effect at once");
+        assertEquals(3, new Storage(dir).readFleet("Orders").revision());
+    }
+
+    @Test
+    void rebuildList_listsTheFilesAndTheNamedMissingOnes() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        Hub fine = hub(dir);
+        await(fine::ready);
+        assertEquals(HubRefusedException.NOT_APPLICABLE, assertThrows(HubRefusedException.class,
+                () -> fine.rebuildList(List.of(), false, "alice")).code());
+        fine.close();
+        Files.delete(dir.resolve(Storage.LIST));
+
+        Hub hub = hub(dir);
+        var preview = hub.rebuildList(List.of("Lost"), false, "alice");
+        assertEquals(List.of(" list", "Billing list", "Orders list", "Lost missing"), actions(preview));
+        assertTrue(preview.getWarnings().get(0).contains("--missing"));
+        assertThrows(java.nio.file.NoSuchFileException.class, () -> new Storage(dir).readList());
+
+        hub.rebuildList(List.of("Lost"), true, "alice");
+        hub.serve();
+        List<HubFleetData> fleets = hub.status().getFleets();
+        assertEquals(3, fleets.size());
+        assertEquals("its file is missing", fleets.get(2).getReason(), "a missing fleet stays unavailable");
+    }
+
+    @Test
+    void startEmpty_onlyForAnUnavailableFleet() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        Files.delete(dir.resolve("fleets/billing.json"));
+        Hub hub = hub(dir);
+        await(hub::ready);
+        assertEquals(HubRefusedException.NOT_APPLICABLE, assertThrows(HubRefusedException.class,
+                () -> hub.startEmpty("Orders", true, "alice", "")).code());
+
+        assertEquals(List.of("Billing start-empty"), actions(hub.startEmpty("billing", false, "alice", "")));
+        hub.startEmpty("billing", true, "alice", "lost in the outage");
+        HubFleetData billing = hub.status().getFleets().get(1);
+        assertTrue(billing.isAvailable());
+        assertEquals(0, billing.getSettings());
+        assertTrue(Files.readString(dir.resolve("audit/billing.log")).contains("\"action\":\"start-empty\""));
+    }
+
+    @Test
+    void deleteFleet_onlyWithNoNodeConnected() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        Hub hub = hub(dir);
+        await(hub::ready);
+        assertEquals(200, join(hub, "Orders", "n-1"));
+        assertTrue(assertThrows(HubRefusedException.class, () -> hub.deleteFleet("Orders", true, "alice", ""))
+                .getMessage().contains("1 connected node"));
+
+        assertEquals(List.of("Billing delete"), actions(hub.deleteFleet("Billing", false, "alice", "")));
+        hub.deleteFleet("Billing", true, "alice", "service retired");
+        assertEquals(List.of("Orders"), new Storage(dir).readList());
+        assertFalse(Files.exists(dir.resolve("fleets/billing.json")));
+        assertTrue(Files.readString(dir.resolve("audit/billing.log")).contains("service retired"), "audit is kept");
+        assertEquals(1, hub.status().getFleets().size());
+    }
+
+    @Test
+    void rebuildList_withTheListLoaded_keepsAListedFleetWhoseFileIsGone() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        Files.delete(dir.resolve("fleets/billing.json"));
+        new Storage(dir).writeFleet(fleet("Payments", 3, 1));
+        Hub hub = hub(dir);
+        assertEquals(List.of("unlisted-file"), problemCodes(hub));
+
+        var preview = hub.rebuildList(List.of(), false, "alice");
+        assertEquals(List.of(" list", "Orders unchanged", "Billing unchanged", "Payments list"), actions(preview));
+        hub.rebuildList(List.of(), true, "alice");
+        assertEquals(List.of("Orders", "Billing", "Payments"), new Storage(dir).readList());
+    }
+
+    @Test
+    void anUnusableSettingInAnUnlistedFileMakesItUnavailable_notACrash() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1));
+        Hub first = hub(dir);
+        await(first::ready);
+        String backup = first.backup();
+        first.close();
+        Files.delete(dir.resolve(Storage.LIST));
+        Map<String, Object> bad = new java.util.LinkedHashMap<>(org.logaperture.hub.protocol.Json.asObject(
+                fleet("Orders", 2, 1).settings().get(0), "s"));
+        bad.put("level", "NOT-A-LEVEL");
+        new Storage(dir).writeFleet(new Storage.Fleet("Orders", 2, List.of(bad)));
+
+        Hub hub = hub(dir);
+        assertEquals(List.of("Orders replace-unavailable", "Orders add-setting", " list"),
+                actions(hub.restore(backup, "", false, "alice", "")));
+        assertTrue(hub.restore(backup, "", true, "alice", "").isDone());
+        assertEquals(1, new Storage(dir).readFleet("Orders").settings().size());
+    }
+
+    @Test
+    void fleetFilesThatCantBeListedRefuseTheRepairCleanly() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1));
+        Files.delete(dir.resolve(Storage.LIST));
+        Hub hub = hub(dir);
+        Path folder = dir.resolve("fleets");
+        assertTrue(folder.toFile().setReadable(false));
+        try {
+            HubRefusedException refused = assertThrows(HubRefusedException.class,
+                    () -> hub.rebuildList(List.of(), true, "alice"));
+            assertEquals(HubRefusedException.UNAVAILABLE, refused.code());
+            assertTrue(refused.getMessage().contains("Nothing was changed"), refused.getMessage());
+        } finally {
+            folder.toFile().setReadable(true);
+        }
+    }
+
+    @Test
+    void aRestoreThatFailsPartwayKeepsWhatItSavedInEffect() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        FaultyOps ops = new FaultyOps();
+        Hub hub = hub(dir, ops, false);
+        await(hub::ready);
+        String backup = hub.backup();
+        hub.saveFleet("Orders", List.of());
+        hub.saveFleet("Billing", List.of());
+
+        ops.failWriteOf = "billing.json";
+        HubRefusedException refused = assertThrows(HubRefusedException.class,
+                () -> hub.restore(backup, "", true, "alice", ""));
+        assertEquals(HubRefusedException.UNAVAILABLE, refused.code());
+        assertTrue(refused.getMessage().contains("Restored before it failed, and in effect: Orders (revision 4)"),
+                refused.getMessage());
+        HubFleetData orders = hub.status().getFleets().get(0);
+        assertEquals(4, orders.getRevision(), "the hub serves what it saved");
+        assertEquals(1, orders.getSettings());
+    }
+
+    @Test
+    void aRestoreKeepsTheFleetLimit() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        Hub first = hub(dir);
+        await(first::ready);
+        String backup = first.backup();
+        first.deleteFleet("Billing", true, "alice", "");
+        first.close();
+
+        maxFleets = 1;
+        Hub hub = hub(dir);
+        await(hub::ready);
+        HubRefusedException refused = assertThrows(HubRefusedException.class,
+                () -> hub.restore(backup, "", false, "alice", ""));
+        assertEquals(HubRefusedException.NOT_APPLICABLE, refused.code());
+        assertTrue(refused.getMessage().contains("2 fleets, more than it may have"), refused.getMessage());
+    }
+
+    @Test
+    void aRepairNumbersItsRevisionPastAnyTheFleetHad() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 50, 1));
+        Path billing = dir.resolve("fleets/billing.json");
+        Files.writeString(billing, Files.readString(billing).replace("\"checksum\"", "\"damage\""));
+        Hub hub = hub(dir);
+        await(hub::ready);
+        assertFalse(hub.status().getFleets().get(1).isAvailable());
+
+        hub.startEmpty("Billing", true, "alice", "");
+        assertEquals(51, new Storage(dir).readFleet("Billing").revision(), "past the damaged file's revision");
+
+        Files.writeString(dir.resolve("fleets/orders.json"), "{damaged");
+        Files.writeString(dir.resolve("audit/orders.log"), "{\"fleet\":\"Orders\",\"revision\":77}\n",
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        hub.close();
+        Hub again = hub(dir);
+        await(again::ready);
+        again.startEmpty("Orders", true, "alice", "");
+        assertEquals(78, new Storage(dir).readFleet("Orders").revision(), "past the audit file's revision");
+    }
 }

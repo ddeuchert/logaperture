@@ -47,6 +47,16 @@
       <fileMode>0644</fileMode>
       <lineEnding>dos</lineEnding>
     </fileSet>
+    <!-- LogAperture Hub's launcher (doc/specs/hub.md, C4): POSIX only, as the hub runs on Linux. -->
+    <fileSet>
+      <directory>${project.basedir}/../logaperture-hub/bin</directory>
+      <outputDirectory>bin</outputDirectory>
+      <includes>
+        <include>logaperture-hub</include>
+      </includes>
+      <fileMode>0755</fileMode>
+      <lineEnding>unix</lineEnding>
+    </fileSet>
     <!-- Top-level README for the bundle. -->
     <fileSet>
       <directory>${project.basedir}/src/dist</directory>
@@ -86,6 +96,12 @@
       <source>${project.basedir}/../logaperture-cli/target/logaperture-cli.jar</source>
       <outputDirectory>lib</outputDirectory>
       <destName>logaperture-cli.jar</destName>
+      <fileMode>0644</fileMode>
+    </file>
+    <file>
+      <source>${project.basedir}/../logaperture-hub/target/logaperture-hub.jar</source>
+      <outputDirectory>lib</outputDirectory>
+      <destName>logaperture-hub.jar</destName>
       <fileMode>0644</fileMode>
     </file>
     <file>
