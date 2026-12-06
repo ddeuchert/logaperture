@@ -389,7 +389,8 @@ final class HelpTopics {
                                     + "as a disk mounted again, serves without it.",
                             "The repairs: `backup --out <file>`, `compare <file>`, `restore <file> [--fleet "
                                     + "<name>]`, `rebuild-list [--missing <fleet>]...`, `start-empty --fleet <name>` "
-                                    + "and `delete-fleet <name>`; the last four also take `--reason <text>`.",
+                                    + "and `delete-fleet <name>`; `restore`, `start-empty` and `delete-fleet` also take "
+                                    + "`--reason <text>`.",
                             "`backup` writes every fleet's settings and the fleet list to one file, taken at "
                                     + "one moment, and never over an existing file. It holds no join token or key: "
                                     + "back those up apart from it, and more strictly. `compare` shows how a backup "
@@ -419,7 +420,8 @@ final class HelpTopics {
                             new Option("--fleet <name>", "`restore`: only this fleet. `start-empty`: the fleet."),
                             new Option("--missing <fleet>", "`rebuild-list`: a fleet whose file is lost too. "
                                     + "Repeat it for each."),
-                            new Option("--reason <text>", "Why, for the audit records.")),
+                            new Option("--reason <text>", "`restore`, `start-empty` and `delete-fleet`: why, for the "
+                                    + "audit records.")),
                     List.of("logctl hub status", "logctl hub setup", "logctl hub serve --hub prod-hub",
                             "logctl hub backup --out /var/backups/hub-2026-12-05.json",
                             "logctl hub restore /var/backups/hub-2026-12-05.json --fleet orders")),

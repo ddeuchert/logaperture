@@ -107,6 +107,8 @@ class HubCommandTest {
                 "level DEBUG on com.acme (sticky)"), new HubRepairItemData("Billing", "unchanged",
                         "the same 1 setting as the backup"));
         boolean waiting = true;
+        /** Whether a repair leaves the hub in maintenance with a problem still to mend. */
+        boolean maintenance;
 
         private HubRepairData repair(String call, boolean confirm) {
             calls.add(call + " " + confirm);
@@ -115,7 +117,7 @@ class HubCommandTest {
                 shown.add(new HubRepairItemData("Orders", "kept-copy", "/d/state/fleets/orders.json.damaged-1"));
                 shown.add(new HubRepairItemData("Orders", "saved", "revision 7"));
             }
-            return new HubRepairData(confirm, confirm && waiting, shown, List.of("The backup was made by hub old."));
+            return new HubRepairData(confirm, confirm && waiting, confirm && !waiting && !maintenance, shown, List.of("The backup was made by hub old."));
         }
 
         @Override
@@ -356,6 +358,21 @@ class HubCommandTest {
     }
 
     @Test
+    void onlyAServingHubSendsARepairToItsNodes() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.writeString(temp.resolve("b"), "BACKUP");
+        hub.waiting = false;
+        assertEquals(0, run("", false, "hub", "restore", file.toString(), "--yes"));
+        assertTrue(out().contains("Fleet Orders saved as revision 7; its connected nodes take it now.\n"), out());
+        assertTrue(out().endsWith("Done.\n"), out());
+
+        hub.maintenance = true;
+        out.reset();
+        assertEquals(0, run("", false, "hub", "restore", file.toString(), "--yes"));
+        assertTrue(out().contains("Fleet Orders saved as revision 7.\n"), out());
+        assertTrue(out().endsWith("Done. The hub is still in maintenance: see logctl hub status\n"), out());
+    }
+
+    @Test
     void nothingToDoIsNotAsked() throws Exception {
         hub.items = List.of(new HubRepairItemData("Billing", "unchanged", "the same 1 setting as the backup"));
         java.nio.file.Path file = java.nio.file.Files.writeString(temp.resolve("b"), "BACKUP");
@@ -382,7 +399,7 @@ class HubCommandTest {
         assertEquals(List.of("rebuild-list [Lost, Gone] false", "rebuild-list [Lost, Gone] true",
                 "start-empty Billing false", "start-empty Billing true", "delete-fleet Billing false",
                 "delete-fleet Billing true"), hub.calls);
-        assertTrue(out().contains("{\"done\":true,\"waitingForServe\":true,\"items\":[{\"fleet\":\"Orders\","
+        assertTrue(out().contains("{\"done\":true,\"waitingForServe\":true,\"serving\":false,\"items\":[{\"fleet\":\"Orders\","
                 + "\"action\":\"add-setting\""), out());
 
         assertEquals(CliError.USAGE, run("", false, "hub", "start-empty", "Billing"));

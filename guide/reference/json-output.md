@@ -831,6 +831,7 @@ logctl --json hub restore backups/hub-2026-12-06.json --yes --reason "undo the r
 {
   "done": true,
   "waitingForServe": false,
+  "serving": true,
   "items": [
     {
       "fleet": "orders",
@@ -848,12 +849,16 @@ logctl --json hub restore backups/hub-2026-12-06.json --yes --reason "undo the r
 ```
 
 - `done` is `false` for `compare`, which changes nothing, and for a preview.
+- `waitingForServe` is `true` when the repair was made in maintenance and the hub now waits for
+  `logctl hub serve`. `serving` is `true` when the hub answers nodes, so a fleet the repair saved
+  reaches its connected nodes at once.
 - Each item names a fleet (`""` for the fleet list itself), an `action`, and a `detail` for people.
   The actions: `add-setting` and `remove-setting` (what a restore would change), `unchanged`,
   `new-fleet`, `replace-unavailable`, `only-on-hub`, `unavailable-in-backup`, `list` (the fleet list
   is written, or a fleet is added to it), `missing` (a fleet named with `--missing`), `start-empty`,
-  `delete`, `kept-copy` (a damaged file copied aside; `detail` is its path) and `saved` (the fleet's
-  new revision).
+  `delete`, `kept-copy` (a damaged file copied aside; `detail` is its path), `saved` (the fleet's
+  new revision) and `stray-file` (a file in `fleets/` whose name isn't a fleet name, which
+  `rebuild-list` leaves out of the list).
 
 `backup` prints where it wrote the backup and what it holds:
 `{"file":"…","fleets":1,"unavailable":0,"bytes":867}`.

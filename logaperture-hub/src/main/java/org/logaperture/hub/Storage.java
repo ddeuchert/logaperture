@@ -470,26 +470,45 @@ final class Storage {
             "\"revision\"\\s*:\\s*(\\d{1,18})");
 
     /**
-     * The highest revision recorded for the fleet in its file, read as text so a damaged file still tells, and in its
-     * audit file; 0 when neither has one. A repair numbers its revision past it.
+     * How much of the end of a fleet's audit file {@link #lastRecordedRevision} reads: revisions are recorded in the
+     * order they are made, so the latest are at the end, and an audit file that is never rotated can't slow a repair.
+     */
+    static final int AUDIT_TAIL_BYTES = 1 << 20;
+
+    /**
+     * The highest revision recorded for the fleet in its file, read as text so a damaged file still tells, and in the
+     * last {@link #AUDIT_TAIL_BYTES} of its audit file; 0 when neither has one. A repair, and a fleet created again
+     * after it was deleted, numbers its revision past it.
      */
     long lastRecordedRevision(String fleetName) throws IOException {
         long highest = 0;
-        for (Path file : List.of(fleetFile(fleetName), dir.resolve(AUDIT).resolve(Names.key(fleetName) + ".log"))) {
-            if (!Files.isRegularFile(file)) {
-                continue;
-            }
-            // An InputStreamReader replaces bytes that aren't UTF-8, where Files.newBufferedReader would throw.
-            try (java.io.BufferedReader lines = new java.io.BufferedReader(new java.io.InputStreamReader(
-                    Files.newInputStream(file), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = lines.readLine()) != null) {
-                    java.util.regex.Matcher matcher = REVISION.matcher(line);
-                    while (matcher.find()) {
-                        highest = Math.max(highest, Long.parseLong(matcher.group(1)));
-                    }
+        Path file = fleetFile(fleetName);
+        if (Files.isRegularFile(file)) {
+            byte[] saved = Files.readAllBytes(file); // small: a fleet holds at most Protocol.MAX_SETTINGS settings
+            highest = highestRevisionIn(saved, 0, saved.length);
+        }
+        Path audit = dir.resolve(AUDIT).resolve(Names.key(fleetName) + ".log");
+        if (Files.isRegularFile(audit)) {
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(audit,
+                    java.nio.file.StandardOpenOption.READ)) {
+                long size = channel.size();
+                java.nio.ByteBuffer tail = java.nio.ByteBuffer.allocate((int) Math.min(size, AUDIT_TAIL_BYTES));
+                long from = size - tail.capacity();
+                while (tail.hasRemaining() && channel.read(tail, from + tail.position()) >= 0) {
+                    // read until the buffer is full
                 }
+                highest = Math.max(highest, highestRevisionIn(tail.array(), 0, tail.position()));
             }
+        }
+        return highest;
+    }
+
+    private static long highestRevisionIn(byte[] bytes, int from, int length) {
+        // Decoding replaces bytes that aren't UTF-8, such as a character cut at the start of an audit tail.
+        java.util.regex.Matcher matcher = REVISION.matcher(new String(bytes, from, length, StandardCharsets.UTF_8));
+        long highest = 0;
+        while (matcher.find()) {
+            highest = Math.max(highest, Long.parseLong(matcher.group(1)));
         }
         return highest;
     }

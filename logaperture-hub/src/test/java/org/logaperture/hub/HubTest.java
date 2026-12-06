@@ -803,6 +803,7 @@ class HubTest {
         var done = hub.restore(backup, "", true, "alice", "");
         assertTrue(done.isDone());
         assertTrue(done.isWaitingForServe(), "a repair in maintenance waits for serve");
+        assertFalse(done.isServing(), "so nodes don't take it yet");
         assertEquals(2, new Storage(dir).readFleet("Orders").revision(), "a matching file isn't written");
         assertEquals(List.of("Orders", "Billing", "Search"), new Storage(dir).readList(),
                 "the backup's fleets, then the files it doesn't name");
@@ -959,6 +960,105 @@ class HubTest {
         HubFleetData orders = hub.status().getFleets().get(0);
         assertEquals(4, orders.getRevision(), "the hub serves what it saved");
         assertEquals(1, orders.getSettings());
+    }
+
+    @Test
+    void aFileWhoseNameIsntAFleetNameIsNeverListed() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1));
+        Path stray = dir.resolve("fleets/orders copy.json");
+        Files.copy(dir.resolve("fleets/orders.json"), stray);
+        Files.copy(dir.resolve("fleets/orders.json"), dir.resolve("fleets/Orders2.json"));
+        Hub hub = hub(dir);
+        assertEquals(List.of("stray-file"), problemCodes(hub), "not unlisted-file: rebuild-list can't list it");
+        hub.close();
+
+        Files.delete(dir.resolve(Storage.LIST));
+        Hub lost = hub(dir);
+        var preview = lost.rebuildList(List.of(), false, "alice");
+        assertEquals(List.of(" list", " stray-file", "Orders list", " stray-file"), actions(preview), "in file-name order");
+        lost.rebuildList(List.of(), true, "alice");
+        assertEquals(List.of("Orders"), new Storage(dir).readList(), "a list the hub can read");
+        assertEquals(List.of("stray-file"), problemCodes(lost));
+        Files.delete(stray);
+        Files.delete(dir.resolve("fleets/Orders2.json"));
+        lost.close();
+        Hub mended = hub(dir);
+        await(mended::ready);
+    }
+
+    @Test
+    void aRestoreThatFailsBeforeTheListKeepsAnUnlistedFileThatWasThere() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Payments", 3, 1));
+        Hub first = hub(dir);
+        await(first::ready);
+        String backup = first.backup();
+        first.saveFleet("Payments", List.of());
+        first.close();
+        new Storage(dir).writeList(List.of("Orders"));
+
+        FaultyOps ops = new FaultyOps();
+        Hub hub = hub(dir, ops, false);
+        assertEquals(List.of("unlisted-file"), problemCodes(hub));
+        ops.failWriteOf = Storage.LIST;
+        assertThrows(HubRefusedException.class, () -> hub.restore(backup, "", true, "alice", ""));
+        assertTrue(Files.exists(dir.resolve("fleets/payments.json")), "a file that was there isn't deleted");
+        assertEquals(List.of("Orders"), new Storage(dir).readList());
+    }
+
+    @Test
+    void aServingRestoreListsAnUnlistedFileThatMatchesTheBackup() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Payments", 3, 1));
+        Hub hub = hub(dir);
+        await(hub::ready);
+        String backup = hub.backup();
+        hub.deleteFleet("Payments", true, "alice", "");
+        new Storage(dir).writeFleet(fleet("Payments", 3, 1)); // back, as the backup has it, but not listed
+
+        var done = hub.restore(backup, "", true, "alice", "");
+        assertTrue(done.isServing());
+        assertTrue(actions(done).contains("Payments list"), actions(done).toString());
+        assertEquals(List.of("Orders", "Payments"), new Storage(dir).readList());
+        assertEquals(List.of("Orders", "Payments"), hub.status().getFleets().stream().map(HubFleetData::getName)
+                .toList(), "the hub holds what the list on disk names");
+    }
+
+    @Test
+    void aFleetCreatedAgainAfterADeleteStartsPastItsOldRevisions() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 6, 1));
+        Hub hub = hub(dir);
+        await(hub::ready);
+        hub.deleteFleet("Billing", true, "alice", "");
+        assertEquals(200, join(hub, "Billing", "n-1"));
+        assertEquals(7, new Storage(dir).readFleet("Billing").revision());
+        assertEquals(200, join(hub, "Search", "n-2"));
+        assertEquals(0, new Storage(dir).readFleet("Search").revision(), "a fleet never seen starts at 0");
+    }
+
+    @Test
+    void theLastRecordedRevisionReadsOnlyTheEndOfALongAuditFile() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1));
+        Path audit = Files.createDirectories(dir.resolve("audit")).resolve("orders.log");
+        StringBuilder log = new StringBuilder("{\"fleet\":\"Orders\",\"revision\":999}\n");
+        String filler = "{\"fleet\":\"Orders\",\"note\":\"" + "x".repeat(200) + "\"}\n";
+        while (log.length() < 2 * Storage.AUDIT_TAIL_BYTES) {
+            log.append(filler);
+        }
+        log.append("{\"fleet\":\"Orders\",\"revision\":41}\n");
+        Files.writeString(audit, log);
+        assertEquals(41, new Storage(dir).lastRecordedRevision("Orders"));
+    }
+
+    @Test
+    void aRepairWhoseAuditCantBeWrittenSaysSo() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 2, 1), fleet("Billing", 1, 1));
+        FaultyOps ops = new FaultyOps();
+        Hub hub = hub(dir, ops, false);
+        await(hub::ready);
+        ops.failAppend = true;
+        var done = hub.deleteFleet("Billing", true, "alice", "");
+        assertTrue(done.isDone());
+        assertTrue(done.getWarnings().stream().anyMatch(warning -> warning.contains("audit record couldn't be "
+                + "written")), done.getWarnings().toString());
     }
 
     @Test

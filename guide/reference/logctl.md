@@ -603,7 +603,7 @@ Run on the hub's host, as the hub's account (for example with `sudo -u`), or wit
 
 `serve` starts answering nodes after a setup or repair, or after starting the hub with `--maintenance`. A hub whose storage problem goes away by itself, such as a disk mounted again, serves without it.
 
-The repairs: `backup --out <file>`, `compare <file>`, `restore <file> [--fleet <name>]`, `rebuild-list [--missing <fleet>]...`, `start-empty --fleet <name>` and `delete-fleet <name>`; the last four also take `--reason <text>`.
+The repairs: `backup --out <file>`, `compare <file>`, `restore <file> [--fleet <name>]`, `rebuild-list [--missing <fleet>]...`, `start-empty --fleet <name>` and `delete-fleet <name>`; `restore`, `start-empty` and `delete-fleet` also take `--reason <text>`.
 
 `backup` writes every fleet's settings and the fleet list to one file, taken at one moment, and never over an existing file. It holds no join token or key: back those up apart from it, and more strictly. `compare` shows how a backup differs from the hub's settings, and changes nothing.
 
@@ -633,7 +633,7 @@ Exit codes: 2 for a request that doesn't apply (such as `start-empty` on an avai
 :   `rebuild-list`: a fleet whose file is lost too. Repeat it for each.
 
 `--reason <text>`
-:   Why, for the audit records.
+:   `restore`, `start-empty` and `delete-fleet`: why, for the audit records.
 
 **Examples**
 

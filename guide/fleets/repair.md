@@ -153,6 +153,9 @@ The fleet list is fine: it names every fleet file, and nothing is missing. There
 the list keeps every fleet it names and gains the new file's. If the file doesn't belong to this hub,
 move it out of the folder instead.
 
+A file in `fleets/` whose name isn't a fleet name, such as `orders copy.json`, is never listed: `status`
+reports it as `stray-file`, and the hub stays in maintenance until you move it out of the folder.
+
 ## Delete a fleet
 
 A fleet you no longer need can be deleted once none of its instances is connected:

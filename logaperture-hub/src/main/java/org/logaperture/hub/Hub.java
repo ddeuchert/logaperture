@@ -478,7 +478,17 @@ final class Hub implements HubControlMXBean {
                     + HubConfig.MAX_FLEETS + "=" + config.nodes().maxFleets() + "), so fleet " + name
                     + " can't be created.");
         }
-        Storage.Fleet fleet = new Storage.Fleet(name, 0, List.of());
+        // A fleet deleted before keeps its audit file: the new one starts past it, so no revision is recorded twice
+        // and no node that held the old fleet takes the new one for a revision it has.
+        StorageCall<Long> readRecorded = () -> storage.lastRecordedRevision(name);
+        long recorded;
+        try {
+            recorded = timed("reading fleet " + name + "'s past revisions", readRecorded);
+        } catch (StorageCallFailed | HubRefusedException e) {
+            Log.info("fleet " + name + " couldn't be created: " + e.getMessage());
+            throw new Nodes.Refused(503, Messages.Refusal.MAINTENANCE, "Fleet " + name + " couldn't be created.");
+        }
+        Storage.Fleet fleet = new Storage.Fleet(name, recorded == 0 ? 0 : recorded + 1, List.of());
         List<String> names = new ArrayList<>();
         for (Loaded loaded : fleets) {
             names.add(loaded.name());
@@ -732,12 +742,31 @@ final class Hub implements HubControlMXBean {
                 loaded.add(new Loaded(name, null, e.getMessage()));
             }
         }
+        Set<String> stray = new TreeSet<>();
+        for (String key : unlisted) {
+            if (!isFleetFileKey(key)) {
+                stray.add(key + ".json");
+            }
+        }
+        unlisted.removeIf(key -> !isFleetFileKey(key));
         if (!unlisted.isEmpty()) {
             found.add(new Problem("unlisted-file", "Fleet files not in the fleet list: " + new TreeSet<>(unlisted)
                     + ".", "List them with: logctl hub rebuild-list. Or move the files out of the folder, if they "
                     + "don't belong to this hub."));
         }
+        if (!stray.isEmpty()) {
+            found.add(new Problem("stray-file", "Files in " + Storage.FLEETS + " whose names aren't fleet names: "
+                    + stray + ".", "Move them out of the folder: no fleet can have them as its file."));
+        }
         return new Checked(null, found, loaded);
+    }
+
+    /**
+     * Whether a {@code .json} file named {@code stem} can be a fleet's file: a fleet's file is named for its key, so
+     * the name is a valid fleet name in lower case. Any other file, such as {@code orders copy.json}, is stray.
+     */
+    private static boolean isFleetFileKey(String stem) {
+        return Names.isValid(stem) && Names.key(stem).equals(stem);
     }
 
     /** Why one of the fleet's settings can't be used, or {@code null} when they all can. */
@@ -1067,7 +1096,7 @@ final class Hub implements HubControlMXBean {
     }
 
     private HubRepairData repairData(boolean done, List<HubRepairItemData> items, List<String> warnings) {
-        return new HubRepairData(done, waitingForServe(), items, warnings);
+        return new HubRepairData(done, waitingForServe(), mode == Mode.SERVING, items, warnings);
     }
 
     /** A storage read a repair needs: one that fails refuses the repair, with nothing saved. */
@@ -1247,7 +1276,8 @@ final class Hub implements HubControlMXBean {
                 added++;
             }
             if (!rewriteList && (current == null || !current.listed())) {
-                toList.add(entry.name());
+                // An unlisted file keeps the name it holds, as a listed fleet does.
+                toList.add(current != null ? current.name() : entry.name());
                 if (current != null) {
                     items.add(new HubRepairItemData(entry.name(), "list", "its file isn't in the fleet list; the "
                             + "restore adds it"));
@@ -1274,17 +1304,18 @@ final class Hub implements HubControlMXBean {
                     + "=" + config.nodes().maxFleets() + "). Restore fewer fleets with --fleet, delete some, or "
                     + "raise the limit.");
         }
-        List<String> warnings = backupWarnings(backup);
+        List<String> warnings = new ArrayList<>(backupWarnings(backup));
         if (!confirm) {
             return repairData(false, items, warnings);
         }
         String request = UUID.randomUUID().toString();
         java.time.Instant at = java.time.Instant.ofEpochMilli(now);
         Map<String, Storage.Fleet> written = new LinkedHashMap<>();
+        List<Loaded> listedAsTheyAre = new ArrayList<>();
         try {
             for (Backup.Entry entry : toWrite) {
                 Current current = currents.get(Names.key(entry.name()));
-                String name = current != null && current.listed() ? current.name() : entry.name();
+                String name = current != null ? current.name() : entry.name();
                 long revision = Math.max(lastKnownRevision(name, current == null ? null : current.fleet()),
                         entry.fleet().revision()) + 1;
                 Storage.Fleet next = new Storage.Fleet(name, revision, Backup.stillApplying(entry.fleet(), now),
@@ -1321,19 +1352,29 @@ final class Hub implements HubControlMXBean {
                 };
                 save("saving the fleet list", writeList);
             }
+            // An unlisted file that already matched the backup is listed now, though it wasn't written.
+            for (String name : toList) {
+                Current current = currents.get(Names.key(name));
+                if (current != null && current.fleet() != null && !written.containsKey(Names.key(name))) {
+                    listedAsTheyAre.add(new Loaded(current.name(), current.fleet(), ""));
+                }
+            }
         } catch (RuntimeException failed) {
-            forgetUnlisted(written, toList);
+            forgetUnlisted(written, toList, currents);
             if (failed instanceof HubRefusedException refused) {
                 throw new HubRefusedException(refused.code(), refused.getMessage() + savedBeforeFailure(written));
             }
             throw failed;
         } finally {
             for (Storage.Fleet next : written.values()) {
-                auditRepair(next.name(), next.revision(), "restore", request, operator, reason,
+                String unaudited = auditRepair(next.name(), next.revision(), "restore", request, operator, reason,
                         Map.of("backupOf", backup.hub(), "backupMadeAt",
                                 java.time.Instant.ofEpochMilli(backup.createdAtMillis()).toString()), now);
+                if (unaudited != null) {
+                    warnings.add(unaudited);
+                }
             }
-            afterRepair(written);
+            afterRepair(written, listedAsTheyAre);
         }
         Log.info("restored " + written.size() + " fleet" + (written.size() == 1 ? "" : "s") + " from a backup of hub "
                 + backup.hub());
@@ -1353,13 +1394,14 @@ final class Hub implements HubControlMXBean {
     }
 
     /**
-     * After a restore that failed before the fleet list was saved: a new fleet's file isn't in the list, so it is
-     * removed, as when creating a fleet fails (Q7.9), and doesn't take effect.
+     * After a restore that failed before the fleet list was saved: a fleet the restore would have listed doesn't take
+     * effect. A new fleet's file is removed, as when creating a fleet fails (Q7.9). A file that was there before, unlisted,
+     * stays, with the backup's settings: it is no more listed than it was, and removing it would lose the fleet.
      */
-    private void forgetUnlisted(Map<String, Storage.Fleet> written, List<String> toList) {
+    private void forgetUnlisted(Map<String, Storage.Fleet> written, List<String> toList, Map<String, Current> currents) {
         for (String name : toList) {
             Storage.Fleet unlisted = written.remove(Names.key(name));
-            if (unlisted == null || mode == Mode.STOPPED) {
+            if (unlisted == null || currents.get(Names.key(name)) != null || mode == Mode.STOPPED) {
                 continue;
             }
             StorageCall<Void> removeFile = () -> {
@@ -1382,7 +1424,7 @@ final class Hub implements HubControlMXBean {
             names.add(entry.name());
         }
         for (String key : read("reading the fleet files", storage::fleetFileKeys)) {
-            if (!containsKey(names, key)) {
+            if (isFleetFileKey(key) && !containsKey(names, key)) {
                 String saved = read("reading fleet " + key, () -> storage.readFleetName(key));
                 names.add(saved != null ? saved : key);
             }
@@ -1422,6 +1464,11 @@ final class Hub implements HubControlMXBean {
             }
         }
         for (String key : read("reading the fleet files", storage::fleetFileKeys)) {
+            if (!isFleetFileKey(key)) {
+                items.add(new HubRepairItemData("", "stray-file", key + ".json: its name isn't a fleet name, so it "
+                        + "isn't listed; move it out of " + Storage.FLEETS));
+                continue;
+            }
             if (containsKey(names, key)) {
                 continue;
             }
@@ -1475,7 +1522,7 @@ final class Hub implements HubControlMXBean {
         try {
             save("saving the fleet list", writeList);
         } finally {
-            afterRepair(Map.of());
+            afterRepair(Map.of(), List.of());
         }
         Log.info("fleet list rebuilt by " + operator + ": " + names);
         return repairData(true, items, warnings);
@@ -1494,8 +1541,8 @@ final class Hub implements HubControlMXBean {
         List<HubRepairItemData> items = new ArrayList<>(List.of(new HubRepairItemData(loaded.name(), "start-empty",
                 "unavailable (" + loaded.reason() + "); it starts again with no settings, and its nodes remove the "
                         + "settings they hold for it")));
-        List<String> warnings = List.of("If its settings matter, restore them from a backup instead: 'logctl hub "
-                + "restore <backup> --fleet " + loaded.name() + "'.");
+        List<String> warnings = new ArrayList<>(List.of("If its settings matter, restore them from a backup instead: "
+                + "'logctl hub restore <backup> --fleet " + loaded.name() + "'."));
         if (!confirm) {
             return repairData(false, items, warnings);
         }
@@ -1515,8 +1562,12 @@ final class Hub implements HubControlMXBean {
         };
         save("starting fleet " + loaded.name() + " empty", writeEmpty);
         items.add(new HubRepairItemData(loaded.name(), "saved", "revision " + empty.revision()));
-        auditRepair(loaded.name(), empty.revision(), "start-empty", request, operator, reason, Map.of(), now);
-        afterRepair(Map.of(Names.key(loaded.name()), empty));
+        String unaudited = auditRepair(loaded.name(), empty.revision(), "start-empty", request, operator, reason,
+                Map.of(), now);
+        if (unaudited != null) {
+            warnings.add(unaudited);
+        }
+        afterRepair(Map.of(Names.key(loaded.name()), empty), List.of());
         return repairData(true, items, warnings);
     }
 
@@ -1537,8 +1588,8 @@ final class Hub implements HubControlMXBean {
                         + (loaded.fleet().settings().size() == 1 ? "" : "s");
         List<HubRepairItemData> items = new ArrayList<>(List.of(new HubRepairItemData(loaded.name(), "delete",
                 what + "; its file and its list entry are deleted, and its audit file is kept")));
-        List<String> warnings = List.of("A deleted fleet can only come back from a backup: 'logctl hub backup --out "
-                + "<file>' first if it may be needed.");
+        List<String> warnings = new ArrayList<>(List.of("A deleted fleet can only come back from a backup: 'logctl "
+                + "hub backup --out <file>' first if it may be needed."));
         if (!confirm) {
             return repairData(false, items, warnings);
         }
@@ -1572,8 +1623,11 @@ final class Hub implements HubControlMXBean {
                 evaluate();
             }
         }
-        auditRepair(loaded.name(), loaded.fleet() == null ? 0 : loaded.fleet().revision(), "delete",
-                UUID.randomUUID().toString(), operator, reason, Map.of(), now);
+        String unaudited = auditRepair(loaded.name(), loaded.fleet() == null ? 0 : loaded.fleet().revision(),
+                "delete", UUID.randomUUID().toString(), operator, reason, Map.of(), now);
+        if (unaudited != null) {
+            warnings.add(unaudited);
+        }
         return repairData(true, items, warnings);
     }
 
@@ -1603,8 +1657,11 @@ final class Hub implements HubControlMXBean {
      * Brings the hub up to what a repair saved. Serving, the written fleets take effect at once and their nodes are
      * sent them; in maintenance, the storage is read again and the hub waits for {@code logctl hub serve}, as after any
      * repair (spike, Q7.10). A stopped hub does neither: it is restarting.
+     *
+     * @param written        the fleets the repair saved
+     * @param listedAsTheyAre fleets whose files were there already, unchanged, that the repair added to the list
      */
-    private void afterRepair(Map<String, Storage.Fleet> written) {
+    private void afterRepair(Map<String, Storage.Fleet> written, List<Loaded> listedAsTheyAre) {
         if (mode == Mode.STOPPED) {
             return;
         }
@@ -1626,14 +1683,31 @@ final class Hub implements HubControlMXBean {
                 updated.add(new Loaded(next.name(), next, ""));
             }
         }
+        for (Loaded listed : listedAsTheyAre) {
+            if (!containsKey(names(updated), listed.name())) {
+                updated.add(listed);
+            }
+        }
         fleets = List.copyOf(updated);
         for (String key : written.keySet()) {
             nodes.fleetChanged(key);
         }
     }
 
-    /** A repair's audit record (C17), as a change's: a line in the fleet's audit file and on stdout. */
-    private void auditRepair(String fleet, long revision, String action, String request, String operator,
+    private static List<String> names(List<Loaded> loaded) {
+        List<String> names = new ArrayList<>();
+        for (Loaded each : loaded) {
+            names.add(each.name());
+        }
+        return names;
+    }
+
+    /**
+     * A repair's audit record (C17), as a change's: a line in the fleet's audit file and on stdout.
+     *
+     * @return why the file couldn't be written, for the operator, or {@code null}; the repair is saved either way
+     */
+    private String auditRepair(String fleet, long revision, String action, String request, String operator,
             String reason, Map<String, Object> extra, long nowMillis) {
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("time", java.time.Instant.ofEpochMilli(nowMillis).toString());
@@ -1654,9 +1728,13 @@ final class Hub implements HubControlMXBean {
         };
         try {
             timed("writing the audit record of fleet " + fleet, appendLine);
+            return null;
         } catch (RuntimeException e) {
-            Log.info("The " + action + " of fleet " + fleet + " is saved, but its audit record couldn't be written: "
-                    + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            String why = "The " + action + " of fleet " + fleet + " is saved, but its audit record couldn't be "
+                    + "written to the hub's storage: " + (e.getMessage() != null ? e.getMessage()
+                            : e.getClass().getSimpleName());
+            Log.info(why);
+            return why;
         }
     }
 

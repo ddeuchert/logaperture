@@ -113,21 +113,27 @@ final class HubCommand {
                 case "restore" -> {
                     String backup = readBackup(request.operands().get(0));
                     String fleet = request.fleet() == null ? "" : request.fleet();
+                    RepairCall previewRestore = () -> hub.restore(backup, fleet, false, operator, reason);
+                    RepairCall applyRestore = () -> hub.restore(backup, fleet, true, operator, reason);
                     yield repair(request, confirm, out, "Restore " + (fleet.isEmpty() ? "this backup" : "fleet "
-                            + fleet + " from this backup") + "?", () -> hub.restore(backup, fleet, false, operator,
-                                    reason), () -> hub.restore(backup, fleet, true, operator, reason));
+                            + fleet + " from this backup") + "?", previewRestore, applyRestore);
                 }
-                case "rebuild-list" -> repair(request, confirm, out, "Write this fleet list?",
-                        () -> hub.rebuildList(request.missing(), false, operator),
-                        () -> hub.rebuildList(request.missing(), true, operator));
-                case "start-empty" -> repair(request, confirm, out, "Start fleet " + request.fleet() + " empty?",
-                        () -> hub.startEmpty(request.fleet(), false, operator, reason),
-                        () -> hub.startEmpty(request.fleet(), true, operator, reason));
+                case "rebuild-list" -> {
+                    RepairCall previewList = () -> hub.rebuildList(request.missing(), false, operator);
+                    RepairCall applyList = () -> hub.rebuildList(request.missing(), true, operator);
+                    yield repair(request, confirm, out, "Write this fleet list?", previewList, applyList);
+                }
+                case "start-empty" -> {
+                    String fleet = request.fleet();
+                    RepairCall previewEmpty = () -> hub.startEmpty(fleet, false, operator, reason);
+                    RepairCall applyEmpty = () -> hub.startEmpty(fleet, true, operator, reason);
+                    yield repair(request, confirm, out, "Start fleet " + fleet + " empty?", previewEmpty, applyEmpty);
+                }
                 case "delete-fleet" -> {
                     String fleet = request.operands().get(0);
-                    yield repair(request, confirm, out, "Delete fleet " + fleet + "?",
-                            () -> hub.deleteFleet(fleet, false, operator, reason),
-                            () -> hub.deleteFleet(fleet, true, operator, reason));
+                    RepairCall previewDelete = () -> hub.deleteFleet(fleet, false, operator, reason);
+                    RepairCall applyDelete = () -> hub.deleteFleet(fleet, true, operator, reason);
+                    yield repair(request, confirm, out, "Delete fleet " + fleet + "?", previewDelete, applyDelete);
                 }
                 default -> serve(hub, request.json(), out);
             };
@@ -388,12 +394,13 @@ final class HubCommand {
                 out.println((item.getFleet().isEmpty() ? "The old fleet list" : "Fleet " + item.getFleet()
                         + "'s old file") + " is kept as " + item.getDetail());
             } else if (item.getAction().equals("saved")) {
-                out.println("Fleet " + item.getFleet() + " saved as " + item.getDetail() + (done.isWaitingForServe()
-                        ? "." : "; its connected nodes take it now."));
+                out.println("Fleet " + item.getFleet() + " saved as " + item.getDetail() + (done.isServing()
+                        ? "; its connected nodes take it now." : "."));
             }
         }
         out.println("Done." + (done.isWaitingForServe()
-                ? " The hub answers nodes again once you run: logctl hub serve" : ""));
+                ? " The hub answers nodes again once you run: logctl hub serve"
+                : done.isServing() ? "" : " The hub is still in maintenance: see logctl hub status"));
         return CliError.OK;
     }
 
@@ -416,6 +423,7 @@ final class HubCommand {
             Map<String, Object> object = new LinkedHashMap<>();
             object.put("done", data.isDone());
             object.put("waitingForServe", data.isWaitingForServe());
+            object.put("serving", data.isServing());
             List<Object> items = new ArrayList<>();
             for (HubRepairItemData item : data.getItems()) {
                 Map<String, Object> row = new LinkedHashMap<>();
