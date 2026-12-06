@@ -44,7 +44,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExtensionEngineTest {
 
     private static final List<String> PROPERTIES = List.of("logaperture.version", "logaperture.delivery",
-            "logaperture.home", "logaperture.instanceId", "logaperture.diagnostics.level");
+            "logaperture.home", "logaperture.instanceId", "logaperture.diagnostics.level",
+            "logaperture.extension.ignoredHub");
+    private static final String PIN = "sha256/" + java.util.Base64.getEncoder().encodeToString(new byte[32]);
+
+    private LogApertureConfig.Hub hubSettings = hub(null, null);
 
     @TempDir
     Path home;
@@ -112,6 +116,19 @@ class ExtensionEngineTest {
 
         assertFalse(ManagementFactory.getPlatformMBeanServer().isRegistered(JmxRegistrar.OBJECT_NAME));
         assertTrue(shutdownTasks.isEmpty());
+        assertNull(System.getProperty("logaperture.extension.ignoredHub"), "no hub settings to note");
+    }
+
+    /** #12: an attach that wins the claim ignores the extension's hub settings, and hub.routes says so. */
+    @Test
+    void anAttachWinningTheClaim_notesTheIgnoredHub() {
+        System.setProperty("logaperture.delivery", "agent");
+        hubSettings = hub("https://hub.example/?fleet=Orders", home.resolve("token").toString());
+
+        ExtensionEngine.start(config(), shutdown, Optional.empty(), ExtensionHub.Route.MANAGED);
+
+        assertFalse(org.logaperture.core.ManagedMode.isManaged());
+        assertEquals("https://hub.example/?fleet=Orders", System.getProperty("logaperture.extension.ignoredHub"));
     }
 
     @Test
@@ -182,6 +199,117 @@ class ExtensionEngineTest {
         assertEquals("agent", LogApertureRecorder.owner());
     }
 
+    /** doc/specs/hub.md S6, Q9: a managed start publishes no MBean and no state file; its stop leaves managed mode. */
+    @Test
+    void aManagedStart_registersNothing_andItsStopLeavesManagedMode() throws Exception {
+        hubSettings = hub("https://127.0.0.1:1/?fleet=Orders", home.resolve("token").toString());
+
+        ExtensionEngine.start(config(), shutdown, Optional.empty(), ExtensionHub.Route.MANAGED);
+
+        assertFalse(ManagementFactory.getPlatformMBeanServer().isRegistered(JmxRegistrar.OBJECT_NAME),
+                "a managed node registers no MBean");
+        assertNull(System.getProperty("logaperture.version"));
+        assertEquals("Orders", System.getProperty("logaperture.managed.fleet"));
+        assertEquals("127.0.0.1:1", System.getProperty("logaperture.managed.hub"));
+        assertTrue(org.logaperture.core.ManagedMode.isManaged());
+        assertTrue(clientThreads() > 0, "the client runs");
+        assertFalse(Files.exists(home.resolve("instances")), "no state file (#15)");
+
+        runShutdown();
+
+        assertFalse(org.logaperture.core.ManagedMode.isManaged(), "a reload decides afresh");
+        assertNull(System.getProperty("logaperture.managed.fleet"));
+        assertNull(System.getProperty("logaperture.delivery"));
+        for (int i = 0; i < 40 && clientThreads() > 0; i++) {
+            Thread.sleep(50);
+        }
+        assertEquals(0, clientThreads(), "the client stopped with the engine (Q9)");
+
+        hubSettings = hub(null, null);
+        ExtensionEngine.start(config(), shutdown);
+        assertTrue(ManagementFactory.getPlatformMBeanServer().isRegistered(JmxRegistrar.OBJECT_NAME),
+                "a reload without hub settings is an ordinary node again");
+    }
+
+    /** #12: settings that can't be used still make the node managed. */
+    @Test
+    void unusableHubSettings_stillManage() {
+        hubSettings = hub(null, null);
+
+        ExtensionEngine.start(config(), shutdown, Optional.empty(), ExtensionHub.Route.MANAGED);
+
+        assertTrue(org.logaperture.core.ManagedMode.isManaged());
+        assertEquals("?", System.getProperty("logaperture.managed.fleet"));
+        assertFalse(ManagementFactory.getPlatformMBeanServer().isRegistered(JmxRegistrar.OBJECT_NAME));
+        assertEquals(0, clientThreads(), "nothing to connect to");
+    }
+
+    /** Q9: in dev and test mode, without the opt-in, an ordinary node. */
+    @Test
+    void offInDevOrTest_isAnOrdinaryNode() {
+        hubSettings = hub("https://127.0.0.1:1/?fleet=Orders", home.resolve("token").toString());
+
+        ExtensionEngine.start(config(), shutdown, Optional.empty(), ExtensionHub.Route.OFF_IN_DEV_OR_TEST);
+
+        assertFalse(org.logaperture.core.ManagedMode.isManaged());
+        assertTrue(ManagementFactory.getPlatformMBeanServer().isRegistered(JmxRegistrar.OBJECT_NAME));
+        assertEquals(0, clientThreads());
+    }
+
+    @Test
+    void theRoute_followsTheModeAndTheOptIn() {
+        assertEquals(ExtensionHub.Route.NONE, ExtensionHub.route(false, io.quarkus.runtime.LaunchMode.NORMAL, true));
+        assertEquals(ExtensionHub.Route.MANAGED, ExtensionHub.route(true, io.quarkus.runtime.LaunchMode.NORMAL, false));
+        assertEquals(ExtensionHub.Route.OFF_IN_DEV_OR_TEST,
+                ExtensionHub.route(true, io.quarkus.runtime.LaunchMode.DEVELOPMENT, false));
+        assertEquals(ExtensionHub.Route.OFF_IN_DEV_OR_TEST,
+                ExtensionHub.route(true, io.quarkus.runtime.LaunchMode.TEST, false));
+        assertEquals(ExtensionHub.Route.MANAGED, ExtensionHub.route(true, io.quarkus.runtime.LaunchMode.TEST, true));
+    }
+
+    /** #12: any hub setting but the opt-in, as a property or a variable, even misspelled, names a hub. */
+    @Test
+    void anyHubSettingButTheOptIn_namesAHub() {
+        assertTrue(ExtensionHub.named(List.of("quarkus.http.port", "quarkus.logaperture.hub.url")));
+        assertTrue(ExtensionHub.named(List.of("quarkus.logaperture.hub.ulr")), "misspelled");
+        assertTrue(ExtensionHub.named(List.of("QUARKUS_LOGAPERTURE_HUB_TOKEN_FILE")));
+        assertFalse(ExtensionHub.named(List.of("quarkus.logaperture.hub.dev-and-test")));
+        assertFalse(ExtensionHub.named(List.of("QUARKUS_LOGAPERTURE_HUB_DEV_AND_TEST")));
+        assertFalse(ExtensionHub.named(List.of("%prod.quarkus.logaperture.hub.url", "_PROD_QUARKUS_LOGAPERTURE_HUB_URL")),
+                "another profile's");
+        assertFalse(ExtensionHub.named(List.of("quarkus.logaperture.home", "quarkus.logaperture.hubs")));
+        assertTrue(ExtensionHub.named(hub("", null)), "a blank address is still there to Quarkus as a value");
+    }
+
+    /** #12, hub.routes: the agent runs the JVM; the extension's hub settings are only noted. */
+    @Test
+    void withTheAgentRunningTheJvm_theHubSettingsAreNoted() {
+        LogApertureRecorder.ignoredHub("https://hub.example/?fleet=Orders", "agent");
+        assertEquals("https://hub.example/?fleet=Orders", System.getProperty(
+                org.logaperture.core.HubRoutesCheck.IGNORED_PROPERTY));
+        LogApertureRecorder.ignoredHub(null, "agent");
+        assertNull(System.getProperty(org.logaperture.core.HubRoutesCheck.IGNORED_PROPERTY));
+        assertEquals(org.logaperture.core.ManagedMode.FLEET_PROPERTY, LogApertureRecorder.MANAGED_FLEET_PROPERTY);
+        assertEquals(org.logaperture.core.ManagedMode.HUB_PROPERTY, LogApertureRecorder.MANAGED_HUB_PROPERTY);
+    }
+
+    private static long clientThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().startsWith("logaperture-hub-") && thread.isAlive()).count();
+    }
+
+    private static LogApertureConfig.Hub hub(String url, String tokenFile) {
+        return new LogApertureConfig.Hub() {
+            @Override public Optional<String> url() { return Optional.ofNullable(url); }
+            @Override public Optional<List<String>> pins() {
+                return url == null ? Optional.empty() : Optional.of(List.of(PIN));
+            }
+            @Override public Optional<String> tokenFile() { return Optional.ofNullable(tokenFile); }
+            @Override public Optional<String> tokenEnv() { return Optional.empty(); }
+            @Override public boolean devAndTest() { return false; }
+        };
+    }
+
     private LogApertureConfig config() {
         return config("ERROR", false);
     }
@@ -194,6 +322,7 @@ class ExtensionEngineTest {
     private LogApertureConfig config(String diagnosticsLevel, boolean failing, Optional<Path> externalFile,
             boolean bundledOn) {
         Path stateHome = home;
+        LogApertureConfig.Hub hubSettings = this.hubSettings;
         return new LogApertureConfig() {
             @Override public boolean enabled() { return true; }
             @Override public Optional<Path> vendorDefaults() {
@@ -211,6 +340,7 @@ class ExtensionEngineTest {
             @Override public Diagnostics diagnostics() { return () -> Optional.of(diagnosticsLevel); }
             @Override public Drop drop() { return Optional::empty; }
             @Override public Optional<Boolean> followHandlers() { return Optional.empty(); }
+            @Override public Hub hub() { return hubSettings; }
         };
     }
 }

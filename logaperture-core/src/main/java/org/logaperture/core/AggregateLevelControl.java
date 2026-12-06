@@ -484,6 +484,7 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
     public List<DoctorFinding> diagnose() {
         List<DoctorFinding> result = new ArrayList<>(vendorDefaultsFindings());
         result.addAll(agentOrderCheck.findings());
+        result.addAll(HubRoutesCheck.findings());
         result.addAll(BindFailures.findings());
         for (ContextControl context : sortedByKey()) {
             String key = context.stableKey();

@@ -139,7 +139,9 @@ with the agent. `logaperture.delivery` says whether the agent or the
 [Quarkus extension](quarkus-extension-config.md) is running in this JVM. `logaperture.waiting` is set
 while `--wait-for-log-manager=on` is holding `logctl` back. `logaperture.managed.fleet` and
 `logaperture.managed.hub` are set on a managed node in place of `logaperture.version`, so that
-`logctl` can say where its logging is changed. `logaperture.hub.version` and
+`logctl` can say where its logging is changed. `logaperture.extension.ignoredHub` is set by the
+Quarkus extension when the agent runs the JVM though `quarkus.logaperture.hub.*` is set, so that
+`doctor` can report it as `hub.routes`. `logaperture.hub.version` and
 `logaperture.hub.name` are set by LogAperture Hub, not the agent, so that `logctl hub` can find it.
 Don't set any of them.
 

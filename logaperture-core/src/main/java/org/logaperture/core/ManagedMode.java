@@ -17,7 +17,8 @@ package org.logaperture.core;
 
 /**
  * Whether this JVM is a managed node: one started with {@code --hub} (doc/specs/hub.md S6, #12, #15). Set once, by the
- * delivery route, before any container opens its state store, and never cleared.
+ * delivery route, before any container opens its state store. The agent never clears it; the Quarkus extension does when
+ * it stops ({@link #leave}), so that a dev-mode reload reads its settings afresh.
  *
  * <p>A managed node takes its settings only from its hub: it opens no state file (and leaves an existing one alone),
  * registers no platform MBean and sets no {@code logaperture.version}. Instead it sets {@link #FLEET_PROPERTY} and
@@ -52,10 +53,18 @@ public final class ManagedMode {
         return managed;
     }
 
-    /** For tests: back to unmanaged, with the markers cleared. */
-    static void reset() {
+    /**
+     * Back to unmanaged, with the markers cleared: the Quarkus extension's stop, once its client has stopped, so the next
+     * start in this JVM (a dev-mode reload) decides afresh from its settings.
+     */
+    public static void leave() {
         managed = false;
         System.clearProperty(FLEET_PROPERTY);
         System.clearProperty(HUB_PROPERTY);
+    }
+
+    /** For tests: back to unmanaged, with the markers cleared. */
+    static void reset() {
+        leave();
     }
 }

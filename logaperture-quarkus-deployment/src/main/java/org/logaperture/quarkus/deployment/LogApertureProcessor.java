@@ -18,6 +18,7 @@ package org.logaperture.quarkus.deployment;
 import io.quarkus.deployment.annotations.BuildStep;
 import io.quarkus.deployment.builditem.ApplicationArchivesBuildItem;
 import io.quarkus.deployment.builditem.HotDeploymentWatchedFileBuildItem;
+import io.quarkus.deployment.builditem.LaunchModeBuildItem;
 import io.quarkus.deployment.annotations.ExecutionTime;
 import io.quarkus.deployment.annotations.Record;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
@@ -59,8 +60,8 @@ class LogApertureProcessor {
     @BuildStep
     @Record(ExecutionTime.RUNTIME_INIT)
     void start(LogApertureRecorder recorder, LoggingSetupBuildItem loggingSetup, ShutdownContextBuildItem shutdown,
-            BundledVendorDefaultsBuildItem bundled) {
-        recorder.start(shutdown, bundled.chunks());
+            BundledVendorDefaultsBuildItem bundled, LaunchModeBuildItem launchMode) {
+        recorder.start(shutdown, bundled.chunks(), launchMode.getLaunchMode());
     }
 
     /** doc/specs/bundled-vendor-defaults.md #10: an edit to the bundled file reloads the application in dev mode. */

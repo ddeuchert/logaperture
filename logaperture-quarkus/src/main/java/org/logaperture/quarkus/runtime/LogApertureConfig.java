@@ -21,6 +21,7 @@ import io.smallrye.config.ConfigMapping;
 import io.smallrye.config.WithDefault;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -72,6 +73,13 @@ public interface LogApertureConfig {
     /** The audit trail. */
     Audit audit();
 
+    /**
+     * The LogAperture Hub this application takes its logging settings from, as a managed node. Any
+     * {@code quarkus.logaperture.hub.*} property but {@code dev-and-test}, even a blank or misspelled one, makes it
+     * managed.
+     */
+    Hub hub();
+
     /** LogAperture's own output. */
     Diagnostics diagnostics();
 
@@ -83,6 +91,27 @@ public interface LogApertureConfig {
      * {@code false}, every {@code set logger} behaves as with {@code --keep-handlers}.
      */
     Optional<Boolean> followHandlers();
+
+    interface Hub {
+        /** The hub's address and the fleet: {@code https://<host>[:<port>]/?fleet=<name>}. */
+        Optional<String> url();
+
+        /** The hub's pinned keys, {@code sha256/<base64>}, as {@code logctl hub status} shows them; a spare after it. */
+        Optional<List<String>> pins();
+
+        /** The file the hub's join token is read from, at each connection attempt. */
+        Optional<String> tokenFile();
+
+        /** The environment variable the hub's join token is read from, instead of a file. */
+        Optional<String> tokenEnv();
+
+        /**
+         * Whether the application joins its hub in Quarkus dev and test mode too. Default {@code false}: there, with
+         * the hub settings above, it is an ordinary node that {@code logctl} can change.
+         */
+        @WithDefault("false")
+        boolean devAndTest();
+    }
 
     interface Audit {
         /** Append the audit trail to this file instead of standard error. */

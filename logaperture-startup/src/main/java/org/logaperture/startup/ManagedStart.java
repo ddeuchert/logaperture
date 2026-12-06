@@ -27,12 +27,15 @@ import java.util.List;
  * A managed node's start (doc/specs/hub.md "Starting a managed node", S6, #12, Q3, Q9). {@link #configure} runs first,
  * before any container opens its state store: it makes the JVM managed whatever the settings, and states a problem with
  * them once. {@link #connect} runs when the control surface would be published, once the application's logging is
- * ready, and starts the client, which the JVM's shutdown sends a goodbye from (C9).
+ * ready, and starts the client. The agent's client sends its goodbye from a JVM shutdown hook (C9); the Quarkus
+ * extension, which dev mode stops and starts again on each reload, calls {@link #stop} and then {@link #leave} itself
+ * (Q9), and adds no hook.
  */
 public final class ManagedStart {
 
     private static HubSettings settings;
     private static HubLink link;
+    private static boolean stoppedByCaller;
 
     private ManagedStart() {
     }
@@ -45,14 +48,55 @@ public final class ManagedStart {
      * @param tokenEnv  the join token's environment variable, or {@code null}
      */
     public static synchronized void configure(String url, List<String> pins, String tokenFile, String tokenEnv) {
-        HubSettings checked = HubSettings.check(url, pins, tokenFile, tokenEnv);
+        configure(HubSettings.AGENT, "fix the agent arguments and restart it", url, pins, tokenFile, tokenEnv);
+        stoppedByCaller = false;
+    }
+
+    /**
+     * As {@link #configure(String, List, String, String)}, for the Quarkus extension: problems name its properties,
+     * and it stops the client itself ({@link #stop}, {@link #leave}).
+     */
+    public static synchronized void configureForExtension(String url, List<String> pins, String tokenFile,
+            String tokenEnv) {
+        configure(HubSettings.QUARKUS, "fix quarkus.logaperture.hub.* and restart the application", url, pins,
+                tokenFile, tokenEnv);
+        stoppedByCaller = true;
+    }
+
+    private static void configure(HubSettings.Options named, String fix, String url, List<String> pins,
+            String tokenFile, String tokenEnv) {
+        HubSettings checked = HubSettings.check(named, url, pins, tokenFile, tokenEnv);
         ManagedMode.enter(checked.fleet(), checked.base() != null ? checked.address() : url);
+        settings = null;
         if (!checked.usable()) {
             Diagnostics.error("LogAperture can't connect to the hub: " + checked.problem() + " This JVM is managed "
-                    + "all the same, so logctl can't change it; fix the agent arguments and restart it.");
+                    + "all the same, so logctl can't change it; " + fix + ".");
             return;
         }
         settings = checked;
+    }
+
+    /**
+     * Stops the client, if it runs: its goodbye has at most 500 ms (C9). The extension's first step when it stops, before
+     * the control surface is withdrawn, so no read or snapshot arrives while the engine shuts down (Q9). Never throws.
+     */
+    public static synchronized void stop() {
+        HubLink running = link;
+        link = null;
+        if (running != null) {
+            try {
+                running.stop();
+            } catch (RuntimeException e) {
+                Diagnostics.warn("LogAperture could not stop its hub client cleanly", e);
+            }
+        }
+    }
+
+    /** Forgets the settings and leaves managed mode: the extension's last step, so a reload decides afresh. */
+    public static synchronized void leave() {
+        stop();
+        settings = null;
+        ManagedMode.leave();
     }
 
     /** Makes this JVM a managed node whose hub settings couldn't be read at all (#12). */
@@ -79,9 +123,11 @@ public final class ManagedStart {
         try {
             link = HubLink.start(settings, new HubEngine(engine, settings.fleet(), delivery, containerId),
                     Diagnostics::notice, System::getenv);
-            HubLink started = link;
-            Runnable sayGoodbye = started::stop;
-            Runtime.getRuntime().addShutdownHook(new Thread(sayGoodbye, "logaperture-hub-goodbye"));
+            if (!stoppedByCaller) {
+                HubLink started = link;
+                Runnable sayGoodbye = started::stop;
+                Runtime.getRuntime().addShutdownHook(new Thread(sayGoodbye, "logaperture-hub-goodbye"));
+            }
         } catch (Exception e) {
             Diagnostics.error("LogAperture can't start its hub client", e);
         }

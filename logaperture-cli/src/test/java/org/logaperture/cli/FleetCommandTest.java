@@ -72,8 +72,9 @@ class FleetCommandTest {
         final Map<String, FakeLevelControlMXBean> agents = new LinkedHashMap<>();
         /** Nodes that don't answer in time; and nodes that answer this many reads, then go quiet. */
         final Set<String> silent = new java.util.HashSet<>();
-        final Map<String, Integer> answersBeforeSilence = new java.util.HashMap<>();
-        final List<String> reads = new ArrayList<>();
+        final Map<String, Integer> answersBeforeSilence = new java.util.concurrent.ConcurrentHashMap<>();
+        /** logctl reads several nodes at once (FleetReads), so what reads touch is thread-safe. */
+        final List<String> reads = java.util.Collections.synchronizedList(new ArrayList<>());
 
         void connect(String name, String id) {
             nodes.add(new HubNodeData(name, id, "1.1.0", true));
@@ -92,11 +93,8 @@ class FleetCommandTest {
             String operation = Json.string(asked, "operation");
             List<Object> args = Json.listOrEmpty(asked, "args");
             reads.add(node + " " + operation);
-            Integer left = answersBeforeSilence.get(node);
-            if (left != null) {
-                answersBeforeSilence.put(node, left - 1);
-            }
-            if (silent.contains(node) || left != null && left <= 0) {
+            Integer left = answersBeforeSilence.computeIfPresent(node, (name, answers) -> answers - 1);
+            if (silent.contains(node) || left != null && left < 0) {
                 throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The node didn't answer within 10s.");
             }
             StandardMBean agent = new StandardMBean(agents.get(node), LevelControlMXBean.class, true);
