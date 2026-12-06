@@ -26,6 +26,7 @@ It is everything you need on one machine, and what the install pages start from:
 | `lib/logaperture-agent.jar` | the agent |
 | `lib/logaperture-cli.jar` | the jar `logctl` runs |
 | `bin/logaperture-hub`, `lib/logaperture-hub.jar` | [LogAperture Hub](../fleets/index.md), for Linux |
+| `examples/hub/` | A `systemd` unit, a Dockerfile and AKS manifests for the hub: see [Set up a hub](../fleets/set-up-a-hub.md) and [on AKS](../fleets/set-up-a-hub-on-aks.md) |
 | `docs/index.html` | this guide, for reading without a network |
 | `LICENSE` | the Apache License 2.0 |
 

@@ -1,0 +1,60 @@
+# Copyright 2026 David Deuchert
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# An example systemd unit for LogAperture Hub on a Linux host
+# (https://logaperture.org/fleets/set-up-a-hub/). It assumes the release zip
+# unpacked in /opt/logaperture, the config in /etc/logaperture-hub/hub.conf and
+# an account named logaperture-hub. Adapt the paths to your own layout.
+#
+#   cp logaperture-hub.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now logaperture-hub
+#   journalctl -u logaperture-hub        # the hub logs to standard output
+
+[Unit]
+Description=LogAperture Hub
+Documentation=https://logaperture.org/fleets/set-up-a-hub/
+Wants=network-online.target
+After=network-online.target local-fs.target
+# No RequiresMountsFor= on the storage disk: if the disk isn't mounted, the hub
+# starts in maintenance and waits for it, and serves again once it is back.
+
+[Service]
+Type=exec
+User=logaperture-hub
+Group=logaperture-hub
+ExecStart=/opt/logaperture/bin/logaperture-hub --config /etc/logaperture-hub/hub.conf
+#Environment=JAVA_HOME=/usr/lib/jvm/java-21
+#Environment=JAVA_OPTS=-Xmx256m
+
+# Exit 3: the hub stopped answering nodes to be restarted (storage it can no
+# longer trust). Exit 2: it must not run (a bad config, or its storage locked by
+# another hub), so restarting won't help.
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=2
+# The JVM exits 143 on the SIGTERM systemd stops it with.
+SuccessExitStatus=143
+
+# Every connected instance holds one connection open.
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+# Not PrivateTmp: logctl attaches to the hub through /tmp, as to any JVM.
+PrivateTmp=no
+
+[Install]
+WantedBy=multi-user.target

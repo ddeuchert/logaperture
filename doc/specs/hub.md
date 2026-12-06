@@ -688,6 +688,64 @@ decision.
   file read from its end, and a repair whose audit record couldn't be written. `HubRepairIT` runs `backup`,
   `compare`, `restore` and a refused `delete-fleet` through the real `logctl` against a real hub.
 
+### Slice 6b, as built (2026-12-06): deployment examples
+
+`examples/hub/` in the repository and the release zip (C4, Q7.8), the guide's AKS setup page, and the
+`systemd` unit on the Linux setup page. Nothing here changes an agreed decision.
+
+- **`systemd/logaperture-hub.service`.** Runs the launcher as `logaperture-hub`. `Restart=on-failure` with
+  `RestartPreventExitStatus=2`: exit 3 (stopped to be restarted) and crashes restart; exit 2 (must not
+  run) doesn't. `SuccessExitStatus=143` for the JVM's exit on SIGTERM. `LimitNOFILE=65536`, since every
+  connected node holds a connection. `ProtectSystem=full`, `ProtectHome=yes`, `NoNewPrivileges=yes`, and
+  deliberately not `PrivateTmp`, because `logctl` attaches through `/tmp`. No `RequiresMountsFor` on the
+  storage disk: the hub waits in maintenance for a missing disk (Q7.6) rather than not starting.
+- **`container/Dockerfile`.** `eclipse-temurin:21-jdk` (a JDK, since `logctl` runs in the container and
+  attaches), user and group `10001`, the launcher as `ENTRYPOINT` so the JVM is PID 1, `logctl` on the
+  `PATH`, config at `/etc/logaperture-hub/config/hub.conf`. Built from the unpacked release; no image is
+  published (Q7.8).
+- **`aks/hub/`** (kustomize). Namespace `logaperture-hub`; a StorageClass for `disk.csi.azure.com` with
+  `reclaimPolicy: Retain` and `WaitForFirstConsumer`; the config as a ConfigMap with absolute paths to
+  the secret `logaperture-hub-keys` (`hub.p12`, `hub.p12.password`, `join-tokens`), mounted as a volume
+  so a token change is read without a restart; a StatefulSet with one replica, a `ReadWriteOncePod`
+  4 GiB claim, `/live` and `/ready` HTTPS probes, non-root with `fsGroup`, a read-only root file system
+  and an `emptyDir` `/tmp`; `podManagementPolicy: Parallel`, because with `OrderedReady` an update waits
+  for the pod to be ready, which a hub in maintenance never is; the hub's heap
+  (`-XX:MaxRAMPercentage=50`) set as `JAVA_OPTS` on its command through `env`, not in the container's
+  environment, which `kubectl exec` would pass to `logctl`, and a 512 MiB limit with room for one
+  `logctl`; a `LoadBalancer` Service with the internal-load-balancer annotation (for an ASE in the same
+  network) that in-cluster nodes reach by its DNS name, and a headless Service governing the
+  StatefulSet; and a Role granting `get` and `create` on `pods/exec` (WebSocket exec is checked as
+  `get`) on `logaperture-hub-0` only, bound to an operators' group (Q7.7). The storage folder is created once
+  by the operator through `kubectl exec`, since the hub never creates it.
+- **`aks/example-node/`.** A Deployment in its own namespace with the agent on the application's own
+  command, not in `JAVA_TOOL_OPTIONS`, which every JVM in the container reads (a tool JVM would join as
+  an extra node with the pod's name: #457), and the join token from a secret volume; the pod name is
+  the instance name.
+- **`kind/`.** The AKS manifests with kind's `standard` class, `ReadWriteOnce` (kind's local volumes
+  can't be `ReadWriteOncePod`), a `ClusterIP` Service, and a local image.
+- **Checked on `kind`** (Kubernetes 1.37), with the image built from the release zip: the pod live but not
+  ready in maintenance; `logctl hub status`, `setup` (through `kubectl exec -it`) and `serve` attaching
+  to the hub as PID 1; ready once serving; two managed `java.util.logging` pods from the example
+  Deployment joining by the Service's name and both applying a `for` change; audit lines naming the
+  container's account as operator (so the guide says to name yourself in `--reason`); a backup copied out
+  with `kubectl cp`, a restore copied back in; the pod deleted and serving again at once with both nodes
+  back; and a join-token change through the secrets, read without a restart. Updating the nodes' secret
+  at the same moment as the hub's got them refused once, until the hub's volume caught up, so the guide
+  orders the steps. After the review, also on `kind`: the hub's JVM alone gets `MaxRAMPercentage`, and
+  `kubectl exec` has no `JAVA_OPTS`; the headless Service gives the pod its DNS name; a user bound only
+  through the operators' group can exec into the pod, and one who isn't can't (on 1.37 `create` alone
+  would do; `get` is for older clusters); an image change replaces a not-ready hub with `Parallel`
+  within seconds, and doesn't within a minute with `OrderedReady`; a bad config shows
+  `CrashLoopBackOff`, exit code 2 and its reason through the commands the guide gives; and with the agent
+  on the application's command, a `jcmd` in the pod doesn't join. Nothing ran on Azure: the Azure Disk class, `ReadWriteOncePod` and the internal load
+  balancer wait for slice 7.
+- **The `systemd` unit** was checked with `systemd-analyze verify`, and its settings were run as a
+  transient user unit (no `User=`): `logctl` attaches with `ProtectSystem`, `ProtectHome` and a shared
+  `/tmp`; setup, serve and `/ready` work; a stop is a success; a bad config exits 2 with no restart.
+- **The guide** gains "Set up a hub on AKS", captured from the `kind` run, with only the image's
+  registry name written for AKS; the Linux page gains what a service manager should do and the unit; the
+  Download page lists `examples/hub/`.
+
 ## Testing
 
 - **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);

@@ -1,0 +1,49 @@
+# Copyright 2026 David Deuchert
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# How instances reach the hub: an internal load balancer, for instances in the
+# same virtual network (an App Service Environment, other clusters), and the
+# name logaperture-hub.logaperture-hub.svc for instances in this cluster. The
+# instances check the hub by its key pin, so no host name is in a certificate.
+# Only a hub that is serving is ready, so a hub in maintenance gets no traffic.
+apiVersion: v1
+kind: Service
+metadata:
+  name: logaperture-hub
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: logaperture-hub
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+# The StatefulSet's governing Service: headless, so the pod has a stable name,
+# logaperture-hub-0.logaperture-hub-pods.logaperture-hub.svc. Instances use the
+# Service above.
+apiVersion: v1
+kind: Service
+metadata:
+  name: logaperture-hub-pods
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: logaperture-hub
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https

@@ -23,6 +23,8 @@ bin/logaperture-hub   LogAperture Hub, for managing fleets (POSIX launcher)
 lib/logaperture-agent.jar   the Java agent — goes on -javaagent
 lib/logaperture-cli.jar     the CLI's jar (invoked by the launchers)
 lib/logaperture-hub.jar     LogAperture Hub's jar (invoked by its launcher)
+examples/hub/               Examples for running the hub: a systemd unit, a
+                            Dockerfile, and AKS manifests
 docs/index.html             the user guide; opens from disk, no network needed
 LICENSE               Apache License 2.0
 ```

@@ -1,0 +1,48 @@
+# Copyright 2026 David Deuchert
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orders
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: orders
+    spec:
+      containers:
+        - name: orders
+          image: example.azurecr.io/orders:1.0.0 # your application's image
+          # The agent goes on the application's own command, not in JAVA_TOOL_OPTIONS:
+          # every JVM started in the container reads that, so a jcmd or a script's
+          # java would join the fleet too (#457). The pod's name is the instance's
+          # name on the hub.
+          command: ["java"]
+          args:
+            - -javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://logaperture-hub.logaperture-hub.svc:8443/?fleet=orders,--hub-pin=sha256/<hub-key-pin>,--hub-pin=sha256/<spare-key-pin>,--hub-token-file=/run/secrets/logaperture/join-token
+            - -jar
+            - /app/orders.jar
+          volumeMounts:
+            - name: logaperture-join
+              mountPath: /run/secrets/logaperture
+              readOnly: true
+      volumes:
+        - name: logaperture-join
+          secret:
+            secretName: logaperture-join

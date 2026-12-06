@@ -55,7 +55,7 @@ or `sticky`. Handler levels and `session` changes can't.
 
 ## In this section
 
-- [Set up a hub](set-up-a-hub.md) on a Linux host.
+- [Set up a hub](set-up-a-hub.md) on a Linux host, or [on AKS](set-up-a-hub-on-aks.md).
 - [Start managed instances](managed-instances.md).
 - [Change and read a fleet](daily-use.md): the everyday commands.
 - [Back up and restore](backup-and-restore.md) the hub's settings.
