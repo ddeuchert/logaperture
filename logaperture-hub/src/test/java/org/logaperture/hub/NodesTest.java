@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.logaperture.hub.control.HubNodeResultData;
 import org.logaperture.hub.protocol.Json;
+import org.logaperture.hub.protocol.Messages;
 import org.logaperture.hub.protocol.Messages.Join;
 import org.logaperture.hub.protocol.Messages.Joined;
 import org.logaperture.hub.protocol.Messages.Leave;
@@ -30,6 +31,7 @@ import org.logaperture.hub.protocol.Messages.Result;
 import org.logaperture.hub.protocol.Messages.SettingResult;
 import org.logaperture.hub.protocol.Messages.Status;
 import org.logaperture.hub.protocol.Names;
+import org.logaperture.hub.protocol.Protocol;
 import org.logaperture.hub.protocol.Setting;
 
 import java.io.OutputStream;
@@ -47,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The hub's sessions, held polls and snapshots (doc/specs/hub.md "The connection", S2.1, S5, #4, #8, C10, C11). */
@@ -532,5 +535,117 @@ class NodesTest {
         Session session = joinOk("KeywordService", "n-1");
         assertEquals("req-7", session.joined().snapshot().request());
         assertEquals("alice", session.joined().snapshot().operator());
+    }
+
+    // ---- reads (slice 4)
+
+    private Session joinReads(String fleet, String node) {
+        Caught out = new Caught();
+        Join join = new Join(fleet, node, "r-" + node, node + "-instance", "1.1.0", "21", "agent", "none",
+                List.of("jul"), List.of("levels", Protocol.CAPABILITY_READS));
+        nodes.join("10.0.0.1", TOKEN, join.toJson(), out);
+        assertEquals(200, out.status(), () -> String.valueOf(out.reply.body()));
+        Joined joined = Joined.read(out.reply.body());
+        return new Session(joined.session(), out.reply.secret(), joined);
+    }
+
+    private Caught answer(Session session, String node, String to, Object result) {
+        Caught out = new Caught();
+        nodes.answer("10.0.0.1", TOKEN, session.secret(), Messages.Answer.of("KeywordService", node, session.id(),
+                "a-1", to, result).toJson(), out);
+        return out;
+    }
+
+    @Test
+    void aReadGoesOutOnTheHeldPollAndItsAnswerCompletesIt() throws Exception {
+        Session session = joinReads("KeywordService", "n-1");
+        Caught held = poll(session, "KeywordService", "n-1", Status.none());
+        assertNull(held.reply);
+        Nodes.Asked asked = nodes.ask("keywordservice", "n-1", "diagnose", List.of(), 10_000);
+        assertEquals(200, held.status(), "sent at once");
+        PollReply reply = PollReply.read(held.reply.body());
+        assertNull(reply.snapshot());
+        assertEquals(1, reply.reads().size());
+        assertEquals("diagnose", reply.reads().get(0).operation());
+        assertEquals(asked.id(), reply.reads().get(0).request());
+        assertFalse(asked.answer().isDone());
+        Caught thanks = answer(session, "n-1", asked.id(), List.of("finding"));
+        assertEquals(200, thanks.status());
+        assertEquals(List.of("finding"), asked.answer().get(1, java.util.concurrent.TimeUnit.SECONDS).result());
+    }
+
+    @Test
+    void aReadWaitsForTheNodesNextPoll() throws Exception {
+        Session session = joinReads("KeywordService", "n-1");
+        Nodes.Asked asked = nodes.ask("keywordservice", "n-1", "topLoggers", List.of(5L), 10_000);
+        Caught next = poll(session, "KeywordService", "n-1", Status.none());
+        assertEquals(200, next.status(), "a poll with a read queued is answered at once");
+        Messages.Read read = PollReply.read(next.reply.body()).reads().get(0);
+        assertEquals(List.of(5L), read.args());
+        assertEquals(10_000, read.timeLeftMillis());
+        Caught after = poll(session, "KeywordService", "n-1", Status.none());
+        assertNull(after.reply, "sent once");
+        answer(session, "n-1", asked.id(), Map.of());
+        assertTrue(asked.answer().isDone());
+    }
+
+    @Test
+    void readsNeedAConnectedNodeThatAnswersThem() {
+        joinOk("KeywordService", "n-old");
+        Nodes.Refused old = assertThrows(Nodes.Refused.class,
+                () -> nodes.ask("keywordservice", "n-old", "diagnose", List.of(), 10_000));
+        assertTrue(old.getMessage().contains("doesn't answer reads"), old.getMessage());
+        Nodes.Refused gone = assertThrows(Nodes.Refused.class,
+                () -> nodes.ask("keywordservice", "n-nobody", "diagnose", List.of(), 10_000));
+        assertTrue(gone.getMessage().contains("isn't connected"), gone.getMessage());
+        joinReads("Orders", "n-2");
+        assertThrows(Nodes.Refused.class, () -> nodes.ask("keywordservice", "n-2", "diagnose", List.of(), 10_000),
+                "a node of another fleet");
+        assertEquals(List.of("n-old-instance"), nodes.nodes("keywordservice").stream()
+                .map(org.logaperture.hub.control.HubNodeData::getNode).toList());
+        assertFalse(nodes.nodes("keywordservice").get(0).isReads());
+        assertTrue(nodes.nodes("orders").get(0).isReads());
+    }
+
+    @Test
+    void aNodeThatLeavesFailsItsReads() throws Exception {
+        Session session = joinReads("KeywordService", "n-1");
+        Nodes.Asked asked = nodes.ask("keywordservice", "n-1", "diagnose", List.of(), 10_000);
+        nodes.leave("10.0.0.1", TOKEN, session.secret(), new Leave("KeywordService", "n-1", session.id(), "l")
+                .toJson(), new Caught());
+        java.util.concurrent.ExecutionException failed = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> asked.answer().get(1, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(failed.getCause().getMessage().contains("disconnected before it answered"),
+                failed.getCause().getMessage());
+    }
+
+    @Test
+    void aReadThatGaveUpIsNeitherSentNorCompleted() throws Exception {
+        Session session = joinReads("KeywordService", "n-1");
+        Nodes.Asked asked = nodes.ask("keywordservice", "n-1", "diagnose", List.of(), 10_000);
+        nodes.forget("n-1", asked.id());
+        Caught next = poll(session, "KeywordService", "n-1", Status.none());
+        assertNull(next.reply, "nothing queued, so the poll is held");
+        assertEquals(200, answer(session, "n-1", asked.id(), "late").status(), "a late answer is thanked");
+        assertFalse(asked.answer().isDone());
+        Caught stranger = new Caught();
+        nodes.answer("10.0.0.1", TOKEN, "wrong", Messages.Answer.of("KeywordService", "n-1", session.id(), "a-2",
+                asked.id(), "x").toJson(), stranger);
+        assertEquals(403, stranger.status());
+    }
+
+    @Test
+    void aQueuedReadGoesOutWithTheTimeLeftOrNotAtAll() throws Exception {
+        Session session = joinReads("KeywordService", "n-1");
+        Nodes.Asked late = nodes.ask("keywordservice", "n-1", "diagnose", List.of(), 2_000);
+        Nodes.Asked soon = nodes.ask("keywordservice", "n-1", "diagnose", List.of(), 10_000);
+        nanos.addAndGet(Duration.ofSeconds(3).toNanos());
+        Caught next = poll(session, "KeywordService", "n-1", Status.none());
+        List<Messages.Read> reads = PollReply.read(next.reply.body()).reads();
+        assertEquals(List.of(soon.id()), reads.stream().map(Messages.Read::request).toList(),
+                "the hub stopped waiting for the other");
+        assertEquals(7_000, reads.get(0).timeLeftMillis());
+        assertEquals(200, answer(session, "n-1", late.id(), "late").status());
+        assertFalse(late.answer().isDone());
     }
 }

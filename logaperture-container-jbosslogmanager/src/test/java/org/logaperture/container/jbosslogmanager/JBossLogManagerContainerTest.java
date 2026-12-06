@@ -292,10 +292,13 @@ class JBossLogManagerContainerTest {
     }
 
     @Test
-    void forOverride_isRevertedByTheExpirySweep() {
+    void forOverride_isRevertedByTheExpirySweep() throws InterruptedException {
         try (JBossLogManagerContainer host = newHost()) {
             AggregateLevelControl ops = install(host);
             ops.setLogger(logger, Level.TRACE, SetLevelOptions.forDuration(Duration.ofMillis(1)));
+            // The container counts expiry on System.nanoTime (doc/specs/hub.md #6), so the sweep's later wall-clock
+            // "now" alone doesn't make the override due: its millisecond has to pass.
+            Thread.sleep(20);
 
             ops.sweepExpiredOverrides(Instant.now().plusSeconds(60));
 

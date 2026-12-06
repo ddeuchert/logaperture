@@ -232,6 +232,26 @@ class ManagedNodeIT {
             assertTrue(((String) row.get("detail")).contains("rules-unsupported"), drop.stdout());
             assertEquals(Result.UNSUPPORTED, result(status, ruleId).result());
         }
+        // Reads run on the node, through the hub, with logctl's own commands (doc/specs/hub.md slice 4).
+        Ran read = logctl("--pid", self, "--fleet", "Orders", "status");
+        assertEquals(0, read.exitCode(), read.stdout() + read.stderr());
+        assertTrue(read.stdout().startsWith("=== "), read.stdout());
+        assertTrue(read.stdout().contains("com.acme") && read.stdout().contains("STICKY"), read.stdout());
+        assertFalse(read.stdout().contains("Storm detection"), "not on managed nodes (#10):\n" + read.stdout());
+        assertTrue(read.stdout().endsWith("1 of 1 node done.\n"), read.stdout());
+        Ran doctor = logctl("--pid", self, "--fleet", "Orders", "doctor");
+        assertEquals(0, doctor.exitCode(), doctor.stdout() + doctor.stderr());
+        assertTrue(doctor.stdout().contains("Connected to fleet Orders on hub it-hub at 127.0.0.1:"), doctor.stdout());
+        assertTrue(doctor.stdout().contains(rulesWork ? "All 2 of the fleet's settings are applied."
+                : "1 of 2 fleet settings isn't applied."), doctor.stdout());
+        Ran loggers = logctl("--pid", self, "--fleet", "Orders", "--json", "list", "loggers", "com.acme");
+        assertEquals(0, loggers.exitCode(), loggers.stdout() + loggers.stderr());
+        Map<String, Object> document = Json.parseObject(loggers.stdout());
+        assertEquals("Orders", document.get("fleet"));
+        Map<String, Object> only = Json.asObject(Json.list(document, "instances").get(0), "an instance");
+        assertEquals(0L, only.get("exitCode"), loggers.stdout());
+        assertTrue(Json.write(only.get("result")).contains("\"com.acme\""), loggers.stdout());
+
         String request = (String) dropped.get("request");
         assertTrue(output().contains("source=hub") && output().contains("fleet=Orders revision=1 request="),
                 "the node's audit line names the change (C17):\n" + output());

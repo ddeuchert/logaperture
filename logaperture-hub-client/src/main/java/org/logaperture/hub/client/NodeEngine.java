@@ -99,4 +99,40 @@ public interface NodeEngine {
 
     /** The logger's effective level now, or {@code null} when it can't be read. */
     String effectiveLevel(String logger);
+
+    /**
+     * A {@code doctor} finding about the node's link to its hub, which the engine adds to its own (doc/specs/hub.md
+     * "{@code doctor} on a managed node").
+     *
+     * @param severity {@code OK}, {@code INFO}, {@code WARNING} or {@code CRITICAL}
+     */
+    record Check(String check, String severity, String subject, String summary, String detail,
+            String suggestedFix) {
+    }
+
+    /**
+     * What a read gave: {@code result}, a JSON value, or, when {@code code} is set (a {@code Messages.Answer} code),
+     * why there is none.
+     */
+    record ReadAnswer(Object result, String code, String message) {
+
+        public static ReadAnswer of(Object result) {
+            return new ReadAnswer(result, null, null);
+        }
+
+        public static ReadAnswer refused(String code, String message) {
+            return new ReadAnswer(null, code, message);
+        }
+    }
+
+    /**
+     * Runs a read {@code logctl} asked for through the hub (slice 4): one of {@code Protocol.READ_OPERATIONS}, with its
+     * arguments as JSON values, giving its result as JSON. Never changes anything.
+     *
+     * @param checks the hub link's own {@code doctor} findings, for {@code diagnose} to add
+     */
+    default ReadAnswer read(String operation, List<Object> args, List<Check> checks) {
+        return ReadAnswer.refused(org.logaperture.hub.protocol.Messages.Answer.REFUSED,
+                "This node doesn't answer reads.");
+    }
 }

@@ -26,8 +26,25 @@ import org.logaperture.core.AggregateLevelControl;
 import org.logaperture.core.CallOrigin;
 import org.logaperture.core.CapabilityDeniedException;
 import org.logaperture.core.InstanceName;
+import org.logaperture.control.jmx.DoctorFindingData;
+import org.logaperture.control.jmx.LevelControlMXBean;
+import org.logaperture.control.jmx.LevelControlMXBeanImpl;
 import org.logaperture.hub.client.NodeEngine;
+import org.logaperture.hub.control.OpenJson;
+import org.logaperture.hub.protocol.JsonException;
+import org.logaperture.hub.protocol.Messages.Answer;
+import org.logaperture.hub.protocol.Protocol;
 import org.logaperture.hub.protocol.Setting;
+
+import javax.management.MBeanException;
+import javax.management.MBeanOperationInfo;
+import javax.management.MBeanParameterInfo;
+import javax.management.ReflectionException;
+import javax.management.StandardMBean;
+import javax.management.openmbean.OpenType;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 
 import java.net.InetAddress;
 import java.time.Duration;
@@ -48,12 +65,114 @@ final class HubEngine implements NodeEngine {
     private final String fleet;
     private final String delivery;
     private final String containerId;
+    /** The agent's control surface, as an MXBean registered nowhere: reads run against it (slice 4). */
+    private final StandardMBean surface;
+    /** The link's findings for the read running now; reads run one at a time, on the link's read thread. */
+    private volatile List<Check> linkChecks = List.of();
 
     HubEngine(AggregateLevelControl engine, String fleet, String delivery, String containerId) {
         this.engine = engine;
         this.fleet = fleet;
         this.delivery = delivery;
         this.containerId = containerId;
+        this.surface = surface(new LevelControlMXBeanImpl(engine, engine, engine, engine, engine, engine, engine,
+                engine, org.logaperture.core.RecipeOperations.none()));
+    }
+
+    /**
+     * The surface reads run against: {@code control}, with the hub link's own findings added to {@code diagnose}'s
+     * (doc/specs/hub.md "{@code doctor} on a managed node").
+     */
+    private StandardMBean surface(LevelControlMXBean control) {
+        InvocationHandler withLinkChecks = (proxy, method, args) -> {
+            Object result;
+            try {
+                result = method.invoke(control, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+            if (method.getName().equals("diagnose") && method.getParameterCount() == 0) {
+                List<DoctorFindingData> findings = new ArrayList<>(castFindings(result));
+                for (Check check : linkChecks) {
+                    findings.add(new DoctorFindingData(check.check(), check.severity(), check.subject(),
+                            check.summary(), check.detail(), check.suggestedFix(), null));
+                }
+                return findings;
+            }
+            return result;
+        };
+        LevelControlMXBean wrapped = (LevelControlMXBean) Proxy.newProxyInstance(LevelControlMXBean.class
+                .getClassLoader(), new Class<?>[] {LevelControlMXBean.class}, withLinkChecks);
+        return new StandardMBean(wrapped, LevelControlMXBean.class, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<DoctorFindingData> castFindings(Object findings) {
+        return findings == null ? List.of() : (List<DoctorFindingData>) findings;
+    }
+
+    @Override
+    public ReadAnswer read(String operation, List<Object> args, List<Check> checks) {
+        if (!Protocol.READ_OPERATIONS.contains(operation)) {
+            return ReadAnswer.refused(Answer.REFUSED, "'" + operation + "' isn't a read this node answers.");
+        }
+        MBeanOperationInfo found = null;
+        for (MBeanOperationInfo info : surface.getMBeanInfo().getOperations()) {
+            if (info.getName().equals(operation) && info.getSignature().length == args.size()) {
+                found = info;
+            }
+        }
+        if (found == null) {
+            return ReadAnswer.refused(Answer.REFUSED, "This node's agent has no '" + operation + "' with "
+                    + args.size() + " arguments.");
+        }
+        MBeanParameterInfo[] parameters = found.getSignature();
+        Object[] values = new Object[parameters.length];
+        String[] signature = new String[parameters.length];
+        try {
+            for (int i = 0; i < parameters.length; i++) {
+                values[i] = OpenJson.read(args.get(i), (OpenType<?>) parameters[i].getDescriptor()
+                        .getFieldValue("openType"));
+                signature[i] = parameters[i].getType();
+            }
+        } catch (JsonException e) {
+            return ReadAnswer.refused(Answer.REFUSED, "The arguments don't fit '" + operation + "': "
+                    + e.getMessage());
+        }
+        linkChecks = List.copyOf(checks);
+        try {
+            return ReadAnswer.of(OpenJson.write(surface.invoke(operation, values, signature)));
+        } catch (MBeanException | ReflectionException | RuntimeException e) {
+            return failure(e);
+        } finally {
+            linkChecks = List.of();
+        }
+    }
+
+    /**
+     * Why the operation failed, by the kind {@code logctl} tells apart on one JVM (Main.failureOf): a refused argument
+     * is a usage error there, a policy refusal exit 6, anything else exit 1.
+     */
+    static ReadAnswer failure(Throwable thrown) {
+        Throwable cause = thrown;
+        while (true) {
+            Throwable inner = cause instanceof MBeanException wrapped ? wrapped.getTargetException()
+                    : cause instanceof ReflectionException wrapped ? wrapped.getTargetException()
+                    : cause instanceof javax.management.RuntimeMBeanException wrapped ? wrapped.getTargetException()
+                    : cause instanceof javax.management.RuntimeErrorException wrapped ? wrapped.getTargetError()
+                    : cause instanceof InvocationTargetException wrapped ? wrapped.getTargetException()
+                    : cause instanceof java.lang.reflect.UndeclaredThrowableException wrapped
+                            ? wrapped.getUndeclaredThrowable() : null;
+            if (inner == null || inner == cause) {
+                break;
+            }
+            cause = inner;
+        }
+        if (cause instanceof CapabilityDeniedException denied) {
+            return ReadAnswer.refused(Answer.DENIED, String.valueOf(denied.capability()));
+        }
+        String message = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+        return ReadAnswer.refused(cause instanceof IllegalArgumentException ? Answer.INVALID : Answer.FAILED, message);
     }
 
     @Override

@@ -17,11 +17,14 @@ package org.logaperture.hub.client;
 
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.JsonException;
+import org.logaperture.hub.protocol.Messages;
+import org.logaperture.hub.protocol.Messages.Answer;
 import org.logaperture.hub.protocol.Messages.Join;
 import org.logaperture.hub.protocol.Messages.Joined;
 import org.logaperture.hub.protocol.Messages.Leave;
 import org.logaperture.hub.protocol.Messages.Poll;
 import org.logaperture.hub.protocol.Messages.PollReply;
+import org.logaperture.hub.protocol.Messages.Read;
 import org.logaperture.hub.protocol.Messages.Refusal;
 import org.logaperture.hub.protocol.Protocol;
 
@@ -56,6 +59,9 @@ import java.util.function.Function;
  * then join again, with backoff and jitter between attempts (C10, Q6). It runs on a daemon thread of its own and never
  * stops trying, more slowly after a refused token or key. A clean stop sends a goodbye with a 500 ms limit (C9).
  *
+ * <p>Reads (slice 4) come in poll replies. They run one at a time on a thread of their own, so the next poll is open
+ * while they run (doc/specs/hub.md "The connection"), and each answer goes to {@link Protocol#ANSWER_PATH}.
+ *
  * <p>It reports through {@code report} only when its state changes, never through the logging it controls (Q3).
  */
 public final class HubLink {
@@ -71,6 +77,13 @@ public final class HubLink {
     /** How often a failed or waiting setting is tried again (C22). */
     static final Duration RETRY_EVERY = Duration.ofSeconds(30);
 
+    /** The {@code doctor} checks the link adds (doc/specs/hub.md "{@code doctor} on a managed node"). */
+    static final String CONNECTION_CHECK = "hub.connection";
+    static final String SETTINGS_CHECK = "hub.settings";
+    static final String HTTP_CLIENT_LOG_CHECK = "hub.http-client-log";
+    static final String HTTP_CLIENT_LOG_PROPERTY = "jdk.httpclient.HttpClient.log";
+
+
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final HubSettings settings;
@@ -82,13 +95,18 @@ public final class HubLink {
     private final ExecutorService httpThreads;
     private final HttpClient http;
     private final Thread thread;
+    private final ExecutorService readThread;
 
     private volatile boolean stopped;
+    private volatile String hubName;
+    private volatile long connectedAtMillis;
+    private volatile long lastSnapshotRevision = -1;
+    private volatile long lastSnapshotAtMillis;
     private volatile CompletableFuture<?> inFlight;
     private volatile String session;
     private volatile String secret;
     private volatile String lastToken;
-    private String lastState = ""; // the link thread only
+    private volatile String lastState = ""; // written by the link thread only
     private long lastRetry;
 
     private HubLink(HubSettings settings, NodeEngine engine, Consumer<String> report,
@@ -108,6 +126,13 @@ public final class HubLink {
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .sslContext(PinnedKeys.context(settings.pins())).connectTimeout(Duration.ofSeconds(5))
                 .executor(httpThreads).build();
+        ThreadFactory reader = runnable -> {
+            Thread thread = new Thread(runnable, "logaperture-hub-read");
+            thread.setDaemon(true);
+            thread.setContextClassLoader(null);
+            return thread;
+        };
+        this.readThread = Executors.newSingleThreadExecutor(reader);
         Runnable connectForever = this::run;
         this.thread = new Thread(connectForever, "logaperture-hub-client");
         this.thread.setDaemon(true);
@@ -159,6 +184,7 @@ public final class HubLink {
                 // the hub drops the node after three missed polls instead
             }
         }
+        readThread.shutdownNow();
         httpThreads.shutdownNow();
         try {
             thread.join(GOODBYE_LIMIT.toMillis());
@@ -216,6 +242,7 @@ public final class HubLink {
         if (identity.rules()) {
             capabilities.add(Protocol.CAPABILITY_RULES);
         }
+        capabilities.add(Protocol.CAPABILITY_READS);
         Join join = new Join(settings.fleet(), nodeId, newId(), identity.instance(), identity.agentVersion(),
                 identity.javaVersion(), identity.delivery(), identity.container(), identity.backends(), capabilities);
         HttpResponse<String> response = exchange(Protocol.JOIN_PATH, join.toJson(), token, null, REQUEST_LIMIT);
@@ -234,9 +261,13 @@ public final class HubLink {
         }
         secret = newSecret;
         session = joined.session();
+        hubName = joined.hubName();
+        connectedAtMillis = System.currentTimeMillis();
+        lastSnapshotRevision = -1; // a new session: what the last one received says nothing about this one
+        lastSnapshotAtMillis = 0;
         applier.newSession(joined.session());
         if (joined.snapshot() != null) {
-            applier.apply(joined.session(), joined.snapshot());
+            applied(joined.session(), joined.snapshot());
         }
         state("connected to fleet " + joined.fleet() + " on hub " + joined.hubName() + " at " + settings.address()
                 + (joined.snapshot() == null ? "; the fleet's settings are unavailable on the hub, so this node "
@@ -260,9 +291,149 @@ public final class HubLink {
                 throw new Retry("the hub's answer can't be read: " + e.getMessage(), null);
             }
             if (reply.snapshot() != null) {
-                applier.apply(reply.session(), reply.snapshot());
+                applied(reply.session(), reply.snapshot());
+            }
+            long receivedAt = System.nanoTime();
+            for (Messages.Unreadable unreadable : reply.unreadable()) {
+                String readToken = token;
+                Runnable refuseIt = () -> sendAnswer(Answer.refused(settings.fleet(), nodeId, joined.session(),
+                        newId(), unreadable.request(), Answer.REFUSED, "This node can't take that read: "
+                                + unreadable.problem()), newSecret, readToken);
+                try {
+                    readThread.execute(refuseIt);
+                } catch (java.util.concurrent.RejectedExecutionException stopping) {
+                    return;
+                }
+            }
+            for (Read read : reply.reads()) {
+                String readToken = token;
+                Runnable answerIt = () -> answer(read, receivedAt, joined.session(), newSecret, readToken);
+                try {
+                    readThread.execute(answerIt);
+                } catch (java.util.concurrent.RejectedExecutionException stopping) {
+                    return;
+                }
             }
         }
+    }
+
+    private void applied(String session, Messages.Snapshot snapshot) {
+        applier.apply(session, snapshot);
+        lastSnapshotRevision = snapshot.revision();
+        lastSnapshotAtMillis = System.currentTimeMillis();
+    }
+
+    /**
+     * Runs one read and sends its answer, unless the hub has stopped waiting for it (its time counted from when the
+     * poll reply came, Q4). Never throws: an answer that can't be sent is one the hub gives up on.
+     */
+    private void answer(Read read, long receivedAt, String session, String sessionSecret, String token) {
+        if (stopped || System.nanoTime() - receivedAt > TimeUnit.MILLISECONDS.toNanos(read.timeLeftMillis())) {
+            return;
+        }
+        NodeEngine.ReadAnswer result;
+        try {
+            result = engine.read(read.operation(), read.args(), checks());
+        } catch (RuntimeException e) {
+            result = NodeEngine.ReadAnswer.refused(Answer.FAILED, String.valueOf(e));
+        }
+        sendAnswer(answerOf(read, session, result), sessionSecret, token);
+    }
+
+    private void sendAnswer(Answer answer, String sessionSecret, String token) {
+        try {
+            send(Protocol.ANSWER_PATH, answer.toJson(), token, sessionSecret, REQUEST_LIMIT, false)
+                    .get(REQUEST_LIMIT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+            // the hub gives up on the read, and logctl says the node didn't answer
+        }
+    }
+
+    private Answer answerOf(Read read, String session, NodeEngine.ReadAnswer result) {
+        if (result.code() != null) {
+            return Answer.refused(settings.fleet(), nodeId, session, newId(), read.request(), result.code(),
+                    result.message());
+        }
+        Answer answer = Answer.of(settings.fleet(), nodeId, session, newId(), read.request(), result.result());
+        String problem = unsendable(Json.write(answer.toJson()));
+        if (problem != null) {
+            return Answer.refused(settings.fleet(), nodeId, session, newId(), read.request(), Answer.TOO_LARGE,
+                    problem);
+        }
+        return answer;
+    }
+
+    /**
+     * Why the hub would refuse {@code message}, checked as the hub checks it: its size in UTF-8 bytes, then its own
+     * reader with its limits (strings, values, unpaired surrogates). {@code null} when it would take it.
+     */
+    static String unsendable(String message) {
+        int bytes = message.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > Protocol.MAX_MESSAGE_CHARS) {
+            return "The answer is " + bytes + " bytes; a message to the hub may be at most "
+                    + Protocol.MAX_MESSAGE_CHARS + ".";
+        }
+        try {
+            Json.parse(message, Protocol.LIMITS);
+            return null;
+        } catch (JsonException e) {
+            return "The answer can't go to the hub: " + e.getMessage() + ".";
+        }
+    }
+
+    /** The link's own {@code doctor} findings, as of now (doc/specs/hub.md "{@code doctor} on a managed node"). */
+    List<NodeEngine.Check> checks() {
+        List<NodeEngine.Check> checks = new ArrayList<>();
+        String subject = "hub " + (hubName != null ? hubName : settings.address());
+        if (session != null) {
+            String detail = lastSnapshotRevision < 0 ? "No snapshot of the fleet's settings yet: the fleet is "
+                    + "unavailable on the hub, so this node keeps the ones it has."
+                    : "Last snapshot: revision " + lastSnapshotRevision + " at "
+                            + java.time.Instant.ofEpochMilli(lastSnapshotAtMillis) + ".";
+            checks.add(new NodeEngine.Check(CONNECTION_CHECK, "OK", subject, "Connected to fleet " + settings.fleet()
+                    + " on hub " + hubName + " at " + settings.address() + " since "
+                    + java.time.Instant.ofEpochMilli(connectedAtMillis) + ".", detail, null));
+        } else {
+            checks.add(new NodeEngine.Check(CONNECTION_CHECK, "WARNING", subject, "Not connected to hub "
+                    + settings.address() + ".", lastState.isEmpty() ? null : lastState, null));
+        }
+        checks.add(settingsCheck(subject, applier.status()));
+        String httpLog = System.getProperty(HTTP_CLIENT_LOG_PROPERTY);
+        if (httpLog != null) {
+            checks.add(new NodeEngine.Check(HTTP_CLIENT_LOG_CHECK, "WARNING", "-D" + HTTP_CLIENT_LOG_PROPERTY,
+                    HTTP_CLIENT_LOG_PROPERTY + " is set (" + httpLog + "), so the hub client's traffic goes to this "
+                            + "application's logging.", "The JDK's HTTP client logs through System.Logger, which "
+                            + "the application's logging receives.", "remove -D" + HTTP_CLIENT_LOG_PROPERTY + "."));
+        } else {
+            checks.add(new NodeEngine.Check(HTTP_CLIENT_LOG_CHECK, "OK", "-D" + HTTP_CLIENT_LOG_PROPERTY,
+                    "The hub client's traffic stays out of the application's logging.", null, null));
+        }
+        return checks;
+    }
+
+    static NodeEngine.Check settingsCheck(String subject, Messages.Status status) {
+        List<String> problems = new ArrayList<>();
+        boolean failed = false;
+        for (Messages.SettingResult result : status.results()) {
+            if (result.result() != Messages.Result.APPLIED) {
+                failed |= result.result() == Messages.Result.FAILED;
+                problems.add(result.id() + ": " + result.result().name().toLowerCase(java.util.Locale.ROOT)
+                        + (result.code() == null ? "" : " (" + result.code() + ")")
+                        + (result.message() == null ? "" : ", " + result.message()));
+            }
+        }
+        int all = status.results().size();
+        if (problems.isEmpty()) {
+            return new NodeEngine.Check(SETTINGS_CHECK, "OK", subject, all == 0 ? "The fleet has no settings here."
+                    : all == 1 ? "The fleet's setting is applied." : "All " + all + " of the fleet's settings are "
+                    + "applied.", null, null);
+        }
+        return new NodeEngine.Check(SETTINGS_CHECK, failed ? "WARNING" : "INFO", subject, problems.size() + " of "
+                + all + " fleet settings " + (problems.size() == 1 ? "isn't" : "aren't") + " applied.",
+                String.join("; ", problems), failed ? "see why in the detail; a failed setting is tried again every "
+                + RETRY_EVERY.toSeconds() + " s." : null);
     }
 
     private void retryIfDue() {

@@ -222,3 +222,34 @@ Whether every recipe file reads cleanly. `OK`, or `INFO` for each file that can'
 recipes are not offered. `logctl list recipes --verbose` shows each error.
 
 **Fix:** correct the file; for a library's file, tell its maintainers.
+
+## Managed nodes
+
+A node started with `--hub` reports these too, when `doctor` is run through its hub with
+`logctl --fleet <name> doctor`. They are about the node's link to the hub.
+
+### `hub.connection`
+
+Whether the node is connected to its hub: `OK` with the fleet, the hub's name and address, and
+since when, and the revision of the fleet's settings it last received. `WARNING` when it isn't
+connected, with the reason it last gave.
+
+**Fix:** check the node's `--hub` address, its `--hub-pin` and its join token. The line the node
+wrote to stderr when it lost the connection says which.
+
+### `hub.settings`
+
+Whether every fleet setting the node holds is applied. `OK` when all are; `WARNING` when one
+failed, listing each with its code (it is tried again every 30 seconds); `INFO` when the rest are
+only waiting for a logging context or not supported there, such as rules on Logback.
+
+**Fix:** the code says why: `invalid` for a setting this node can't take, `no-context` while the
+application hasn't set up its logging, `rules-unsupported` on Logback.
+
+### `hub.http-client-log`
+
+Whether `-Djdk.httpclient.HttpClient.log` is set. The JDK's HTTP client then logs its traffic
+through the application's logging, so the hub client's own requests show up in the logs
+LogAperture controls. `WARNING` when it is set, else `OK`.
+
+**Fix:** remove `-Djdk.httpclient.HttpClient.log` from the JVM's options.

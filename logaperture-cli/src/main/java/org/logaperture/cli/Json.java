@@ -771,6 +771,31 @@ final class Json {
                 .toString();
     }
 
+    /**
+     * {@code logctl --fleet <name> <read> --json} (doc/specs/hub.md slice 4): {@link #fanOut}'s document with
+     * {@code fleet} in place of {@code target}, and each node's id beside its name.
+     */
+    static String fleetRead(String fleet, List<FleetReads.NodeOutcome> outcomes, int succeeded, int failed) {
+        StringJoiner instances = new StringJoiner(",", "[", "]");
+        for (FleetReads.NodeOutcome node : outcomes) {
+            FanOut.Outcome outcome = node.outcome();
+            instances.add(new Obj()
+                    .str("instance", node.name())
+                    .str("node", node.id())
+                    .raw("exitCode", outcome.exitCode() == null ? "null" : String.valueOf(outcome.exitCode()))
+                    .raw("result", outcome.result() == null ? "null" : outcome.result().strip())
+                    .str("error", outcome.error())
+                    .toString());
+        }
+        return new Obj()
+                .str("fleet", fleet)
+                .raw("instances", instances.toString())
+                .raw("skipped", "[]")
+                .raw("succeeded", String.valueOf(succeeded))
+                .raw("failed", String.valueOf(failed))
+                .toString();
+    }
+
     private static final class Obj {
         private final StringJoiner body = new StringJoiner(",", "{", "}");
 

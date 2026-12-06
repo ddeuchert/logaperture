@@ -205,6 +205,11 @@ final class FanOut {
 
     /** Turns a platform's reply into what the merged output shows. */
     static Outcome outcome(FanOutRequest request, String instance, FanOutPlatform.Reply reply) {
+        return outcome(request.json(), instance, reply);
+    }
+
+    /** As above, for a command run with {@code --json} or without (a fleet read's nodes too, hub.md slice 4). */
+    static Outcome outcome(boolean json, String instance, FanOutPlatform.Reply reply) {
         if (reply.exitCode() == null) {
             return new Outcome(instance, null, null, reply.error(), reply);
         }
@@ -213,7 +218,7 @@ final class FanOut {
             return new Outcome(instance, reply.exitCode(), null,
                     message.isEmpty() ? "exit " + reply.exitCode() + ", with no message." : message, reply);
         }
-        if (request.json()) {
+        if (json) {
             if (!JsonCheck.isOneValue(reply.stdout())) {
                 return new Outcome(instance, null, null, "the reply wasn't JSON: " + reply.stdout().strip(), reply);
             }
@@ -239,7 +244,7 @@ final class FanOut {
         return CliError.MIXED;
     }
 
-    private static void printText(Outcome outcome, PrintStream out) {
+    static void printText(Outcome outcome, PrintStream out) {
         out.println("=== " + outcome.instance() + " ===");
         FanOutPlatform.Reply reply = outcome.reply();
         String stdout = reply.stdout();

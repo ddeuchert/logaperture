@@ -34,6 +34,8 @@ public final class Protocol {
     public static final String JOIN_PATH = "/v1/join";
     public static final String POLL_PATH = "/v1/poll";
     public static final String LEAVE_PATH = "/v1/leave";
+    /** Where a node sends what a read gave (slice 4). */
+    public static final String ANSWER_PATH = "/v1/answer";
 
     /** The session secret the hub gives at join, needed on every later request of the session. */
     public static final String SECRET_HEADER = "LogAperture-Session-Secret";
@@ -56,6 +58,19 @@ public final class Protocol {
     /** Node capabilities (a join's {@code capabilities}). */
     public static final String CAPABILITY_LEVELS = "levels";
     public static final String CAPABILITY_RULES = "rules";
+    /** The node answers reads ({@link Messages.Read}); a node without it is too old for them. */
+    public static final String CAPABILITY_READS = "reads";
+
+    /**
+     * The agent operations a read may ask of a node (#10, C13): what {@code status}, {@code list loggers}, {@code list
+     * handlers}, {@code list rules}, {@code doctor}, {@code top} and {@code env} call. None changes anything, and none
+     * carries message text. A node refuses any other.
+     */
+    public static final java.util.Set<String> READ_OPERATIONS = java.util.Set.of("listLoggers", "listHandlers",
+            "listHandlerOverrides", "listRules", "diagnose", "topLoggers", "environmentReport");
+
+    /** The longest a read may wait for its node. */
+    public static final long MAX_READ_MILLIS = 60_000;
 
     private Protocol() {
     }
@@ -80,6 +95,33 @@ public final class Protocol {
     }
 
     /** As {@link #text}, but {@code null} is allowed. */
+    /**
+     * {@code text} in at most {@code maxChars}, ending with "…" when it was cut. A cut never splits a surrogate pair,
+     * which the hub's reader would refuse. Control characters become spaces, as a text in a message may hold none, and
+     * a lone surrogate becomes U+FFFD.
+     */
+    public static String cut(String text, int maxChars) {
+        StringBuilder clean = new StringBuilder(Math.min(text.length(), maxChars));
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+                clean.append(c).append(text.charAt(++i));
+            } else if (Character.isSurrogate(c)) {
+                clean.append('\uFFFD');
+            } else {
+                clean.append(Character.isISOControl(c) || c == '\u2028' || c == '\u2029' ? ' ' : c);
+            }
+        }
+        if (clean.length() <= maxChars) {
+            return clean.toString();
+        }
+        int end = maxChars - 1;
+        if (Character.isHighSurrogate(clean.charAt(end - 1))) {
+            end--;
+        }
+        return clean.substring(0, end) + "\u2026";
+    }
+
     static String optionalText(String text, String what, int maxChars) {
         return text == null ? null : text(text, what, maxChars);
     }

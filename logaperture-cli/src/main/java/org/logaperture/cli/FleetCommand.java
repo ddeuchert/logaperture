@@ -42,8 +42,9 @@ import java.util.UUID;
 
 /**
  * {@code logctl --fleet <name> …} and {@code logctl list fleets}: changes to a fleet's settings, made through the hub on
- * this host (doc/specs/hub.md "{@code logctl} on the hub host", C5, C7, C17). A change is saved as the fleet's next
- * revision; {@code logctl} then waits up to {@code --wait} for the connected nodes and prints a row per node.
+ * this host (doc/specs/hub.md "{@code logctl} on the hub host", C5, C7, C17), and reads of its nodes. A change is saved
+ * as the fleet's next revision; {@code logctl} then waits up to {@code --wait} for the connected nodes and prints a row
+ * per node. A read runs on every connected node, or {@code --node}, through {@link FleetReads}.
  */
 final class FleetCommand {
 
@@ -53,8 +54,11 @@ final class FleetCommand {
     static final String AVAILABLE = "'set logger', 'reset logger', 'reset loggers', 'add rule drop', "
             + "'add rule trim', 'alter rule', 'reset rule', 'reset rules', and 'list fleets'";
 
-    /** Reads with --fleet: slice 4. */
-    private static final Set<String> READS = Set.of("status", "doctor", "top", "env");
+    /** The reads a fleet's nodes answer (#10): the first word, and for {@code list} what it lists. */
+    private static final Set<String> READS = Set.of("status", "doctor", "top", "env", "list");
+    private static final Set<String> LISTS = Set.of("loggers", "handlers", "rules");
+    static final String READS_AVAILABLE = "'status', 'list loggers', 'list handlers', 'list rules', 'doctor', 'top' "
+            + "and 'env'";
 
     private static final long POLL_MILLIS = 200;
 
@@ -80,9 +84,17 @@ final class FleetCommand {
         return words.size() >= 2 && words.get(0).equals("list") && words.get(1).equals("fleets");
     }
 
-    /** What the command line asks for; {@code change} is {@code null} for {@code list fleets}. */
+    /**
+     * What the command line asks for: a {@code change}, a {@code read} (on {@code node}, or every connected node when
+     * that is {@code null}), or, with neither, {@code list fleets}.
+     */
     record Request(String fleet, FleetChange change, Duration waitFor, boolean json, boolean yes, boolean debug, Long pid,
-            String hub) {
+            String hub, Command read, String node) {
+
+        Request(String fleet, FleetChange change, Duration waitFor, boolean json, boolean yes, boolean debug, Long pid,
+                String hub) {
+            this(fleet, change, waitFor, json, yes, debug, pid, hub, null, null);
+        }
     }
 
     static int run(String[] argv, PrintStream out, PrintStream err, InputStream in, boolean interactive,
@@ -107,11 +119,15 @@ final class FleetCommand {
         Prompter question = mayAsk ? new Prompter(in, err) : null;
         try (HubConnection connection = connector.connect(request.pid(), request.hub(), question)) {
             HubControlMXBean hub = connection.hub();
-            if (request.change() == null) {
+            if (request.change() == null && request.read() == null) {
                 return listFleets(hub.status(), request.json(), out);
             }
             HubStatusData status = hub.status();
             String fleet = request.fleet() != null ? knownFleet(status, request.fleet()) : askFleet(status, question);
+            if (request.read() != null) {
+                return FleetReads.run(hub, fleet, request.read(), request.json(), request.node(),
+                        HubNodeControl.READ_LIMIT, out);
+            }
             return change(hub, fleet, request, out);
         } catch (CliError e) {
             err.println(e.getMessage());
@@ -150,6 +166,11 @@ final class FleetCommand {
 
     /** {@code null} for {@code --help}. */
     static Request parse(String[] argv, String operator, String requestId) {
+        List<String> firstWords = words(argv);
+        if (!firstWords.isEmpty() && READS.contains(firstWords.get(0))
+                && !(firstWords.size() >= 2 && firstWords.get(0).equals("list") && firstWords.get(1).equals("fleets"))) {
+            return parseRead(argv, firstWords);
+        }
         String fleet = null;
         String node = null;
         Duration wait = DEFAULT_WAIT;
@@ -250,7 +271,8 @@ final class FleetCommand {
             throw usage(problem);
         }
         if (words.isEmpty()) {
-            throw usage("No command given. With --fleet: " + AVAILABLE + ".");
+            throw usage("No command given. With --fleet: " + AVAILABLE + "; and the reads " + READS_AVAILABLE
+                    + ".");
         }
         if (wait.isNegative()) {
             throw usage("--wait can't be negative.");
@@ -266,6 +288,86 @@ final class FleetCommand {
             throw usage("--node limits a read to one node; a change applies to the whole fleet (#3).");
         }
         return new Request(fleet, change, wait, json, yes, debug, pid, hub);
+    }
+
+    /** The words of the command line, without options and their values. */
+    private static List<String> words(String[] argv) {
+        List<String> words = new ArrayList<>();
+        for (int i = 0; i < argv.length; i++) {
+            if (VALUE_OPTIONS.contains(argv[i]) || Parser.VALUE_OPTIONS.contains(argv[i])) {
+                i++;
+            } else if (!argv[i].startsWith("-")) {
+                words.add(argv[i]);
+            }
+        }
+        return words;
+    }
+
+    /**
+     * A read: the fleet's own options ({@code --fleet}, {@code --node}, {@code --hub}, {@code --pid}) are taken off, and
+     * the rest is parsed as {@code logctl} parses it for one JVM, so the read takes the same options. {@code null} for
+     * {@code --help}.
+     */
+    private static Request parseRead(String[] argv, List<String> words) {
+        String fleet = null;
+        String node = null;
+        String hub = null;
+        Long pid = null;
+        boolean yes = false;
+        List<String> rest = new ArrayList<>();
+        for (int i = 0; i < argv.length; i++) {
+            String arg = argv[i];
+            switch (arg) {
+                case "-h", "--help" -> {
+                    return null;
+                }
+                case "--yes", "-y" -> yes = true;
+                case "--wait" -> throw usage("--wait applies to a change; a read waits up to "
+                        + HubNodeControl.READ_LIMIT.toSeconds() + " s for each node.");
+                case "--target", "--instance", "--parallel", "--instance-timeout", "--container", "--remote-logctl" ->
+                        throw usage(arg + " can't be used with --fleet: the hub reaches the fleet's nodes.");
+                case "--fleet", "--node", "--hub", "--pid" -> {
+                    if (i + 1 >= argv.length) {
+                        throw usage(arg + " needs a value.");
+                    }
+                    String value = argv[++i];
+                    switch (arg) {
+                        case "--fleet" -> fleet = value;
+                        case "--node" -> node = value;
+                        case "--hub" -> hub = value;
+                        default -> {
+                            try {
+                                pid = Long.parseLong(value);
+                            } catch (NumberFormatException e) {
+                                throw usage("--pid value '" + value + "' is not a number.");
+                            }
+                        }
+                    }
+                }
+                default -> rest.add(arg);
+            }
+        }
+        String problem = fleet == null ? null : Names.problem(fleet, "fleet");
+        if (problem != null) {
+            throw usage(problem);
+        }
+        String command = words.get(0);
+        if (command.equals("list") && (words.size() < 2 || !LISTS.contains(words.get(1)))) {
+            throw usage(words.size() < 2 ? "'list' needs what to list. With --fleet: 'list loggers', 'list handlers' "
+                    + "or 'list rules'." : "'list " + words.get(1) + "' isn't available on managed nodes (#10). "
+                    + "Reads with --fleet: " + READS_AVAILABLE + ".");
+        }
+        Invocation invocation = Parser.parse(rest.toArray(String[]::new), false);
+        if (invocation.help()) {
+            return null;
+        }
+        if (invocation.command() == null || invocation.command() instanceof Standalone) {
+            throw usage("'" + String.join(" ", words) + "' isn't available with --fleet. Reads with --fleet: "
+                    + READS_AVAILABLE + ".");
+        }
+        boolean json = rest.contains("--json");
+        return new Request(fleet, null, DEFAULT_WAIT, json, yes, invocation.debug(), pid, hub, invocation.command(),
+                node);
     }
 
     private static final Set<String> VALUE_OPTIONS = Set.of("--fleet", "--node", "--wait", "--hub", "--pid",
@@ -306,10 +408,6 @@ final class FleetCommand {
         String command = words.get(0);
         String noun = words.size() > 1 ? words.get(1) : "";
         List<String> rest = words.subList(Math.min(2, words.size()), words.size());
-        if (READS.contains(command) || command.equals("list")) {
-            throw usage("Reads with --fleet ('status', 'list', 'doctor', 'top', 'env') aren't available yet. "
-                    + "With --fleet: " + AVAILABLE + ".");
-        }
         String key = command + " " + noun;
         if (words.size() < 2 && Set.of("set", "reset", "add", "alter").contains(command)) {
             throw usage("'" + command + "' needs what to change. With --fleet: " + AVAILABLE + ".");
@@ -376,7 +474,8 @@ final class FleetCommand {
                         false, o.reason, operator, requestId);
             }
             default -> throw usage("'" + String.join(" ", words.subList(0, Math.min(2, words.size())))
-                    + "' isn't available on managed nodes (#10). With --fleet: " + AVAILABLE + ".");
+                    + "' isn't available on managed nodes (#10). With --fleet: " + AVAILABLE + "; and the reads "
+                    + READS_AVAILABLE + ".");
         }
     }
 
