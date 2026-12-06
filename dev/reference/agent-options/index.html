@@ -2154,6 +2154,21 @@ start-up. Settings apply from the start, but <code>logctl</code> can't connect u
 library in it, has first used <code>java.util.logging</code>. Ignored, with a warning, on WildFly and
 Quarkus. Default <code>off</code>. See
 <a href="../../get-started/install-plain-jvm/#an-application-that-chooses-its-own-logmanager">An application that chooses its own LogManager</a>.</dd>
+<dt><code>--hub=https://&lt;host&gt;[:&lt;port&gt;]/?fleet=&lt;name&gt;</code></dt>
+<dd>Makes this JVM a <strong>managed node</strong> of the LogAperture Hub at that address, in the fleet named.
+It takes its logging settings from the hub only: <code>logctl</code> and <code>logctl attach</code> refuse it (exit
+6), it keeps no state file, and the settings it has last until they expire or the JVM stops if
+the hub can't be reached. Any <code>--hub</code> argument makes the JVM managed, even one with a mistake
+in it; the mistake is stated once in the log. Ignored, with a warning, on WildFly.</dd>
+<dt><code>--hub-pin=sha256/&lt;base64&gt;</code></dt>
+<dd>The hub's public key, as <code>logctl hub status</code> shows it. The node trusts only the pinned keys, in
+place of certificate checks. Repeat it to pin a spare key. At least one is required.</dd>
+<dt><code>--hub-token-file=&lt;file&gt;</code></dt>
+<dd>The file that holds the hub's join token, read at each connection. A relative path is resolved
+against the JVM's working directory.</dd>
+<dt><code>--hub-token-env=&lt;VARIABLE&gt;</code></dt>
+<dd>The environment variable that holds the join token, where the platform hands secrets over that
+way. Give this or <code>--hub-token-file</code>, not both.</dd>
 </dl>
 <h2 id="system-properties">System properties<a class="headerlink" href="#system-properties" title="Permanent link">&para;</a></h2>
 <dl>
@@ -2282,7 +2297,9 @@ supported configuration.</p>
 <p><code>logaperture.version</code> is set by the agent itself once it is running; <code>logctl</code> uses it to find JVMs
 with the agent. <code>logaperture.delivery</code> says whether the agent or the
 <a href="../quarkus-extension-config/">Quarkus extension</a> is running in this JVM. <code>logaperture.waiting</code> is set
-while <code>--wait-for-log-manager=on</code> is holding <code>logctl</code> back. <code>logaperture.hub.version</code> and
+while <code>--wait-for-log-manager=on</code> is holding <code>logctl</code> back. <code>logaperture.managed.fleet</code> and
+<code>logaperture.managed.hub</code> are set on a managed node in place of <code>logaperture.version</code>, so that
+<code>logctl</code> can say where its logging is changed. <code>logaperture.hub.version</code> and
 <code>logaperture.hub.name</code> are set by LogAperture Hub, not the agent, so that <code>logctl hub</code> can find it.
 Don't set any of them.</p>
 <p>On Quarkus with the LogAperture extension there is no <code>-javaagent</code> line: the same settings are
