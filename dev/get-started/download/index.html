@@ -2574,7 +2574,7 @@
 <p>LogAperture is two pieces: the <strong>agent</strong>, a jar the JVM loads with <code>-javaagent</code>, and <strong><code>logctl</code></strong>,
 the command-line tool. Both are in the release zip, and both are on Maven Central. A third,
 <strong>LogAperture Hub</strong>, is only for <a href="../../fleets/">managing fleets</a> of instances centrally; it is
-in the zip too.</p>
+in the zip and on Maven Central too.</p>
 <p>Open source under the <a href="https://github.com/ddeuchert/logaperture/blob/main/LICENSE">Apache License 2.0</a>.</p>
 <div class="admonition note">
 <p class="admonition-title">This is the guide for unreleased code</p>
@@ -2671,6 +2671,11 @@ version <code>&lt;version&gt;</code>:</p>
 <td><code>logaperture-cli</code></td>
 <td><code>jar</code></td>
 <td><code>logctl</code>'s jar: run it with <code>java -jar</code>, which is all <code>bin/logctl</code> does</td>
+</tr>
+<tr>
+<td><code>logaperture-hub</code></td>
+<td><code>jar</code></td>
+<td><a href="../../fleets/">LogAperture Hub</a>'s jar, from 1.1.0: run it with <code>java -jar</code>, which is all <code>bin/logaperture-hub</code> does</td>
 </tr>
 <tr>
 <td><code>logaperture</code></td>
