@@ -89,8 +89,13 @@ public interface NodeEngine {
     /**
      * Removes {@code setting}, as it was applied, because fleet revision {@code revision} no longer has it. Removing
      * one that is already gone (expired) is applied.
+     *
+     * @param request  the {@code logctl} request that removed it, for the audit record (C17); {@code null} when that
+     *                 isn't known: it ended by itself, or was removed by a revision this node didn't see
+     * @param operator who asked for the removal, or {@code null} when not known: the setting's own operator is
+     *                 audited then
      */
-    Outcome remove(Setting setting, long revision);
+    Outcome remove(Setting setting, long revision, String request, String operator);
 
     /** The logger's effective level now, or {@code null} when it can't be read. */
     String effectiveLevel(String logger);

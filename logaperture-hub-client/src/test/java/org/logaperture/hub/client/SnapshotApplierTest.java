@@ -42,6 +42,7 @@ class SnapshotApplierTest {
         final Map<String, String> levels = new LinkedHashMap<>();
         final Map<String, Setting> rules = new LinkedHashMap<>();
         final Map<String, Outcome> outcomes = new LinkedHashMap<>();
+        final List<String> removedBy = new ArrayList<>();
 
         @Override
         public Identity identity() {
@@ -63,8 +64,9 @@ class SnapshotApplierTest {
         }
 
         @Override
-        public Outcome remove(Setting setting, long revision) {
+        public Outcome remove(Setting setting, long revision, String request, String operator) {
             calls.add("remove " + setting.id());
+            removedBy.add(request + "/" + operator);
             if (setting.kind() == Setting.Kind.LEVEL) {
                 levels.remove(setting.logger());
             } else {
@@ -238,5 +240,21 @@ class SnapshotApplierTest {
         withThrowing.newSession("s1");
         withThrowing.apply("s1", new Snapshot(1, 1, List.of(level("a", "com.acme", "DEBUG", null))));
         assertEquals(Result.FAILED, withThrowing.status().results().get(0).result());
+    }
+
+    @Test
+    void aRemovalIsAuditedUnderTheChangeThatRemovedIt() {
+        applier.newSession("s1");
+        applier.apply("s1", new Snapshot(1, 19, List.of(level("a", "com.acme", "DEBUG", null),
+                level("b", "org.x", "WARN", 10_000L))));
+        nanos.addAndGet(Duration.ofSeconds(11).toNanos());
+        applier.apply("s1", new Snapshot(2, 20, List.of(), "req-9", "bob"));
+        assertEquals(List.of("req-9/bob", "null/null"), engine.removedBy,
+                "C17: revision 20 removed 'a'; 'b' had ended by itself, so bob's request didn't remove it");
+
+        engine.removedBy.clear();
+        applier.apply("s1", new Snapshot(3, 20, List.of(level("c", "com.acme", "DEBUG", null))));
+        applier.apply("s1", new Snapshot(4, 25, List.of(), "req-25", "carol"));
+        assertEquals(List.of("null/null"), engine.removedBy, "revisions 21 to 24 weren't seen: not known which");
     }
 }

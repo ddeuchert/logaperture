@@ -125,8 +125,16 @@ public final class Messages {
     /**
      * The fleet's complete settings (#4). {@code sequence} counts snapshots within the session, from 1; the node
      * takes its session's first whatever its {@code revision}, then only higher sequence numbers.
+     *
+     * <p>{@code request} and {@code operator} name the change that made the revision, when there was one (C17): a
+     * node audits the settings it removes under them.
      */
-    public record Snapshot(long sequence, long revision, List<Setting> settings) {
+    public record Snapshot(long sequence, long revision, List<Setting> settings, String request, String operator) {
+
+        /** A snapshot of a revision no {@code logctl} change made (the empty fleet a join created). */
+        public Snapshot(long sequence, long revision, List<Setting> settings) {
+            this(sequence, revision, settings, null, null);
+        }
 
         public Snapshot {
             if (sequence < 1) {
@@ -139,6 +147,10 @@ public final class Messages {
             if (settings.size() > Protocol.MAX_SETTINGS) {
                 throw new JsonException("a snapshot holds more than " + Protocol.MAX_SETTINGS + " settings");
             }
+            if (request != null) {
+                requireId(request, "request");
+            }
+            Protocol.optionalText(operator, "the operator", Protocol.MAX_TEXT_CHARS);
         }
 
         public Map<String, Object> toJson() {
@@ -150,6 +162,8 @@ public final class Messages {
                 list.add(setting.toJson());
             }
             json.put("settings", list);
+            Setting.putIfPresent(json, "request", request);
+            Setting.putIfPresent(json, "operator", operator);
             return json;
         }
 
@@ -158,7 +172,8 @@ public final class Messages {
             for (Object item : Json.list(json, "settings")) {
                 settings.add(Setting.read(Json.asObject(item, "a setting")));
             }
-            return new Snapshot(Json.number(json, "sequence"), Json.number(json, "revision"), settings);
+            return new Snapshot(Json.number(json, "sequence"), Json.number(json, "revision"), settings,
+                    Json.stringOr(json, "request", null), Json.stringOr(json, "operator", null));
         }
     }
 

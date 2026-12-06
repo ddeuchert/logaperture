@@ -21,6 +21,7 @@ import org.logaperture.core.ConfirmationRequiredException;
 import javax.management.RuntimeMBeanException;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.util.List;
 
 /**
  * {@code logctl} — the attach-API + local-JMX client for the level-control
@@ -53,11 +54,39 @@ public final class Main {
             // doc/specs/hub.md "Administration": the hub on this host, not an agent
             return HubCommand.run(args, out, err, System.in, isTerminal(System.console()), HubConnection.Connector.REAL);
         }
+        if (FleetCommand.isFleet(args)) {
+            // doc/specs/hub.md "logctl on the hub host": a fleet's settings, through the hub here
+            return FleetCommand.run(args, out, err, System.in, isTerminal(System.console()),
+                    HubConnection.Connector.REAL);
+        }
         if (FanOutRequest.isFanOut(args)) {
             // doc/specs/exec-fan-out.md: the command runs on a target's instances, not on a JVM here
             return FanOut.run(args, out, err, System.in, isTerminal(System.console()));
         }
-        return run(args, out, err, connector, System.in, isTerminal(System.console()));
+        return run(args, out, err, connector, System.in, isTerminal(System.console()),
+                connector == Connector.REAL ? NoAgent.HUB : NoAgent.NONE);
+    }
+
+    /**
+     * What to do when discovery finds no agent: on a hub's host the command is likely meant for a fleet (doc/specs/
+     * hub.md #17), so it goes to the hub, which asks for the fleet on a terminal.
+     */
+    @FunctionalInterface
+    interface NoAgent {
+        /** The exit code, having run the command another way, or {@code null} to report that no JVM was found. */
+        Integer instead(String[] args, PrintStream out, PrintStream err, InputStream in, boolean interactive);
+
+        NoAgent NONE = (args, out, err, in, interactive) -> null;
+
+        NoAgent HUB = (args, out, err, in, interactive) -> {
+            List<HubDiscovery.Found> hubs = HubDiscovery.SYSTEM.find();
+            if (hubs.isEmpty()) {
+                return null;
+            }
+            err.println("No LogAperture agent runs here, but hub " + String.join(", ", hubs.stream()
+                    .map(HubDiscovery.Found::name).toList()) + " does: the command goes to a fleet.");
+            return FleetCommand.run(args, out, err, in, interactive, HubConnection.Connector.REAL);
+        };
     }
 
     /**
@@ -96,6 +125,11 @@ public final class Main {
      */
     static int run(String[] args, PrintStream out, PrintStream err, Connector connector, InputStream in,
             boolean interactive) {
+        return run(args, out, err, connector, in, interactive, NoAgent.NONE);
+    }
+
+    static int run(String[] args, PrintStream out, PrintStream err, Connector connector, InputStream in,
+            boolean interactive, NoAgent noAgent) {
         Invocation invocation;
         try {
             invocation = Parser.parse(args, interactive);
@@ -135,6 +169,13 @@ public final class Main {
                 return invocation.command().run(controlPlane.mbean(), out, err, in, mayAsk);
             }
         } catch (CliError e) {
+            if (e instanceof Discovery.NothingHere && invocation.pid() == null
+                    && !(invocation.command() instanceof Standalone)) {
+                Integer viaHub = noAgent.instead(args, out, err, in, interactive);
+                if (viaHub != null) {
+                    return viaHub;
+                }
+            }
             err.println(e.getMessage());
             return e.exitCode();
         } catch (Exception e) {

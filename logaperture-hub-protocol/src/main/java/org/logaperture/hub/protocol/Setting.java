@@ -27,9 +27,10 @@ import java.util.Set;
  *
  * <p>On the wire a {@code for} setting carries the time it has left, not when it ends, so the node and hub clocks
  * needn't agree (#6); the hub keeps when it ends ({@link #toStored}, {@link #fromStored}). The {@link #id} is random
- * and never reused (#4), but nodes compare whole settings ({@link #sameAs}), never ids.
+ * and never given to another setting (#4); {@code alter rule} keeps a rule's id for its new contents. Nodes compare
+ * whole settings ({@link #sameAs}), never ids.
  *
- * @param id               random, never reused
+ * @param id               random; names one level or rule, and stays with a rule through {@code alter rule}
  * @param kind             what it sets
  * @param logger           the exact logger name (patterns are not in 1.1.0)
  * @param level            {@link Kind#LEVEL}: the level; otherwise {@code null}
@@ -42,10 +43,19 @@ import java.util.Set;
  * @param reason           why, or {@code null}
  * @param operator         who set it, as claimed by {@code logctl} (C17)
  * @param setAtMillis      when the hub saved it, epoch milliseconds
+ * @param request          the id of the {@code logctl} request that made it, or {@code null} (C17)
  */
 public record Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
         int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
-        long setAtMillis) {
+        long setAtMillis, String request) {
+
+    /** A setting with no request id. */
+    public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
+            int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
+            long setAtMillis) {
+        this(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier, timeLeftMillis, reason,
+                operator, setAtMillis, null);
+    }
 
     /** The levels a setting may set: the engine's own. */
     public static final Set<String> LEVELS = Set.of("ALL", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF");
@@ -76,7 +86,8 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
      * @param throwable        the throwable's type, or {@code null}
      * @param throwableMessage text the throwable's message contains, or {@code null}
      * @param anyCause         whether a cause may match {@code throwable} and {@code throwableMessage}
-     * @param below            the rule applies only to records below this level, or {@code null} for every level
+     * @param below            the most severe level the rule applies to, or {@code null} for every level: {@code
+     *                         logctl}'s {@code --below ERROR} is {@code WARN}
      */
     public record Match(String message, boolean ignoreCase, String throwable, String throwableMessage,
             boolean anyCause, String below) {
@@ -157,6 +168,9 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         }
         Protocol.optionalText(reason, "the reason", Protocol.MAX_TEXT_CHARS);
         Protocol.text(operator, "the operator", Protocol.MAX_TEXT_CHARS);
+        if (request != null) {
+            text(request, "the request id", 64);
+        }
     }
 
     private static void requireRule(String level, Match match) {
@@ -181,12 +195,13 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     /** This setting with {@code timeLeftMillis}, as the hub sends it after counting down. */
     public Setting withTimeLeft(Long timeLeftMillis) {
         return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
-                timeLeftMillis, reason, operator, setAtMillis);
+                timeLeftMillis, reason, operator, setAtMillis, request);
     }
 
     /**
-     * Whether {@code other} sets the same thing in the same way, ignoring the id, when it was saved and how much
-     * time it has left (#4). Time left is compared by the caller, which knows how much its own copy has left.
+     * Whether {@code other} sets the same thing in the same way, ignoring the id, when it was saved, the request that
+     * made it and how much time it has left (#4). Time left is compared by the caller, which knows how much its
+     * own copy has left.
      */
     public boolean sameAs(Setting other) {
         return other != null && kind == other.kind && logger.equals(other.logger)
@@ -232,6 +247,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         putIfPresent(json, "reason", reason);
         json.put("operator", operator);
         json.put("setAtMillis", setAtMillis);
+        putIfPresent(json, "request", request);
         return json;
     }
 
@@ -267,7 +283,8 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 match == null ? null : Match.read(match), Json.numberOrNull(json, "sampleEveryMillis"),
                 frames == null ? 0 : frames.intValue(), Json.boolOr(json, "collapseCauses", false),
                 enumValue(Tier.class, Json.string(json, "tier"), "tier"), timeLeftMillis,
-                Json.stringOr(json, "reason", null), Json.string(json, "operator"), Json.number(json, "setAtMillis"));
+                Json.stringOr(json, "reason", null), Json.string(json, "operator"), Json.number(json, "setAtMillis"),
+                Json.stringOr(json, "request", null));
     }
 
     static <E extends Enum<E>> E enumValue(Class<E> type, String wire, String what) {

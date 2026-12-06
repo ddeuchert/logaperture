@@ -18,6 +18,7 @@ package org.logaperture.hub;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.logaperture.hub.control.HubNodeResultData;
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.Messages.Join;
 import org.logaperture.hub.protocol.Messages.Joined;
@@ -464,5 +465,72 @@ class NodesTest {
         assertEquals(401, out.status());
         assertEquals(Refusal.BAD_TOKEN, out.code());
         assertEquals(0, Json.write(out.reply.body()).indexOf("{"), "a JSON refusal");
+    }
+
+    // ---- slice 3: how each node stands with a change
+
+    private static Status reported(long revision, SettingResult... results) {
+        return new Status(1, revision, List.of(results), List.of());
+    }
+
+    @Test
+    void eachNodeIsAppliedPartlyOrOutOfDate() {
+        settings = new HubConfig.NodeSettings(tokensFile, Duration.ofSeconds(25), Duration.ofSeconds(90), 3, 3, 3);
+        build();
+        setFleet("KeywordService", 4, level("s1", "com.acme", "DEBUG", null));
+        Session a = joinOk("KeywordService", "n-a");
+        Session b = joinOk("KeywordService", "n-b");
+        Session c = joinOk("KeywordService", "n-c");
+        poll(a, "KeywordService", "n-a", reported(4, new SettingResult("s1", Result.APPLIED, null,
+                null)));
+        poll(b, "KeywordService", "n-b", reported(4, new SettingResult("s1", Result.UNSUPPORTED,
+                "rules-unsupported", "Rules aren't available on Logback yet.")));
+        poll(c, "KeywordService", "n-c", reported(3));
+        java.util.function.Function<String, String> label = id -> "level on com.acme";
+        List<HubNodeResultData> rows = nodes.results("keywordservice", 4, label);
+        assertEquals(List.of("n-a-instance", "n-b-instance", "n-c-instance"),
+                rows.stream().map(HubNodeResultData::getNode).toList(), "by name");
+        assertEquals(HubNodeResultData.APPLIED, rows.get(0).getState());
+        assertEquals("", rows.get(0).getDetail());
+        assertEquals(HubNodeResultData.PARTLY, rows.get(1).getState());
+        assertEquals("level on com.acme: unsupported (rules-unsupported), Rules aren't available on Logback yet.",
+                rows.get(1).getDetail());
+        assertEquals(HubNodeResultData.OUT_OF_DATE, rows.get(2).getState());
+        assertEquals("on revision 3", rows.get(2).getDetail());
+        assertTrue(rows.stream().allMatch(HubNodeResultData::isConnected));
+    }
+
+    @Test
+    void aNodeThatLeftIsNamedForAnHour() {
+        setFleet("KeywordService", 4);
+        Session a = joinOk("KeywordService", "n-a");
+        poll(a, "KeywordService", "n-a", reported(4));
+        Caught out = new Caught();
+        nodes.leave("10.0.0.1", TOKEN, a.secret(), new Leave("KeywordService", "n-a", a.id(), "l").toJson(), out);
+        nanos.addAndGet(Duration.ofMinutes(4).toNanos());
+        List<HubNodeResultData> rows = nodes.results("keywordservice", 5, id -> id);
+        assertEquals(1, rows.size());
+        assertFalse(rows.get(0).isConnected());
+        assertEquals(HubNodeResultData.OUT_OF_DATE, rows.get(0).getState());
+        assertEquals("disconnected 4m ago", rows.get(0).getDetail());
+        assertEquals(HubNodeResultData.APPLIED, nodes.results("keywordservice", 4, id -> id).get(0).getState(),
+                "it had applied revision 4 before it left");
+
+        Session again = joinOk("KeywordService", "n-a");
+        assertTrue(nodes.results("keywordservice", 5, id -> id).get(0).isConnected(), "back: one row, connected");
+        assertEquals(1, nodes.results("keywordservice", 5, id -> id).size());
+
+        nodes.leave("10.0.0.1", TOKEN, again.secret(), new Leave("KeywordService", "n-a", again.id(), "l").toJson(),
+                out);
+        nanos.addAndGet(Duration.ofMinutes(61).toNanos());
+        assertEquals(List.of(), nodes.results("keywordservice", 5, id -> id), "forgotten after an hour");
+    }
+
+    @Test
+    void aSnapshotNamesTheChangeThatMadeIt() {
+        fleets.put("keywordservice", new Nodes.FleetView("KeywordService", 7, List.of(), null, "req-7", "alice"));
+        Session session = joinOk("KeywordService", "n-1");
+        assertEquals("req-7", session.joined().snapshot().request());
+        assertEquals("alice", session.joined().snapshot().operator());
     }
 }

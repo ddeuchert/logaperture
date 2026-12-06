@@ -141,7 +141,7 @@ class HelpTextTest {
     @Test
     void wordsStartingSeveralTopicsListThemAll() {
         assertEquals(List.of("set logger", "set handler", "default-handler"), found("set"));
-        assertEquals(List.of("list loggers", "list handlers", "list rules", "recipes"), found("list"));
+        assertEquals(List.of("list loggers", "list handlers", "list rules", "recipes", "fleet"), found("list"));
         HelpText.Answer answer = HelpText.help(List.of("set"));
         assertTrue(answer.known());
         assertTrue(answer.text().startsWith("'set' is several commands:"));

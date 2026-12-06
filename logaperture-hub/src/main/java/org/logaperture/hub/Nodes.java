@@ -15,6 +15,7 @@
  */
 package org.logaperture.hub;
 
+import org.logaperture.hub.control.HubNodeResultData;
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.JsonException;
 import org.logaperture.hub.protocol.Messages;
@@ -51,7 +52,12 @@ import java.util.function.LongSupplier;
 final class Nodes {
 
     /** What the hub knows about one fleet, as of now. */
-    record FleetView(String name, long revision, List<Map<String, Object>> storedSettings, String unavailableReason) {
+    record FleetView(String name, long revision, List<Map<String, Object>> storedSettings, String unavailableReason,
+            String request, String operator) {
+
+        FleetView(String name, long revision, List<Map<String, Object>> storedSettings, String unavailableReason) {
+            this(name, revision, storedSettings, unavailableReason, null, null);
+        }
 
         boolean available() {
             return unavailableReason == null;
@@ -111,6 +117,15 @@ final class Nodes {
     private final Map<String, Session> sessions = new HashMap<>();
     private final Map<String, Session> byNode = new HashMap<>();
     private final Map<String, Long> loggedRefusals = new HashMap<>();
+    private final Map<String, Departed> departed = new LinkedHashMap<>();
+
+    /** How long a node that disconnected is still named in a change's results. */
+    static final long DEPARTED_KEPT_NANOS = java.util.concurrent.TimeUnit.HOURS.toNanos(1);
+    private static final int MAX_DEPARTED = 10_000;
+
+    /** A node that disconnected, as it last stood. */
+    private record Departed(String node, String instance, String fleetKey, Status status, long leftAt) {
+    }
 
     private static final class Session {
         final String id;
@@ -254,6 +269,7 @@ final class Nodes {
                 fingerprint, nanoTime.getAsLong());
         sessions.put(session.id, session);
         byNode.put(join.node(), session);
+        departed.remove(join.node());
         Snapshot snapshot = fleet.available() ? nextSnapshot(session, fleet) : null;
         Joined joined = new Joined(join.fleet(), join.node(), session.id, join.request(), hubName, hubVersion,
                 List.of(Protocol.CAPABILITY_LEVELS, Protocol.CAPABILITY_RULES),
@@ -445,6 +461,62 @@ final class Nodes {
         return statuses;
     }
 
+    /**
+     * How each node of the fleet stands with {@code revision} (C7): connected nodes by name, then those that
+     * disconnected in the last hour.
+     *
+     * @param describe names a setting by its id, for the detail of what didn't apply
+     */
+    synchronized List<HubNodeResultData> results(String fleetKey, long revision,
+            java.util.function.Function<String, String> describe) {
+        long now = nanoTime.getAsLong();
+        List<HubNodeResultData> connected = new ArrayList<>();
+        for (Session session : sessions.values()) {
+            if (session.fleetKey.equals(fleetKey)) {
+                connected.add(result(session.join.node(), session.join.instance(), session.status, revision, true,
+                        null, describe));
+            }
+        }
+        List<HubNodeResultData> gone = new ArrayList<>();
+        for (Departed node : departed.values()) {
+            if (node.fleetKey().equals(fleetKey) && now - node.leftAt() <= DEPARTED_KEPT_NANOS) {
+                String ago = "disconnected " + FleetChanges.duration(
+                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(now - node.leftAt())) + " ago";
+                gone.add(result(node.node(), node.instance(), node.status(), revision, false, ago, describe));
+            }
+        }
+        java.util.Comparator<HubNodeResultData> byName = java.util.Comparator.comparing(HubNodeResultData::getNode)
+                .thenComparing(HubNodeResultData::getId);
+        connected.sort(byName);
+        gone.sort(byName);
+        connected.addAll(gone);
+        return connected;
+    }
+
+    private static HubNodeResultData result(String node, String instance, Status status, long revision,
+            boolean connected, String gone, java.util.function.Function<String, String> describe) {
+        long reported = status.sequence() == 0 ? -1 : status.revision();
+        if (reported < revision) {
+            String detail = gone != null ? gone : reported < 0 ? "hasn't reported yet" : "on revision " + reported;
+            return new HubNodeResultData(instance, node, HubNodeResultData.OUT_OF_DATE, detail, connected, reported);
+        }
+        List<String> problems = new ArrayList<>();
+        boolean allApplied = true;
+        for (Messages.SettingResult result : status.results()) {
+            if (result.result() != Messages.Result.APPLIED) {
+                allApplied = false;
+                problems.add(describe.apply(result.id()) + ": " + result.result().name().toLowerCase(
+                        java.util.Locale.ROOT) + (result.code() == null ? "" : " (" + result.code() + ")")
+                        + (result.message() == null ? "" : ", " + result.message()));
+            }
+        }
+        if (gone != null) {
+            problems.add(gone);
+        }
+        String state = allApplied ? HubNodeResultData.APPLIED : HubNodeResultData.PARTLY;
+        return new HubNodeResultData(instance, node, state, String.join("; ", problems), connected, reported);
+    }
+
     // ---- helpers, all called with the lock held unless named otherwise
 
     private Reply checkSession(Session session, String secret, String fleet, String node, String request) {
@@ -475,7 +547,8 @@ final class Nodes {
                 settings.add(setting);
             }
         }
-        Snapshot snapshot = new Snapshot(session.sequence + 1, fleet.revision(), settings); // may throw: built first
+        Snapshot snapshot = new Snapshot(session.sequence + 1, fleet.revision(), settings, fleet.request(),
+                fleet.operator()); // may throw: built first
         session.sequence = snapshot.sequence();
         session.sentRevision = fleet.revision();
         return snapshot;
@@ -497,6 +570,14 @@ final class Nodes {
     private void remove(Session session) {
         sessions.remove(session.id);
         byNode.remove(session.join.node(), session);
+        long now = nanoTime.getAsLong();
+        departed.remove(session.join.node());
+        departed.put(session.join.node(), new Departed(session.join.node(), session.join.instance(), session.fleetKey,
+                session.status, now));
+        departed.values().removeIf(gone -> now - gone.leftAt() > DEPARTED_KEPT_NANOS);
+        while (departed.size() > MAX_DEPARTED) {
+            departed.remove(departed.keySet().iterator().next());
+        }
     }
 
     private static Reply refusal(int status, String code, String message, String request) {

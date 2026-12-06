@@ -446,6 +446,58 @@ What slice 2 settled that the sections above leave open. Nothing here changes an
   managed nodes exit 6, naming each node's fleet and hub. With other JVMs to choose from, managed nodes
   are left out of discovery; when none is ready, they are named beside the waiting ones.
 
+### Slice 3, as built (2026-12-05)
+
+What slice 3 settled that the sections above leave open. Nothing here changes an agreed decision.
+
+- **The `Fleets` MXBean** gains `change(fleet, change)` and `results(fleet, revision)`. A change travels as
+  one JSON document (a `FleetChange`: `set-level`, `reset-logger`, `reset-loggers`, `add-rule`,
+  `alter-rule`, `reset-rule`, `reset-rules`), so new kinds don't widen the interface. Refusals keep their
+  code across JMX: `not-applicable` (exit 2), `unavailable` (exit 9), `not-confirmed` (exit 10). A fleet
+  the hub doesn't have is `not-applicable`, so exit 2 as the `logctl` section says.
+- **The hub works out the next settings** from the change and the fleet's current ones, by `logctl`'s
+  rules on one JVM: a logger has one level, set again in place; `reset logger` removes its level and the
+  rules on it; a reset keeps `sticky` settings unless `--include-sticky`, and says so; `alter rule` changes
+  only what it names and keeps the rule's id (the node removes the old rule first, as slice 2 provides).
+  `logctl` fills in the defaults first (`--below ERROR`, the sample interval, `for 4h`), so the hub stores
+  what was meant. A change that changes nothing saves no revision and is exit 0, saying so: a reset
+  with nothing to reset, an `alter rule` that asks for what the rule already is, or a `sticky` level set
+  again with the same reason (`for` again restarts its time, which is a change).
+- **Ids** are `l-` or `r-` and 8 random hex digits, unique among the fleet's settings. Rule ids are what
+  `alter rule` and `reset rule` take; `add rule` prints the new one (`ruleId` in `--json`).
+- **Results.** Each node is `applied` (reported the revision, every setting applied), `partly` (reported
+  it, with what didn't apply and why) or `out of date` (an older revision, nothing reported yet, or
+  disconnected). The hub remembers a disconnected node for an hour, so a change shows nodes that just
+  left. `logctl` asks the hub every 200 ms until no connected node is out of date or `--wait` ends;
+  `--wait 0` saves and doesn't wait. Exit 8 needs a connected node that didn't apply it; with none
+  connected the change is saved and exit 0. If the hub can't say how the nodes stand after saving (it is
+  stopping, say), `logctl` shows the saved change with a note and exits 8, never 9.
+- **Without `--fleet`** (#17). `--hub <name>` alone makes a line a fleet line. When discovery finds no
+  LogAperture JVM of any kind (none ready, waiting, managed, or that it couldn't look at) and a hub runs
+  on the host, the command goes to the hub; otherwise discovery's own message stands. Either way, on a terminal `logctl` lists
+  the fleets and asks; with `--json`, `--yes` or no terminal it is exit 2 naming the fleets.
+- **Similar names** (#17): the same once case, `.`, `_` and `-` are ignored, or at most two letters apart
+  (one, for names of four letters or fewer). An unknown `--fleet` suggests them; `list fleets` warns about
+  each similar pair; the hub logs a warning when a node creates a fleet that looks like another.
+- **Not yet with `--fleet`:** reads (`status`, `list`, `doctor`, `top`, `env`) are exit 2 until slice 4,
+  and so is `--node`, which is refused for a change in any case (#3). Commands not available on managed
+  nodes (#10), patterns, `--force`, `--keep-handlers`, `--to-native` and the `session` tier are exit 2,
+  naming what is available.
+- **Audit (C17).** After each save the hub appends one JSON line to `audit/<fleet key>.log` in its
+  storage (time, fleet, revision, request id, operator, reason, the change and what it did) and writes the
+  same line to stdout after `audit `. If the file can't be written, the change stays saved and `logctl`
+  shows a note. A fleet holding a setting the hub can't read refuses changes as unavailable. Each
+  setting carries the request id of the change that made it, and each snapshot the
+  request id and operator of its revision, which the fleet file keeps, so a node audits `request=<id>`
+  and a removal under the change that removed it: the snapshot's request when its revision is the one
+  after the node's last and the setting hadn't ended by itself, the altering change's for a rule altered
+  under its id, and otherwise none (the setting's own operator is audited).
+- **Operator.** `SUDO_USER` when set, else `user.name`, as `logctl` runs.
+- **`Setting.Match.below`** is the most severe level a rule applies to (`--below ERROR` is `WARN`), as
+  the engine takes it.
+- The guide's how-to for fleets comes with slice 6, with the hub in the release zip. The `logctl`
+  reference gains the `fleet` topic now.
+
 ## Testing
 
 - **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);

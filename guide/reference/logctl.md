@@ -60,6 +60,7 @@ On a terminal, `list`, `set`, `reset`, `add rule` and `alter rule` ask for anyth
 | [`attach`](#attach) | Load the agent into a JVM that is already running. |
 | [`target`](#target) | Run a command on every instance of a cluster. |
 | [`hub`](#hub) | Look after the LogAperture Hub on this host. |
+| [`fleet`](#fleet) | Change the settings of a fleet of managed nodes. |
 | [`env`](#env) | Print facts for a bug report. |
 | [`export vendor-defaults`](#export-vendor-defaults) | Write a vendor defaults file from the current settings. |
 
@@ -617,6 +618,45 @@ Exit codes: 9 when the hub is in maintenance or can't do it now, 10 when a save 
 logctl hub status
 logctl hub setup
 logctl hub serve --hub prod-hub
+```
+
+## fleet {#fleet}
+
+Change the settings of a fleet of managed nodes.
+
+```text
+logctl --fleet <name> <change> [--wait <duration>] [--hub <name>]
+logctl list fleets
+```
+
+Run on the hub's host, as the hub's account, like `logctl hub`. The hub saves the change as the fleet's next revision and sends it to every node of the fleet; `logctl` then waits for the connected nodes and shows one row per node: `applied`, `partly` (with what didn't apply), or `out of date`. For example: `logctl --fleet orders set logger com.acme DEBUG for 30m`.
+
+The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset loggers`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule <id>` and `reset rules`, with the options they take on one JVM. A logger is named exactly: no patterns. A tier is `for <duration>` or `sticky`, never `session`; without one it is `for 4h`. A reset leaves `sticky` settings unless `--include-sticky` is given.
+
+Without `--fleet`, on a terminal, `logctl` lists the fleets and asks; otherwise it is exit 2. A name the hub doesn't know is exit 2, naming fleets with similar names. `list fleets` warns about fleets whose names look alike: a node with a mistyped fleet in its `--hub` address makes a fleet of its own.
+
+The hub and every node audit the change with a request id and the operator: `SUDO_USER` when run through `sudo`, otherwise your account. Put a name in `--reason` where that is a shared account, as in `kubectl exec`.
+
+Exit codes: 0 when every connected node applied the change, 8 when some didn't (the change is still saved), 9 when the hub is in maintenance or the fleet is unavailable (nothing changed), 10 when the hub may have saved it but couldn't confirm it.
+
+**Options**
+
+`--fleet <name>`
+:   The fleet to change, as `list fleets` names it, in any case.
+
+`--wait <duration>`
+:   How long to wait for the nodes. Default `10s`.
+
+`--hub <name>`
+:   The hub to use, when several run on this host.
+
+`--include-sticky`
+:   A reset removes `sticky` settings too.
+
+**Examples**
+
+```sh
+logctl list fleets
 ```
 
 ## env {#env}

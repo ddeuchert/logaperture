@@ -114,13 +114,14 @@ final class SnapshotApplier {
             }
         }
         // A rule changed under the same id goes first: the engine holds one rule per id, so the old one must be out
-        // before the new one goes in. (Hub ids are never reused, so this is a guard, not the usual path.)
+        // before the new one goes in. 'alter rule' keeps the rule's id, so this is its usual path.
         Set<Held> removedFirst = new HashSet<>();
         for (Setting wanted : toApply) {
             Held old = held.get(wanted.id());
             if (wanted.kind() != Setting.Kind.LEVEL && old != null && !kept.contains(old) && old.outcome.ok()
                     && old.applied.kind() != Setting.Kind.LEVEL) {
-                engine.remove(old.applied, snapshot.revision());
+                // the change that altered it removes it
+                engine.remove(old.applied, snapshot.revision(), wanted.request(), wanted.operator());
                 removedFirst.add(old);
             }
         }
@@ -139,7 +140,9 @@ final class SnapshotApplier {
             if (gone.applied.kind() == Setting.Kind.LEVEL && replacedLoggers.contains(gone.applied.logger())) {
                 continue; // the new level took its place, so the logger never fell back
             }
-            engine.remove(gone.applied, snapshot.revision());
+            boolean removedByThisRevision = snapshot.revision() == revision + 1 && gone.endNanos - now > 0;
+            engine.remove(gone.applied, snapshot.revision(), removedByThisRevision ? snapshot.request() : null,
+                    removedByThisRevision ? snapshot.operator() : null);
         }
         held = next;
         sequence = snapshot.sequence();

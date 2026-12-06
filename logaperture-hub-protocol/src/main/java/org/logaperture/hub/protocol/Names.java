@@ -61,4 +61,45 @@ public final class Names {
     public static String key(String name) {
         return name.toLowerCase(Locale.ROOT);
     }
+
+    /**
+     * Whether two different names look alike enough to be one fleet mistyped (#17): the same once case, {@code .},
+     * {@code _} and {@code -} are ignored, or one or two letters apart (one, for names of four letters or fewer).
+     */
+    public static boolean similar(String a, String b) {
+        if (key(a).equals(key(b))) {
+            return false;
+        }
+        String x = bare(a);
+        String y = bare(b);
+        if (x.equals(y)) {
+            return true;
+        }
+        int allowed = Math.min(x.length(), y.length()) <= 4 ? 1 : 2;
+        return Math.abs(x.length() - y.length()) <= allowed && distance(x, y) <= allowed;
+    }
+
+    private static String bare(String name) {
+        return key(name).replace(".", "").replace("_", "").replace("-", "");
+    }
+
+    /** The Levenshtein distance: letters inserted, removed or changed. */
+    private static int distance(String x, String y) {
+        int[] previous = new int[y.length() + 1];
+        int[] current = new int[y.length() + 1];
+        for (int j = 0; j <= y.length(); j++) {
+            previous[j] = j;
+        }
+        for (int i = 1; i <= x.length(); i++) {
+            current[0] = i;
+            for (int j = 1; j <= y.length(); j++) {
+                int change = previous[j - 1] + (x.charAt(i - 1) == y.charAt(j - 1) ? 0 : 1);
+                current[j] = Math.min(change, Math.min(previous[j], current[j - 1]) + 1);
+            }
+            int[] swap = previous;
+            previous = current;
+            current = swap;
+        }
+        return previous[y.length()];
+    }
 }

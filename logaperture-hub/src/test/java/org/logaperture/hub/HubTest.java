@@ -559,4 +559,112 @@ class HubTest {
         assertNotNull(storage.checkOwner("other"));
         assertTrue(Files.readString(dir.resolve(Storage.OWNER), StandardCharsets.US_ASCII).startsWith("abc 3"));
     }
+
+    // ---- slice 3: changes from logctl
+
+    private static String setLevel(String logger, String level, String request) {
+        return org.logaperture.hub.protocol.Json.write(org.logaperture.hub.protocol.FleetChange.setLevel(logger, level,
+                org.logaperture.hub.protocol.Setting.Tier.FOR, 1_800_000L, "incident 4412", "alice", request)
+                .toJson());
+    }
+
+    @Test
+    void aChangeIsSavedAuditedAndSentWithItsRequest() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 1, 0));
+        Hub hub = hub(dir);
+        assertEquals(200, join(hub, "Orders", "n-1"));
+        org.logaperture.hub.control.HubChangeData done = hub.change("ORDERS", setLevel("com.acme", "DEBUG", "req-1"));
+        assertTrue(done.isSaved());
+        assertEquals("Orders", done.getFleet(), "the hub's spelling");
+        assertEquals(2, done.getRevision());
+        assertEquals("req-1", done.getRequest());
+        assertEquals(List.of("com.acme → DEBUG (for 30m)"), done.getChanges());
+
+        Storage.Fleet saved = new Storage(dir).readFleet("Orders");
+        assertEquals(2, saved.revision());
+        assertEquals("req-1", saved.request(), "kept, so a restarted hub's snapshots still name it");
+        assertEquals("alice", saved.operator());
+        List<String> audit = Files.readAllLines(dir.resolve(Storage.AUDIT).resolve("orders.log"));
+        assertEquals(1, audit.size());
+        Map<String, Object> line = org.logaperture.hub.protocol.Json.parseObject(audit.get(0));
+        assertEquals("Orders", line.get("fleet"));
+        assertEquals(2L, line.get("revision"));
+        assertEquals("req-1", line.get("request"));
+        assertEquals("alice", line.get("operator"));
+        assertEquals("incident 4412", line.get("reason"));
+
+        org.logaperture.hub.control.HubResultsData results = hub.results("orders", 2);
+        assertEquals(1, results.getNodes().size());
+        assertEquals(org.logaperture.hub.control.HubNodeResultData.OUT_OF_DATE, results.getNodes().get(0).getState());
+        assertEquals("hasn't reported yet", results.getNodes().get(0).getDetail());
+
+        hub.change("Orders", setLevel("com.acme", "TRACE", "req-2"));
+        assertEquals(2, Files.readAllLines(dir.resolve(Storage.AUDIT).resolve("orders.log")).size(), "appended");
+    }
+
+    @Test
+    void aChangeThatChangesNothingSavesNoRevision() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 1, 0));
+        Hub hub = hub(dir);
+        org.logaperture.hub.control.HubChangeData done = hub.change("Orders", org.logaperture.hub.protocol.Json.write(
+                org.logaperture.hub.protocol.FleetChange.resetLogger("com.acme", false, "alice", "req-1").toJson()));
+        assertFalse(done.isSaved());
+        assertEquals(1, done.getRevision());
+        assertFalse(Files.exists(dir.resolve(Storage.AUDIT)), "nothing changed, nothing audited");
+    }
+
+    @Test
+    void changesAreRefusedForUnknownFleetsAndInMaintenance() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 1, 0));
+        Hub hub = hub(dir);
+        HubRefusedException unknown = assertThrows(HubRefusedException.class,
+                () -> hub.change("Billing", setLevel("com.acme", "DEBUG", "req-1")));
+        assertEquals(HubRefusedException.NOT_APPLICABLE, unknown.code(), "exit 2, not 9");
+        assertEquals(HubRefusedException.NOT_APPLICABLE, assertThrows(HubRefusedException.class,
+                () -> hub.change("Orders", "{\"kind\":\"set-level\"}")).code(), "malformed");
+        hub.close();
+
+        Hub inMaintenance = hub(dir, new FaultyOps(), true);
+        HubRefusedException refused = assertThrows(HubRefusedException.class,
+                () -> inMaintenance.change("Orders", setLevel("com.acme", "DEBUG", "req-1")));
+        assertEquals(HubRefusedException.UNAVAILABLE, refused.code());
+        assertEquals(1, new Storage(dir).readFleet("Orders").revision(), "nothing changed");
+    }
+
+    @Test
+    void aChangeWhoseAuditCantBeWrittenIsStillSaved() throws Exception {
+        FaultyOps ops = new FaultyOps();
+        Path dir = setUpStorage("state", fleet("Orders", 1, 0));
+        Hub hub = hub(dir, ops, false);
+        ops.failAppend = true;
+        org.logaperture.hub.control.HubChangeData done = hub.change("Orders", setLevel("com.acme", "DEBUG", "req-1"));
+        assertTrue(done.isSaved());
+        assertTrue(done.getNotes().get(0).contains("audit record couldn't be written"), done.getNotes().toString());
+        assertEquals(2, new Storage(dir).readFleet("Orders").revision());
+
+        ops.failAppend = false;
+        ops.appendThrows = new SecurityException("no write access to audit/");
+        org.logaperture.hub.control.HubChangeData next = hub.change("Orders", setLevel("com.acme", "TRACE", "req-2"));
+        assertTrue(next.isSaved(), "any failure: never a saved change that looks failed");
+        assertTrue(next.getNotes().get(0).contains("no write access to audit/"), next.getNotes().toString());
+        assertEquals(3, new Storage(dir).readFleet("Orders").revision());
+    }
+
+    @Test
+    void changesAndResultsCrossJmx() throws Exception {
+        Hub hub = hub(setUpStorage("state", fleet("Orders", 1, 0)));
+        javax.management.MBeanServer server = javax.management.MBeanServerFactory.newMBeanServer();
+        server.registerMBean(hub, org.logaperture.hub.control.HubControl.OBJECT_NAME);
+        org.logaperture.hub.control.HubControlMXBean proxy = javax.management.JMX.newMXBeanProxy(server,
+                org.logaperture.hub.control.HubControl.OBJECT_NAME,
+                org.logaperture.hub.control.HubControlMXBean.class);
+        assertEquals(200, join(hub, "Orders", "n-1"));
+        org.logaperture.hub.control.HubChangeData done = proxy.change("Orders", setLevel("com.acme", "DEBUG", "req-1"));
+        assertEquals(2, done.getRevision());
+        assertEquals(List.of(), done.getNotes());
+        assertEquals("n-1", proxy.results("Orders", 2).getNodes().get(0).getId());
+        HubRefusedException refused = assertThrows(HubRefusedException.class,
+                () -> proxy.change("Billing", setLevel("com.acme", "DEBUG", "req-2")));
+        assertEquals(HubRefusedException.NOT_APPLICABLE, refused.code(), "the code crosses JMX");
+    }
 }

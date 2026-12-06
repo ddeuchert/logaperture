@@ -30,6 +30,19 @@ final class FaultyOps implements Storage.FileOps {
     volatile CountDownLatch hangOwnerWrite;
     volatile CountDownLatch hangReads;
     volatile String fileSystemType;
+    volatile boolean failAppend;
+    volatile RuntimeException appendThrows;
+
+    @Override
+    public void append(Path file, byte[] bytes) throws IOException {
+        if (appendThrows != null) {
+            throw appendThrows;
+        }
+        if (failAppend) {
+            throw new IOException("Read-only file system");
+        }
+        Storage.FileOps.super.append(file, bytes);
+    }
 
     @Override
     public void writeAndSync(Path file, byte[] bytes) throws IOException {

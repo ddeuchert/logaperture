@@ -79,6 +79,16 @@ class HubCommandTest {
             state = HubStatusData.SERVING;
             return status();
         }
+
+        @Override
+        public org.logaperture.hub.control.HubChangeData change(String fleet, String change) {
+            throw new UnsupportedOperationException("not a hub command");
+        }
+
+        @Override
+        public org.logaperture.hub.control.HubResultsData results(String fleet, long revision) {
+            throw new UnsupportedOperationException("not a hub command");
+        }
     }
 
     private final FakeHub hub = new FakeHub();

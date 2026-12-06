@@ -66,6 +66,7 @@ final class Storage {
     static final String MARKER = "hub-storage.json";
     static final String LIST = "fleets.json";
     static final String FLEETS = "fleets";
+    static final String AUDIT = "audit";
     static final String LOCK = "hub.lock";
     static final String OWNER = "owner";
 
@@ -106,7 +107,12 @@ final class Storage {
     }
 
     /** One saved fleet. {@code settings} is opaque to the storage: their form belongs to the fleet commands. */
-    record Fleet(String name, long revision, List<Object> settings) {
+    record Fleet(String name, long revision, List<Object> settings, String request, String operator) {
+
+        /** A revision no {@code logctl} change made. */
+        Fleet(String name, long revision, List<Object> settings) {
+            this(name, revision, settings, null, null);
+        }
     }
 
     /** A file that exists but can't be used: unreadable, malformed, or with a checksum that doesn't match. */
@@ -391,7 +397,8 @@ final class Storage {
                 throw new Damaged(file.getFileName() + " holds the fleet '" + saved + "', not '" + name + "'.");
             }
             long revision = Json.number(fleet, "revision");
-            return new Fleet(name, revision, Json.list(fleet, "settings"));
+            return new Fleet(name, revision, Json.list(fleet, "settings"), Json.stringOr(fleet, "request", null),
+                    Json.stringOr(fleet, "operator", null));
         } catch (JsonException e) {
             throw new Damaged(file.getFileName() + ": " + e.getMessage());
         }
@@ -404,7 +411,24 @@ final class Storage {
         body.put("fleet", fleet.name());
         body.put("revision", fleet.revision());
         body.put("settings", fleet.settings());
+        if (fleet.request() != null) {
+            body.put("request", fleet.request());
+            body.put("operator", fleet.operator());
+        }
         save(fleetFile(fleet.name()), withChecksum(body));
+    }
+
+    /**
+     * Appends one line to the fleet's audit file, {@code audit/<key>.log} (C17), and syncs it. Only ever appended to:
+     * the hub never reads it back, so a damaged line can't stop it.
+     */
+    void appendAudit(String fleetName, String line) throws IOException {
+        Path folder = dir.resolve(AUDIT);
+        if (!Files.isDirectory(dir)) {
+            throw new NoSuchFileException(dir.toString()); // never create the storage folder itself
+        }
+        Files.createDirectories(folder);
+        ops.append(folder.resolve(Names.key(fleetName) + ".log"), (line + "\n").getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -519,6 +543,18 @@ final class Storage {
 
         default String fileSystemType(Path folder) throws IOException {
             return Files.getFileStore(folder).type();
+        }
+
+        /** Appends {@code bytes} and syncs the file, creating it if missing. */
+        default void append(Path file, byte[] bytes) throws IOException {
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                    StandardOpenOption.APPEND)) {
+                ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                while (buffer.hasRemaining()) {
+                    channel.write(buffer);
+                }
+                channel.force(false);
+            }
         }
 
         default String readString(Path file) throws IOException {

@@ -94,11 +94,11 @@ final class HubEngine implements NodeEngine {
             }
             return Outcome.applied();
         };
-        return run(setting, revision, applyIt);
+        return run(revision, setting.request(), setting.operator(), applyIt);
     }
 
     @Override
-    public Outcome remove(Setting setting, long revision) {
+    public Outcome remove(Setting setting, long revision, String request, String operator) {
         Supplier<Outcome> removeIt = () -> {
             if (setting.kind() == Setting.Kind.LEVEL) {
                 engine.resetLogger(setting.logger(), true);
@@ -107,7 +107,7 @@ final class HubEngine implements NodeEngine {
             }
             return Outcome.applied();
         };
-        return run(setting, revision, removeIt);
+        return run(revision, request, operator != null ? operator : setting.operator(), removeIt);
     }
 
     @Override
@@ -125,8 +125,9 @@ final class HubEngine implements NodeEngine {
     }
 
     /** Runs a change as the hub's (C17), turning the engine's refusals into the outcome the hub is told (#9). */
-    private Outcome run(Setting setting, long revision, Supplier<Outcome> change) {
-        String detail = "fleet=" + fleet + " revision=" + revision + " operator=" + setting.operator();
+    private Outcome run(long revision, String request, String operator, Supplier<Outcome> change) {
+        String detail = "fleet=" + fleet + " revision=" + revision + (request == null ? "" : " request=" + request)
+                + " operator=" + operator;
         try {
             return CallOrigin.as(CallOrigin.HUB_SOURCE, detail, change);
         } catch (CapabilityDeniedException e) {
