@@ -1,7 +1,9 @@
 # Download
 
 LogAperture is two pieces: the **agent**, a jar the JVM loads with `-javaagent`, and **`logctl`**,
-the command-line tool. Both are in the release zip, and both are on Maven Central.
+the command-line tool. Both are in the release zip, and both are on Maven Central. A third,
+**LogAperture Hub**, is only for [managing fleets](../fleets/index.md) of instances centrally; it is
+in the zip too.
 
 Open source under the [Apache License 2.0](https://github.com/ddeuchert/logaperture/blob/main/LICENSE).
 
@@ -23,6 +25,7 @@ It is everything you need on one machine, and what the install pages start from:
 | `bin/logctl`, `bin/logctl.cmd` | `logctl`, for Linux and macOS, and for Windows; [an optional conf file](../vendors/logctl-launcher.md) next to them sets the Java it uses |
 | `lib/logaperture-agent.jar` | the agent |
 | `lib/logaperture-cli.jar` | the jar `logctl` runs |
+| `bin/logaperture-hub`, `lib/logaperture-hub.jar` | [LogAperture Hub](../fleets/index.md), for Linux |
 | `docs/index.html` | this guide, for reading without a network |
 | `LICENSE` | the Apache License 2.0 |
 

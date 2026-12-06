@@ -1,0 +1,82 @@
+# Start managed instances
+
+An instance becomes a **managed node** of a fleet when it starts with the hub's address, the hub's key
+pins and the join token. It joins the fleet named in the address; the first instance to join a fleet
+creates it.
+
+## With the agent
+
+Add the hub's settings to the agent's argument:
+
+```sh
+java '-javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://10.1.0.4:8443/?fleet=orders,--hub-pin=sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=,--hub-pin=sha256/<spare>,--hub-token-file=/run/secrets/logaperture-join' \
+    -Dlogaperture.instanceId=orders-1 -jar orders.jar
+```
+
+- `--hub=https://<host>[:<port>]/?fleet=<name>`: the hub, and the fleet to join. Every instance of
+  one service names the same fleet.
+- `--hub-pin=sha256/<base64>`: the hub's key, as `logctl hub status` shows it on the hub's host, and
+  again for the [spare key](set-up-a-hub.md#2-make-the-hubs-key).
+- `--hub-token-file=<file>`: the file holding the join token, read at each connection. Where the
+  platform hands secrets over as environment variables, as Azure App Service does, use
+  `--hub-token-env=<VARIABLE>` instead. The token is never an agent argument or a system property.
+
+All the options are on [Agent options](../reference/agent-options.md).
+
+The instance says on standard error that it is managed, and when it connects:
+
+```
+[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] connected to fleet orders on hub prod-hub at 10.1.0.4:8443
+```
+
+On the hub, `logctl list fleets` shows it:
+
+```
+FLEET   REVISION  SETTINGS  NODES  STATE
+orders  0         0         2      available
+```
+
+## With the Quarkus extension
+
+The same settings, in `application.properties` or as environment variables:
+
+```properties
+quarkus.logaperture.hub.url=https://10.1.0.4:8443/?fleet=orders
+quarkus.logaperture.hub.pins=sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=,sha256/<spare>
+quarkus.logaperture.hub.token-file=/run/secrets/logaperture-join
+```
+
+In dev and test mode the application doesn't join the hub unless
+`quarkus.logaperture.hub.dev-and-test=true`, so a developer's machine never joins a real fleet. See
+[Quarkus extension configuration](../reference/quarkus-extension-config.md).
+
+## Name each instance
+
+Each instance shows under a name: the App Service instance id, the Kubernetes pod name, or
+`-Dlogaperture.instanceId` when you set it; otherwise the host's name. Instances that share a host
+need `-Dlogaperture.instanceId` to be told apart.
+
+## What changes on a managed node
+
+- **Its logging settings come from the hub only.** `logctl` on the instance's own host refuses it
+  (exit 6) and says where it is managed:
+
+```
+Every LogAperture JVM found is managed by LogAperture Hub, so logctl can't change them directly:
+PID 1717533: fleet orders on hub 10.1.0.4:8443
+PID 1717535: fleet orders on hub 10.1.0.4:8443
+Change a fleet's logging on its hub's host with logctl --fleet.
+```
+
+- **It keeps no state file.** A restarted instance starts at its configured levels, then takes the
+  fleet's settings, `sticky` ones included, as soon as it connects.
+- **It connects out; it never listens.** If the hub can't be reached, it keeps the settings it has
+  until they expire, retries, and says so once on standard error. The application never waits for
+  the hub.
+- **Its changes are audited as from the hub**, with `source=hub`, the fleet, the revision, and the
+  operator who made the change on the hub's host ([Audit log](../reference/audit-log.md)).
+
+A mistake in the hub settings doesn't make the instance fall back to an ordinary, unmanaged one: it
+stays managed, runs and logs as usual, and says what is wrong once. See
+[Troubleshooting](troubleshooting.md).

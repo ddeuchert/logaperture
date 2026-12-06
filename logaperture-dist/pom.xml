@@ -39,14 +39,16 @@
     The release zip: published to Maven Central as this module's zip
     artifact by the release profile (doc/specs/maven-central-publishing.md). `mvn package`
     assembles target/logaperture-${project.version}.zip containing the agent
-    jar, the logctl CLI (jar + launchers), a WildFly install doc, and the
-    licence, for someone to try LogAperture in a PRE-PRODUCTION WildFly.
+    jar, the logctl CLI (jar + launchers), the hub (jar + launcher), a WildFly
+    install doc, and the licence, for someone to try LogAperture in a
+    PRE-PRODUCTION WildFly.
     See doc/specs/distribution-bundle.md.
 
-    Depends on logaperture-agent and logaperture-cli for reactor build
-    ordering only (so their shaded jars exist before this module runs); the
-    assembly copies those jars in by path, not as dependencies — see
-    src/assembly/dist.xml.
+    Depends on logaperture-agent, logaperture-cli and logaperture-hub for
+    reactor build ordering only (so their jars exist before this module runs);
+    the assembly copies those jars in by path, not as dependencies — see
+    src/assembly/dist.xml. logaperture-hub isn't published to Maven Central,
+    so it is `provided`: the published pom must not make anyone resolve it.
   </description>
 
   <dependencies>
@@ -59,6 +61,12 @@
       <groupId>org.logaperture</groupId>
       <artifactId>logaperture-cli</artifactId>
       <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.logaperture</groupId>
+      <artifactId>logaperture-hub</artifactId>
+      <version>${project.version}</version>
+      <scope>provided</scope>
     </dependency>
   </dependencies>
 

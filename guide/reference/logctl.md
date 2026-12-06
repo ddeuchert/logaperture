@@ -592,6 +592,7 @@ Look after the LogAperture Hub on this host.
 
 ```text
 logctl hub status|setup|serve [--hub <name>]
+logctl hub backup|compare|restore|rebuild-list|start-empty|delete-fleet ...
 ```
 
 Run on the hub's host, as the hub's account (for example with `sudo -u`), or with `kubectl exec` in the hub's pod. `logctl` finds the hub as it finds a JVM; with several hubs on one host, name one with `--hub <name>`, its `name` in the hub's config file.
@@ -602,7 +603,17 @@ Run on the hub's host, as the hub's account (for example with `sudo -u`), or wit
 
 `serve` starts answering nodes after a setup or repair, or after starting the hub with `--maintenance`. A hub whose storage problem goes away by itself, such as a disk mounted again, serves without it.
 
-Exit codes: 9 when the hub is in maintenance or can't do it now, 10 when a save may have happened but couldn't be confirmed (check with `status`).
+The repairs: `backup --out <file>`, `compare <file>`, `restore <file> [--fleet <name>]`, `rebuild-list [--missing <fleet>]...`, `start-empty --fleet <name>` and `delete-fleet <name>`; `restore`, `start-empty` and `delete-fleet` also take `--reason <text>`.
+
+`backup` writes every fleet's settings and the fleet list to one file, taken at one moment, and never over an existing file. It holds no join token or key: back those up apart from it, and more strictly. `compare` shows how a backup differs from the hub's settings, and changes nothing.
+
+`restore` shows what a backup would change, asks, then makes its settings each fleet's next revision, so connected nodes follow at once. A `for` setting that has ended since the backup stays ended. `--fleet` restores one fleet. Fleets the backup doesn't name are left as they are. Restoring the whole backup also mends a missing or damaged fleet list.
+
+`rebuild-list` writes the fleet list again from the fleet files, when it is missing, damaged, or doesn't name every file. A fleet that lost its file too can't be found that way: name it with `--missing` so it stays unavailable, and its nodes keep their settings, rather than coming back as a new, empty fleet. `start-empty` gives an unavailable fleet no settings, and its nodes remove theirs. `delete-fleet` deletes a fleet with no node connected; its audit file is kept.
+
+Each repair shows what it will do and asks; without a terminal, or with `--json`, it needs `--yes`. A damaged file is copied aside before it is replaced. A repair made in maintenance waits for `serve`.
+
+Exit codes: 2 for a request that doesn't apply (such as `start-empty` on an available fleet), 9 when the hub is in maintenance or can't do it now, 10 when a save may have happened but couldn't be confirmed (check with `status`).
 
 **Options**
 
@@ -610,7 +621,19 @@ Exit codes: 9 when the hub is in maintenance or can't do it now, 10 when a save 
 :   The hub to use, when several run on this host.
 
 `--yes`
-:   Set up without asking.
+:   Set up or repair without asking.
+
+`--out <file>`
+:   `backup`: the file to write.
+
+`--fleet <name>`
+:   `restore`: only this fleet. `start-empty`: the fleet.
+
+`--missing <fleet>`
+:   `rebuild-list`: a fleet whose file is lost too. Repeat it for each.
+
+`--reason <text>`
+:   `restore`, `start-empty` and `delete-fleet`: why, for the audit records.
 
 **Examples**
 
@@ -618,6 +641,8 @@ Exit codes: 9 when the hub is in maintenance or can't do it now, 10 when a save 
 logctl hub status
 logctl hub setup
 logctl hub serve --hub prod-hub
+logctl hub backup --out /var/backups/hub-2026-12-05.json
+logctl hub restore /var/backups/hub-2026-12-05.json --fleet orders
 ```
 
 ## fleet {#fleet}
