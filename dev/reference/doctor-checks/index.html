@@ -2170,6 +2170,56 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#managed-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Managed nodes
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Managed nodes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#hubconnection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.connection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hubsettings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hubhttp-client-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.http-client-log
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2598,6 +2648,56 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#managed-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Managed nodes
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Managed nodes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#hubconnection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.connection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hubsettings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hubhttp-client-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.http-client-log
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2801,6 +2901,26 @@ soon as the handler appears, which on WildFly is a few seconds after startup.</p
 <p>Whether every recipe file reads cleanly. <code>OK</code>, or <code>INFO</code> for each file that can't be read: its
 recipes are not offered. <code>logctl list recipes --verbose</code> shows each error.</p>
 <p><strong>Fix:</strong> correct the file; for a library's file, tell its maintainers.</p>
+<h2 id="managed-nodes">Managed nodes<a class="headerlink" href="#managed-nodes" title="Permanent link">&para;</a></h2>
+<p>A node started with <code>--hub</code> reports these too, when <code>doctor</code> is run through its hub with
+<code>logctl --fleet &lt;name&gt; doctor</code>. They are about the node's link to the hub.</p>
+<h3 id="hubconnection"><code>hub.connection</code><a class="headerlink" href="#hubconnection" title="Permanent link">&para;</a></h3>
+<p>Whether the node is connected to its hub: <code>OK</code> with the fleet, the hub's name and address, and
+since when, and the revision of the fleet's settings it last received. <code>WARNING</code> when it isn't
+connected, with the reason it last gave.</p>
+<p><strong>Fix:</strong> check the node's <code>--hub</code> address, its <code>--hub-pin</code> and its join token. The line the node
+wrote to stderr when it lost the connection says which.</p>
+<h3 id="hubsettings"><code>hub.settings</code><a class="headerlink" href="#hubsettings" title="Permanent link">&para;</a></h3>
+<p>Whether every fleet setting the node holds is applied. <code>OK</code> when all are; <code>WARNING</code> when one
+failed, listing each with its code (it is tried again every 30 seconds); <code>INFO</code> when the rest are
+only waiting for a logging context or not supported there, such as rules on Logback.</p>
+<p><strong>Fix:</strong> the code says why: <code>invalid</code> for a setting this node can't take, <code>no-context</code> while the
+application hasn't set up its logging, <code>rules-unsupported</code> on Logback.</p>
+<h3 id="hubhttp-client-log"><code>hub.http-client-log</code><a class="headerlink" href="#hubhttp-client-log" title="Permanent link">&para;</a></h3>
+<p>Whether <code>-Djdk.httpclient.HttpClient.log</code> is set. The JDK's HTTP client then logs its traffic
+through the application's logging, so the hub client's own requests show up in the logs
+LogAperture controls. <code>WARNING</code> when it is set, else <code>OK</code>.</p>
+<p><strong>Fix:</strong> remove <code>-Djdk.httpclient.HttpClient.log</code> from the JVM's options.</p>
 
 
 

@@ -2678,7 +2678,7 @@
 </tr>
 <tr>
 <td><a href="#fleet"><code>fleet</code></a></td>
-<td>Change the settings of a fleet of managed nodes.</td>
+<td>Change or read the settings of a fleet of managed nodes.</td>
 </tr>
 <tr>
 <td><a href="#env"><code>env</code></a></td>
@@ -3044,21 +3044,25 @@ logctl<span class="w"> </span>hub<span class="w"> </span>setup
 logctl<span class="w"> </span>hub<span class="w"> </span>serve<span class="w"> </span>--hub<span class="w"> </span>prod-hub
 </code></pre></div>
 <h2 id="fleet">fleet<a class="headerlink" href="#fleet" title="Permanent link">&para;</a></h2>
-<p>Change the settings of a fleet of managed nodes.</p>
+<p>Change or read the settings of a fleet of managed nodes.</p>
 <div class="highlight"><pre><span></span><code>logctl --fleet &lt;name&gt; &lt;change&gt; [--wait &lt;duration&gt;] [--hub &lt;name&gt;]
+logctl --fleet &lt;name&gt; &lt;read&gt; [--node &lt;name or id&gt;] [--hub &lt;name&gt;]
 logctl list fleets
 </code></pre></div>
 <p>Run on the hub's host, as the hub's account, like <code>logctl hub</code>. The hub saves the change as the fleet's next revision and sends it to every node of the fleet; <code>logctl</code> then waits for the connected nodes and shows one row per node: <code>applied</code>, <code>partly</code> (with what didn't apply), or <code>out of date</code>. For example: <code>logctl --fleet orders set logger com.acme DEBUG for 30m</code>.</p>
 <p>The changes: <code>set logger &lt;logger&gt; &lt;level&gt;</code>, <code>reset logger &lt;logger&gt;</code>, <code>reset loggers</code>, <code>add rule drop|trim &lt;logger&gt;</code>, <code>alter rule &lt;id&gt;</code>, <code>reset rule &lt;id&gt;</code> and <code>reset rules</code>, with the options they take on one JVM. A logger is named exactly: no patterns. A tier is <code>for &lt;duration&gt;</code> or <code>sticky</code>, never <code>session</code>; without one it is <code>for 4h</code>. A reset leaves <code>sticky</code> settings unless <code>--include-sticky</code> is given.</p>
+<p>The reads: <code>status</code>, <code>list loggers</code>, <code>list handlers</code>, <code>list rules</code>, <code>doctor</code>, <code>top</code> and <code>env</code>, with the options they take on one JVM. A read runs on every connected node, or the one <code>--node</code> names, and shows one section per node; <code>doctor</code> adds the <code>hub.*</code> checks of each node's link to the hub. With <code>--json</code> it gives one document: the fleet, and each node's own <code>--json</code> output under <code>instances</code>.</p>
 <p>Without <code>--fleet</code>, on a terminal, <code>logctl</code> lists the fleets and asks; otherwise it is exit 2. A name the hub doesn't know is exit 2, naming fleets with similar names. <code>list fleets</code> warns about fleets whose names look alike: a node with a mistyped fleet in its <code>--hub</code> address makes a fleet of its own.</p>
 <p>The hub and every node audit the change with a request id and the operator: <code>SUDO_USER</code> when run through <code>sudo</code>, otherwise your account. Put a name in <code>--reason</code> where that is a shared account, as in <code>kubectl exec</code>.</p>
-<p>Exit codes: 0 when every connected node applied the change, 8 when some didn't (the change is still saved), 9 when the hub is in maintenance or the fleet is unavailable (nothing changed), 10 when the hub may have saved it but couldn't confirm it.</p>
+<p>Exit codes: 0 when every connected node applied the change, 8 when some didn't (the change is still saved), 9 when the hub is in maintenance or the fleet is unavailable (nothing changed), 10 when the hub may have saved it but couldn't confirm it. A read is 0 when it worked on every node; when every node failed with the same exit code, that code; otherwise 8 (a node that didn't answer has no code of its own). It is 3 when no node is connected.</p>
 <p><strong>Options</strong></p>
 <dl>
 <dt><code>--fleet &lt;name&gt;</code></dt>
 <dd>The fleet to change, as <code>list fleets</code> names it, in any case.</dd>
 <dt><code>--wait &lt;duration&gt;</code></dt>
 <dd>How long to wait for the nodes. Default <code>10s</code>.</dd>
+<dt><code>--node &lt;name or id&gt;</code></dt>
+<dd>Read one node: its name, or its id when two share a name. Not for a change, which is for the whole fleet.</dd>
 <dt><code>--hub &lt;name&gt;</code></dt>
 <dd>The hub to use, when several run on this host.</dd>
 <dt><code>--include-sticky</code></dt>
