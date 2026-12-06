@@ -108,9 +108,24 @@ final class Discovery {
                 message += "\n(If the JVM runs LogAperture as another account, such as a Windows service, but is not "
                         + "listed, find its PID and pass --pid <n>.)";
             }
+            if (found.waiting().isEmpty() && found.managed().isEmpty() && found.uninspectable() == 0) {
+                throw new NothingHere(message);
+            }
             throw new CliError(CliError.NO_JVM, message);
         }
         return choose(found.candidates(), jvmQuestion);
+    }
+
+    /**
+     * No LogAperture JVM of any kind was found: none ready, none waiting, none managed, and none that couldn't be
+     * looked at. Only then may a command go to a hub on this host instead (doc/specs/hub.md #17).
+     */
+    static final class NothingHere extends CliError {
+        private static final long serialVersionUID = 1L;
+
+        NothingHere(String message) {
+            super(CliError.NO_JVM, message);
+        }
     }
 
     /**

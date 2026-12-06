@@ -20,16 +20,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
+import org.logaperture.hub.control.HubControl;
+import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.Messages.Result;
 import org.logaperture.hub.protocol.Messages.SettingResult;
 import org.logaperture.hub.protocol.Messages.Status;
-import org.logaperture.hub.protocol.Setting;
 
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import java.io.File;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.lang.management.ManagementFactory;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -163,6 +165,8 @@ class ManagedNodeIT {
         hub = new Hub(config, new Storage(storage), "it", List.of(pin), "127.0.0.1", false, noExit);
         hub.start();
         listener = Listener.start(config.listen(), tls, hub::live, hub::ready, hub.nodes());
+        // As HubMain does, so the real logctl reaches this hub by attaching to the test's JVM (slice 3).
+        ManagementFactory.getPlatformMBeanServer().registerMBean(hub, HubControl.OBJECT_NAME);
     }
 
     @AfterEach
@@ -172,6 +176,11 @@ class ManagedNodeIT {
         }
         listener.stop();
         hub.close();
+        try {
+            ManagementFactory.getPlatformMBeanServer().unregisterMBean(HubControl.OBJECT_NAME);
+        } catch (javax.management.JMException e) {
+            // not registered: the hub didn't start
+        }
     }
 
     @ParameterizedTest
@@ -189,31 +198,57 @@ class ManagedNodeIT {
         assertTrue(refused.stderr().contains("is managed by LogAperture Hub (fleet Orders on hub 127.0.0.1:"),
                 refused.stderr());
 
-        hub.saveFleet("Orders", List.of(
-                new Setting("lvl-1", Setting.Kind.LEVEL, "com.acme", "DEBUG", null, null, 0, false,
-                        Setting.Tier.STICKY, null, "incident 42", "alice", System.currentTimeMillis()),
-                new Setting("drop-1", Setting.Kind.DROP, "com.acme", null,
-                        new Setting.Match("noise", false, null, null, false, null), null, 0, false,
-                        Setting.Tier.FOR, 300_000L, "incident 42", "alice", System.currentTimeMillis())));
+        // Changes go through the real logctl, attached to this JVM, where the hub runs (doc/specs/hub.md slice 3).
+        String self = Long.toString(ProcessHandle.current().pid());
+        Ran set = logctl("--pid", self, "--fleet", "orders", "set", "logger", "com.acme", "DEBUG", "sticky",
+                "--reason", "incident 42");
+        assertEquals(0, set.exitCode(), set.stdout() + set.stderr());
+        assertTrue(set.stdout().startsWith("Fleet Orders, revision 1 (saved).\n  com.acme → DEBUG (sticky)\n"),
+                set.stdout());
+        assertTrue(set.stdout().contains("1 of 1 connected node applied it."), set.stdout());
         await(() -> output().contains("com.acme.Fixture detail"), "DEBUG reaches the application's output");
-        Status status = awaitStatus(1);
-        assertEquals(Result.APPLIED, result(status, "lvl-1").result());
+
+        Ran drop = logctl("--pid", self, "--fleet", "Orders", "--json", "add", "rule", "drop", "com.acme",
+                "--message-contains", "noise", "for", "5m");
+        Map<String, Object> dropped = Json.parseObject(drop.stdout());
+        String ruleId = (String) dropped.get("ruleId");
+        assertTrue(ruleId.startsWith("r-"), drop.stdout());
+        Map<String, Object> row = Json.asObject(Json.list(dropped, "nodes").get(0), "a node");
+        Status status = awaitStatus(2);
+        assertEquals(Result.APPLIED, status.results().stream().filter(r -> !r.id().equals(ruleId)).findFirst()
+                .orElseThrow().result(), "the level");
         if (rulesWork) {
-            assertEquals(Result.APPLIED, result(status, "drop-1").result());
+            assertEquals(0, drop.exitCode(), drop.stdout() + drop.stderr());
+            assertEquals("applied", row.get("state"));
+            assertEquals(Result.APPLIED, result(status, ruleId).result());
             int from = output().length();
             Thread.sleep(800);
             String since = output().substring(from);
             assertTrue(since.contains("com.acme.Fixture detail"), since);
             assertFalse(since.contains("com.acme.Fixture noise"), "the drop rule holds:\n" + since);
         } else {
-            assertEquals(Result.UNSUPPORTED, result(status, "drop-1").result());
-            assertEquals("rules-unsupported", result(status, "drop-1").code());
+            assertEquals(8, drop.exitCode(), "C7: saved, but not applied everywhere\n" + drop.stdout());
+            assertEquals("partly", row.get("state"));
+            assertTrue(((String) row.get("detail")).contains("rules-unsupported"), drop.stdout());
+            assertEquals(Result.UNSUPPORTED, result(status, ruleId).result());
         }
-        assertTrue(output().contains("source=hub") && output().contains("fleet=Orders revision=1 operator=alice"),
-                "the audit line names the fleet change:\n" + output());
+        String request = (String) dropped.get("request");
+        assertTrue(output().contains("source=hub") && output().contains("fleet=Orders revision=1 request="),
+                "the node's audit line names the change (C17):\n" + output());
+        if (rulesWork) {
+            assertTrue(output().contains("fleet=Orders revision=2 request=" + request + " operator="), output());
+        }
+        List<String> audit = Files.readAllLines(scratch.resolve("state").resolve("audit").resolve("orders.log"));
+        assertEquals(2, audit.size(), "the hub's audit file (C17)");
+        assertTrue(audit.get(1).contains("\"request\":\"" + request + "\""), audit.get(1));
 
-        hub.saveFleet("Orders", List.of());
-        awaitStatus(2);
+        Ran unknown = logctl("--pid", self, "--fleet", "Order", "reset", "loggers");
+        assertEquals(2, unknown.exitCode());
+        assertTrue(unknown.stderr().contains("Did you mean Orders?"), unknown.stderr());
+
+        Ran reset = logctl("--pid", self, "--fleet", "Orders", "reset", "logger", "com.acme", "--include-sticky");
+        assertEquals(0, reset.exitCode(), reset.stdout() + reset.stderr());
+        awaitStatus(3);
         int from = output().length();
         await(() -> output().substring(from).contains("com.acme.Fixture noise"), "the drop rule is gone");
         int after = output().length();

@@ -81,7 +81,7 @@ class NodeLinkTest {
         }
 
         @Override
-        public Outcome remove(Setting setting, long revision) {
+        public Outcome remove(Setting setting, long revision, String request, String operator) {
             calls.add("remove " + setting.logger());
             levels.remove(setting.logger());
             return Outcome.applied();

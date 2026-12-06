@@ -22,7 +22,7 @@ package org.logaperture.cli;
  * returns {@link #exitCode()}. Anything else that escapes is exit {@link
  * #UNEXPECTED}.
  */
-final class CliError extends RuntimeException {
+class CliError extends RuntimeException {
 
     static final int OK = 0;
     static final int UNEXPECTED = 1;

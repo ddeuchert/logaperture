@@ -15,12 +15,15 @@
  */
 package org.logaperture.hub;
 
+import org.logaperture.hub.control.HubChangeData;
 import org.logaperture.hub.control.HubControlMXBean;
 import org.logaperture.hub.control.HubFleetData;
 import org.logaperture.hub.control.HubProblemData;
+import org.logaperture.hub.control.HubResultsData;
 import org.logaperture.hub.control.HubRefusedException;
 import org.logaperture.hub.control.HubSetupData;
 import org.logaperture.hub.control.HubStatusData;
+import org.logaperture.hub.protocol.FleetChange;
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.JsonException;
 import org.logaperture.hub.protocol.Messages;
@@ -48,6 +51,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
 /**
  * The hub's state (doc/specs/hub.md "Administration" and "When things go wrong"; spike Q7.5, Q7.6, Q7.9, Q7.10).
@@ -176,34 +180,24 @@ final class Hub implements HubControlMXBean {
         }
     }
 
+    /** As {@link #saveFleet(String, List, String, String)}, for a revision no {@code logctl} change made. */
+    synchronized long saveFleet(String name, List<Setting> settings) {
+        return saveFleet(name, settings, null, null);
+    }
+
     /**
      * Saves {@code settings} as the fleet's next revision, durably, then sends them to its nodes (#4, #8, Q7.9).
-     * {@code logctl}'s changes (slice 3) come through here.
      *
+     * @param request  the {@code logctl} request that made it, sent with the snapshot so nodes audit it (C17)
+     * @param operator who asked for it
      * @return the new revision
-     * @throws HubRefusedException {@code UNAVAILABLE} when the hub isn't serving or the fleet is unknown or
-     *                             unavailable; {@code NOT_CONFIRMED} when the save may have happened
+     * @throws HubRefusedException {@code UNAVAILABLE} when the hub isn't serving or the fleet is unavailable;
+     *                             {@code NOT_APPLICABLE} when there is no such fleet or there are too many settings;
+     *                             {@code NOT_CONFIRMED} when the save may have happened
      */
-    synchronized long saveFleet(String name, List<Setting> settings) {
-        refuseIfStopped();
-        if (mode != Mode.SERVING) {
-            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The hub is in maintenance.");
-        }
-        String key = Names.key(name);
-        int index = -1;
-        for (int i = 0; i < fleets.size(); i++) {
-            if (Names.key(fleets.get(i).name()).equals(key)) {
-                index = i;
-            }
-        }
-        if (index < 0) {
-            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "There is no fleet " + name + ".");
-        }
+    synchronized long saveFleet(String name, List<Setting> settings, String request, String operator) {
+        int index = fleets.indexOf(usableFleet(name));
         Loaded current = fleets.get(index);
-        if (current.fleet() == null) {
-            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "Fleet " + current.name()
-                    + " is unavailable: " + current.reason());
-        }
         if (settings.size() > Protocol.MAX_SETTINGS) {
             throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE, "A fleet may have at most "
                     + Protocol.MAX_SETTINGS + " settings (C11); this change would leave " + current.name() + " with "
@@ -214,7 +208,8 @@ final class Hub implements HubControlMXBean {
         for (Setting setting : settings) {
             stored.add(setting.toStored(now));
         }
-        Storage.Fleet next = new Storage.Fleet(current.name(), current.fleet().revision() + 1, stored);
+        Storage.Fleet next = new Storage.Fleet(current.name(), current.fleet().revision() + 1, stored, request,
+                operator);
         try {
             timed("saving fleet " + current.name(), () -> {
                 storage.writeFleet(next);
@@ -230,8 +225,151 @@ final class Hub implements HubControlMXBean {
         List<Loaded> updated = new ArrayList<>(fleets);
         updated.set(index, new Loaded(current.name(), next, ""));
         fleets = List.copyOf(updated);
-        nodes.fleetChanged(key);
+        nodes.fleetChanged(Names.key(name));
         return next.revision();
+    }
+
+    /** The fleet named {@code name}, when changes can be made to it; otherwise a refusal saying why. */
+    private Loaded usableFleet(String name) {
+        refuseIfStopped();
+        if (mode != Mode.SERVING) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The hub is in maintenance: nothing was "
+                    + "changed. 'logctl hub status' says why.");
+        }
+        Loaded found = loaded(name);
+        if (found.fleet() == null) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "Fleet " + found.name()
+                    + " is unavailable, so nothing was changed: " + found.reason());
+        }
+        return found;
+    }
+
+    /** The fleet named {@code name}, in any case; a refusal when there is none. */
+    private Loaded loaded(String name) {
+        String key = Names.key(name);
+        for (Loaded loaded : fleets) {
+            if (Names.key(loaded.name()).equals(key)) {
+                return loaded;
+            }
+        }
+        throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE, "Hub " + config.name() + " has no fleet "
+                + name + ".");
+    }
+
+    @Override
+    public synchronized HubChangeData change(String fleet, String changeJson) {
+        FleetChange change;
+        try {
+            change = FleetChange.read(Json.parseObject(changeJson));
+        } catch (JsonException e) {
+            throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE, "The change can't be read: "
+                    + e.getMessage() + ".");
+        }
+        Loaded loaded = usableFleet(fleet);
+        long now = System.currentTimeMillis();
+        List<Setting> current;
+        try {
+            current = settingsOf(loaded.fleet(), now);
+        } catch (JsonException e) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "Fleet " + loaded.name() + " holds a "
+                    + "setting this hub can't read (" + e.getMessage() + "), so nothing was changed. Restore it "
+                    + "from a backup.");
+        }
+        Set<String> taken = new java.util.HashSet<>();
+        for (Setting setting : current) {
+            taken.add(setting.id());
+        }
+        String prefix = change.kind() == FleetChange.Kind.ADD_RULE ? "r-" : "l-";
+        Supplier<String> newId = () -> {
+            String id;
+            do {
+                byte[] bytes = new byte[4];
+                RANDOM.nextBytes(bytes);
+                id = prefix + HexFormat.of().formatHex(bytes);
+            } while (!taken.add(id));
+            return id;
+        };
+        FleetChanges.Result result = FleetChanges.apply(loaded.name(), current, change, now, newId);
+        if (!result.changed()) {
+            return new HubChangeData(loaded.name(), loaded.fleet().revision(), false, change.request(), List.of(),
+                    result.notes(), "");
+        }
+        long revision = saveFleet(loaded.name(), result.next(), change.request(), change.operator());
+        List<String> notes = new ArrayList<>(result.notes());
+        String unaudited = audit(loaded.name(), revision, change, result.changes(), now);
+        if (unaudited != null) {
+            notes.add(unaudited);
+        }
+        return new HubChangeData(loaded.name(), revision, true, change.request(), result.changes(), notes,
+                result.ruleId());
+    }
+
+    /**
+     * Writes the change's audit record (C17): a line in the fleet's audit file and the same line on stdout.
+     *
+     * @return why the file couldn't be written, or {@code null}; the change is saved either way
+     */
+    private String audit(String fleet, long revision, FleetChange change, List<String> changes, long nowMillis) {
+        Map<String, Object> record = new java.util.LinkedHashMap<>();
+        record.put("time", java.time.Instant.ofEpochMilli(nowMillis).toString());
+        record.put("fleet", fleet);
+        record.put("revision", revision);
+        record.put("request", change.request());
+        record.put("operator", change.operator());
+        if (change.reason() != null) {
+            record.put("reason", change.reason());
+        }
+        record.put("change", change.toJson());
+        record.put("result", new ArrayList<Object>(changes));
+        String line = Json.write(record);
+        Log.info("audit " + line);
+        try {
+            timed("writing the audit record of fleet " + fleet, () -> {
+                storage.appendAudit(fleet, line);
+                return null;
+            });
+            return null;
+        } catch (RuntimeException e) {
+            // Anything at all: the revision is saved and sent, so the change must not look failed (and be repeated).
+            String why = "The change is saved, but its audit record couldn't be written to the hub's storage: "
+                    + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            Log.info(why);
+            return why;
+        }
+    }
+
+    @Override
+    public HubResultsData results(String fleet, long revision) {
+        Loaded loaded;
+        synchronized (this) {
+            refuseIfStopped();
+            loaded = loaded(fleet);
+        }
+        Map<String, String> labels = new java.util.HashMap<>();
+        if (loaded.fleet() != null) {
+            try {
+                for (Setting setting : settingsOf(loaded.fleet(), System.currentTimeMillis())) {
+                    labels.put(setting.id(), setting.kind() == Setting.Kind.LEVEL ? "level on " + setting.logger()
+                            : "rule " + setting.id());
+                }
+            } catch (JsonException e) {
+                // a damaged setting: the rows name settings by id instead
+            }
+        }
+        java.util.function.Function<String, String> label = id -> labels.getOrDefault(id, "setting " + id);
+        return new HubResultsData(loaded.name(), revision, nodes.results(Names.key(loaded.name()), revision, label));
+    }
+
+    /** The fleet's settings now: those of its stored form that haven't ended. */
+    private static List<Setting> settingsOf(Storage.Fleet fleet, long nowMillis) {
+        List<Setting> settings = new ArrayList<>();
+        for (Object stored : fleet.settings()) {
+            Setting setting = Setting.fromStored(Json.asObject(stored, "a setting"), nowMillis);
+            if (setting != null) {
+                settings.add(setting);
+            }
+        }
+        return settings;
     }
 
     private static Nodes.FleetView view(Loaded loaded) {
@@ -242,7 +380,8 @@ final class Hub implements HubControlMXBean {
         for (Object setting : loaded.fleet().settings()) {
             settings.add(Json.asObject(setting, "a setting"));
         }
-        return new Nodes.FleetView(loaded.name(), loaded.fleet().revision(), List.copyOf(settings), null);
+        return new Nodes.FleetView(loaded.name(), loaded.fleet().revision(), List.copyOf(settings), null,
+                loaded.fleet().request(), loaded.fleet().operator());
     }
 
     /**
@@ -303,6 +442,13 @@ final class Hub implements HubControlMXBean {
         updated.add(loaded);
         fleets = List.copyOf(updated);
         Log.info("fleet " + name + " created, as node " + byNode + " joined it");
+        for (Loaded other : updated) {
+            if (Names.similar(other.name(), name)) {
+                // #17: two fleets one letter apart are more often a typo in a node's settings than two services
+                Log.info("fleet " + name + " looks like fleet " + other.name() + ": check the fleet in node " + byNode
+                        + "'s --hub address if they were meant to be one fleet");
+            }
+        }
         return view(loaded);
     }
 

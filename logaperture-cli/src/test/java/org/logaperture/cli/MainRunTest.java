@@ -422,4 +422,35 @@ class MainRunTest {
             throw new AssertionError("connector should not have been called");
         };
     }
+
+    @Test
+    void withNoAgentHereTheCommandMayGoToAHub() {
+        // doc/specs/hub.md #17: on a hub's host, a change without --fleet goes to the hub, which asks for the fleet
+        Connector noAgent = connectorThrowing(new Discovery.NothingHere("No running JVM with the agent."));
+        java.util.List<String> handedOver = new java.util.ArrayList<>();
+        Main.NoAgent toHub = (args, o, e, in, interactive) -> {
+            handedOver.add(String.join(" ", args));
+            return CliError.MIXED;
+        };
+        String[] args = {"set", "logger", "com.acme", "DEBUG"};
+        assertEquals(CliError.MIXED, Main.run(args, out, err, noAgent, System.in, false, toHub));
+        assertEquals(java.util.List.of("set logger com.acme DEBUG"), handedOver);
+        assertEquals("", err(), "the hub path says what it does; no 'no JVM' as well");
+
+        Main.NoAgent noHub = (a, o, e, in, interactive) -> null;
+        assertEquals(CliError.NO_JVM, Main.run(args, out, err, noAgent, System.in, false, noHub));
+        assertTrue(err().contains("No running JVM with the agent."));
+
+        String[] withPid = {"--pid", "42", "set", "logger", "com.acme", "DEBUG"};
+        assertEquals(CliError.NO_JVM, Main.run(withPid, out, err, noAgent, System.in, false, toHub),
+                "--pid named a JVM: not a hub's business");
+        assertEquals(1, handedOver.size());
+
+        Connector waitingHere = connectorThrowing(new CliError(CliError.NO_JVM, "No LogAperture-enabled JVM is "
+                + "ready.\nPID 7 is waiting for the application to set up java.util.logging."));
+        assertEquals(CliError.NO_JVM, Main.run(args, out, err, waitingHere, System.in, false, toHub),
+                "a LogAperture JVM is here, just not ready: its hint, not a fleet");
+        assertTrue(err().contains("PID 7 is waiting"), err());
+        assertEquals(1, handedOver.size());
+    }
 }

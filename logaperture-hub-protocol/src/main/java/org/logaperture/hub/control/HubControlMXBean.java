@@ -41,4 +41,25 @@ public interface HubControlMXBean {
      * @throws HubRefusedException when a problem remains, listing each
      */
     HubStatusData serve();
+
+    /**
+     * Changes a fleet's settings (slice 3): works out its next settings from {@code change}, saves them as the next
+     * revision, audits the change and sends it to the fleet's nodes. A change that changes nothing saves nothing.
+     *
+     * @param fleet  the fleet's name, in any case
+     * @param change a {@link org.logaperture.hub.protocol.FleetChange} in its JSON form
+     * @throws HubRefusedException {@code NOT_APPLICABLE} when there is no such fleet or the change doesn't apply to its
+     *                             settings (an unknown rule id, say); {@code UNAVAILABLE} when the hub is in
+     *                             maintenance or the fleet is unavailable; {@code NOT_CONFIRMED} when the save may
+     *                             have happened
+     */
+    HubChangeData change(String fleet, String change);
+
+    /**
+     * How each of the fleet's nodes stands with {@code revision}: connected nodes, and those that disconnected in the
+     * last hour.
+     *
+     * @throws HubRefusedException {@code NOT_APPLICABLE} when there is no such fleet
+     */
+    HubResultsData results(String fleet, long revision);
 }

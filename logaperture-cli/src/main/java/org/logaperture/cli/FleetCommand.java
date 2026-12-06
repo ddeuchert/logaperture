@@ -1,0 +1,740 @@
+/*
+ * Copyright 2026 David Deuchert
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.logaperture.cli;
+
+import org.logaperture.api.SampleFullPolicy;
+import org.logaperture.hub.control.HubChangeData;
+import org.logaperture.hub.control.HubControlMXBean;
+import org.logaperture.hub.control.HubFleetData;
+import org.logaperture.hub.control.HubNodeResultData;
+import org.logaperture.hub.control.HubRefusedException;
+import org.logaperture.hub.control.HubResultsData;
+import org.logaperture.hub.control.HubStatusData;
+import org.logaperture.hub.protocol.FleetChange;
+import org.logaperture.hub.protocol.Json;
+import org.logaperture.hub.protocol.JsonException;
+import org.logaperture.hub.protocol.Names;
+import org.logaperture.hub.protocol.Setting;
+
+import javax.management.RuntimeMBeanException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * {@code logctl --fleet <name> …} and {@code logctl list fleets}: changes to a fleet's settings, made through the hub on
+ * this host (doc/specs/hub.md "{@code logctl} on the hub host", C5, C7, C17). A change is saved as the fleet's next
+ * revision; {@code logctl} then waits up to {@code --wait} for the connected nodes and prints a row per node.
+ */
+final class FleetCommand {
+
+    static final Duration DEFAULT_WAIT = Duration.ofSeconds(10);
+
+    /** The changes a fleet takes in this release (#10), as the message refusing anything else lists them. */
+    static final String AVAILABLE = "'set logger', 'reset logger', 'reset loggers', 'add rule drop', "
+            + "'add rule trim', 'alter rule', 'reset rule', 'reset rules', and 'list fleets'";
+
+    /** Reads with --fleet: slice 4. */
+    private static final Set<String> READS = Set.of("status", "doctor", "top", "env");
+
+    private static final long POLL_MILLIS = 200;
+
+    private FleetCommand() {
+    }
+
+    /**
+     * Whether the command line is for fleets: it has {@code --fleet} or {@code --hub}, or it is {@code list fleets}.
+     * ({@code logctl hub …} is checked first.)
+     */
+    static boolean isFleet(String[] argv) {
+        List<String> words = new ArrayList<>();
+        for (int i = 0; i < argv.length; i++) {
+            if (argv[i].equals("--fleet") || argv[i].equals("--hub")) {
+                return true;
+            }
+            if (Parser.VALUE_OPTIONS.contains(argv[i])) {
+                i++;
+            } else if (!argv[i].startsWith("-")) {
+                words.add(argv[i]);
+            }
+        }
+        return words.size() >= 2 && words.get(0).equals("list") && words.get(1).equals("fleets");
+    }
+
+    /** What the command line asks for; {@code change} is {@code null} for {@code list fleets}. */
+    record Request(String fleet, FleetChange change, Duration waitFor, boolean json, boolean yes, boolean debug, Long pid,
+            String hub) {
+    }
+
+    static int run(String[] argv, PrintStream out, PrintStream err, InputStream in, boolean interactive,
+            HubConnection.Connector connector) {
+        Request request;
+        try {
+            request = parse(argv, operator(System.getenv("SUDO_USER"), System.getProperty("user.name")),
+                    UUID.randomUUID().toString());
+        } catch (CliError e) {
+            err.println(e.getMessage());
+            if (e.exitCode() == CliError.USAGE) {
+                err.println();
+                err.print(HelpText.afterUsageError(List.of("fleet")));
+            }
+            return e.exitCode();
+        }
+        if (request == null) {
+            out.print(HelpText.help(List.of("fleet")).text());
+            return CliError.OK;
+        }
+        boolean mayAsk = interactive && !request.json() && !request.yes();
+        Prompter question = mayAsk ? new Prompter(in, err) : null;
+        try (HubConnection connection = connector.connect(request.pid(), request.hub(), question)) {
+            HubControlMXBean hub = connection.hub();
+            if (request.change() == null) {
+                return listFleets(hub.status(), request.json(), out);
+            }
+            HubStatusData status = hub.status();
+            String fleet = request.fleet() != null ? knownFleet(status, request.fleet()) : askFleet(status, question);
+            return change(hub, fleet, request, out);
+        } catch (CliError e) {
+            err.println(e.getMessage());
+            return e.exitCode();
+        } catch (RuntimeException e) {
+            Throwable t = e instanceof RuntimeMBeanException wrapped && wrapped.getTargetException() != null
+                    ? wrapped.getTargetException() : e;
+            if (t instanceof HubRefusedException refused) {
+                err.println(refused.getMessage());
+                return switch (refused.code()) {
+                    case HubRefusedException.NOT_APPLICABLE -> CliError.USAGE;
+                    case HubRefusedException.NOT_CONFIRMED -> CliError.NOT_CONFIRMED;
+                    default -> CliError.UNAVAILABLE;
+                };
+            }
+            if (request.debug()) {
+                e.printStackTrace(err);
+            }
+            err.println("logctl: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            return CliError.UNEXPECTED;
+        }
+    }
+
+    /**
+     * Who asks (C17): {@code SUDO_USER} when {@code logctl} runs through {@code sudo -u} as the hub's account, else
+     * this account. A claim the hub passes on, not a proof.
+     */
+    static String operator(String sudoUser, String userName) {
+        if (sudoUser != null && !sudoUser.isBlank()) {
+            return sudoUser.strip();
+        }
+        return userName == null || userName.isBlank() ? "unknown" : userName.strip();
+    }
+
+    // ---- parsing
+
+    /** {@code null} for {@code --help}. */
+    static Request parse(String[] argv, String operator, String requestId) {
+        String fleet = null;
+        String node = null;
+        Duration wait = DEFAULT_WAIT;
+        boolean json = false;
+        boolean yes = false;
+        boolean debug = false;
+        Long pid = null;
+        String hub = null;
+        Options options = new Options();
+        List<String> words = new ArrayList<>();
+        for (int i = 0; i < argv.length; i++) {
+            String arg = argv[i];
+            switch (arg) {
+                case "-h", "--help" -> {
+                    return null;
+                }
+                case "--json" -> json = true;
+                case "--yes", "-y" -> yes = true;
+                case "--debug" -> debug = true;
+                case "--include-sticky" -> options.includeSticky = true;
+                case "--any-cause" -> options.anyCause = Boolean.TRUE;
+                case "--no-any-cause" -> options.anyCause = Boolean.FALSE;
+                case "--collapse-causes" -> options.collapseCauses = Boolean.TRUE;
+                case "--no-collapse-causes" -> options.collapseCauses = Boolean.FALSE;
+                case "--no-sample-full" -> options.sampleFull = Boolean.FALSE;
+                case "--no-message-contains" -> options.clearMessage = true;
+                case "--no-throwable" -> options.clearThrowable = true;
+                case "--no-throwable-message-contains" -> options.clearThrowableMessage = true;
+                case "--force", "--keep-handlers", "--to-native" -> throw usage(arg + " isn't available with --fleet: "
+                        + "managed nodes take " + AVAILABLE + " (#10).");
+                case "--target", "--instance", "--parallel", "--instance-timeout", "--container", "--remote-logctl" ->
+                        throw usage(arg + " can't be used with --fleet: the hub sends a change to every node of the "
+                                + "fleet.");
+                default -> {
+                    if (!arg.startsWith("-")) {
+                        words.add(arg);
+                        continue;
+                    }
+                    if (i + 1 >= argv.length) {
+                        throw usage(arg.startsWith("--") && VALUE_OPTIONS.contains(arg) ? arg + " needs a value."
+                                : "Unknown option '" + arg + "'.");
+                    }
+                    String value = argv[++i];
+                    switch (arg) {
+                        case "--fleet" -> fleet = value;
+                        case "--node" -> node = value;
+                        // 0 is allowed here: save, and don't wait for the nodes
+                        case "--wait" -> wait = value.matches("0[smhd]?") ? Duration.ZERO : Durations.parse(value);
+                        case "--hub" -> hub = value;
+                        case "--pid" -> {
+                            try {
+                                pid = Long.parseLong(value);
+                            } catch (NumberFormatException e) {
+                                throw usage("--pid value '" + value + "' is not a number.");
+                            }
+                        }
+                        case "--reason" -> options.reason = value;
+                        case "--message-contains", "--message-contains-ignore-case" -> {
+                            if (options.message != null) {
+                                throw usage("only one of --message-contains / --message-contains-ignore-case.");
+                            }
+                            options.message = value;
+                            options.ignoreCase = arg.endsWith("ignore-case");
+                        }
+                        case "--throwable" -> options.throwable = value;
+                        case "--throwable-message-contains" -> options.throwableMessage = value;
+                        case "--below" -> options.below = Parser.parseBelowLevel(value);
+                        case "--sample-full" -> {
+                            options.sampleFull = Boolean.TRUE;
+                            options.sampleEveryMillis = Durations.parse(value).toMillis();
+                        }
+                        case "--frames" -> {
+                            try {
+                                options.frames = Integer.parseInt(value);
+                            } catch (NumberFormatException e) {
+                                throw usage("--frames value '" + value + "' is not a number.");
+                            }
+                            if (options.frames < 0) {
+                                throw usage("--frames must be >= 0.");
+                            }
+                        }
+                        default -> throw usage("Unknown option '" + arg + "'.");
+                    }
+                }
+            }
+        }
+        if (words.size() >= 2 && words.get(0).equals("list") && words.get(1).equals("fleets")) {
+            if (words.size() > 2) {
+                throw usage("'list fleets' takes no arguments.");
+            }
+            if (fleet != null || node != null) {
+                throw usage("'list fleets' lists every fleet: --fleet and --node don't apply.");
+            }
+            return new Request(null, null, wait, json, yes, debug, pid, hub);
+        }
+        String problem = fleet == null ? null : Names.problem(fleet, "fleet");
+        if (problem != null) {
+            throw usage(problem);
+        }
+        if (words.isEmpty()) {
+            throw usage("No command given. With --fleet: " + AVAILABLE + ".");
+        }
+        if (wait.isNegative()) {
+            throw usage("--wait can't be negative.");
+        }
+        FleetChange change;
+        try {
+            change = change(words, options, operator, requestId);
+        } catch (JsonException e) {
+            // what the hub would refuse too: a too-long id, a control character in a reason or a matcher
+            throw usage(Character.toUpperCase(e.getMessage().charAt(0)) + e.getMessage().substring(1) + ".");
+        }
+        if (node != null) {
+            throw usage("--node limits a read to one node; a change applies to the whole fleet (#3).");
+        }
+        return new Request(fleet, change, wait, json, yes, debug, pid, hub);
+    }
+
+    private static final Set<String> VALUE_OPTIONS = Set.of("--fleet", "--node", "--wait", "--hub", "--pid",
+            "--reason", "--message-contains", "--message-contains-ignore-case", "--throwable",
+            "--throwable-message-contains", "--below", "--sample-full", "--frames");
+
+    /** The options a change may carry, {@code null} (or {@code false}) when not given. */
+    private static final class Options {
+        String reason;
+        String message;
+        boolean ignoreCase;
+        boolean clearMessage;
+        String throwable;
+        boolean clearThrowable;
+        String throwableMessage;
+        boolean clearThrowableMessage;
+        Boolean anyCause;
+        String below;
+        Boolean sampleFull;
+        Long sampleEveryMillis;
+        Integer frames;
+        Boolean collapseCauses;
+        boolean includeSticky;
+
+        boolean anyRulePart() {
+            return message != null || clearMessage || throwable != null || clearThrowable || throwableMessage != null
+                    || clearThrowableMessage || anyCause != null || below != null || sampleFull != null
+                    || frames != null || collapseCauses != null;
+        }
+
+        boolean anyClear() {
+            return clearMessage || clearThrowable || clearThrowableMessage || Boolean.FALSE.equals(anyCause)
+                    || Boolean.FALSE.equals(collapseCauses);
+        }
+    }
+
+    private static FleetChange change(List<String> words, Options o, String operator, String requestId) {
+        String command = words.get(0);
+        String noun = words.size() > 1 ? words.get(1) : "";
+        List<String> rest = words.subList(Math.min(2, words.size()), words.size());
+        if (READS.contains(command) || command.equals("list")) {
+            throw usage("Reads with --fleet ('status', 'list', 'doctor', 'top', 'env') aren't available yet. "
+                    + "With --fleet: " + AVAILABLE + ".");
+        }
+        String key = command + " " + noun;
+        if (words.size() < 2 && Set.of("set", "reset", "add", "alter").contains(command)) {
+            throw usage("'" + command + "' needs what to change. With --fleet: " + AVAILABLE + ".");
+        }
+        if (!key.equals("set logger") && !key.equals("add rule") && !key.equals("alter rule") && o.anyRulePart()) {
+            throw usage("the rule options apply only to 'add rule drop', 'add rule trim' or 'alter rule'.");
+        }
+        if (o.includeSticky && !command.equals("reset")) {
+            throw usage("--include-sticky applies only to 'reset'.");
+        }
+        if (o.reason != null && !(key.equals("set logger") || key.equals("add rule") || key.equals("alter rule"))) {
+            throw usage("--reason applies only to 'set logger', 'add rule' or 'alter rule'.");
+        }
+        switch (key) {
+            case "set logger" -> {
+                if (o.anyRulePart()) {
+                    throw usage("the rule options apply only to 'add rule drop', 'add rule trim' or 'alter rule'.");
+                }
+                if (rest.size() < 2) {
+                    throw usage("'set logger' needs <logger> <level> [for <duration> | sticky].");
+                }
+                String logger = exactLogger(rest.get(0));
+                Parser.TierChoice tier = fleetTier(Parser.resolveTier(rest.subList(2, rest.size())));
+                return FleetChange.setLevel(logger, Parser.parseLevel(rest.get(1)), tierOf(tier), forMillis(tier),
+                        o.reason, operator, requestId);
+            }
+            case "reset logger" -> {
+                if (rest.size() != 1) {
+                    throw usage("'reset logger' needs exactly one logger.");
+                }
+                return FleetChange.resetLogger(exactLogger(rest.get(0)), o.includeSticky, operator, requestId);
+            }
+            case "reset loggers", "reset rules" -> {
+                if (!rest.isEmpty()) {
+                    throw usage("'" + key + "' takes no arguments.");
+                }
+                return FleetChange.resetAll(noun.equals("loggers") ? FleetChange.Kind.RESET_LOGGERS
+                        : FleetChange.Kind.RESET_RULES, o.includeSticky, operator, requestId);
+            }
+            case "reset rule" -> {
+                if (rest.size() != 1) {
+                    throw usage("'reset rule' needs exactly one id.");
+                }
+                return FleetChange.resetRule(rest.get(0), o.includeSticky, operator, requestId);
+            }
+            case "add rule" -> {
+                return addRule(rest, o, operator, requestId);
+            }
+            case "alter rule" -> {
+                if (rest.isEmpty()) {
+                    throw usage("'alter rule' needs the id of the rule to change.");
+                }
+                Parser.TierChoice tier = rest.size() > 1 ? fleetTier(Parser.resolveTier(rest.subList(1, rest.size())))
+                        : null;
+                if (!o.anyRulePart() && tier == null && o.reason == null) {
+                    throw usage("'alter rule' needs something to change: a matcher option, --below, an action "
+                            + "option, a tier, or --reason.");
+                }
+                bothForms(o);
+                return new FleetChange(FleetChange.Kind.ALTER_RULE, null, null, rest.get(0), null, o.message,
+                        o.ignoreCase, o.clearMessage, o.throwable, o.clearThrowable, o.throwableMessage,
+                        o.clearThrowableMessage, o.anyCause, o.below, o.sampleFull, o.sampleEveryMillis, o.frames,
+                        o.collapseCauses, tier == null ? null : tierOf(tier), tier == null ? null : forMillis(tier),
+                        false, o.reason, operator, requestId);
+            }
+            default -> throw usage("'" + String.join(" ", words.subList(0, Math.min(2, words.size())))
+                    + "' isn't available on managed nodes (#10). With --fleet: " + AVAILABLE + ".");
+        }
+    }
+
+    private static FleetChange addRule(List<String> rest, Options o, String operator, String requestId) {
+        if (rest.isEmpty() || !(rest.get(0).equals("drop") || rest.get(0).equals("trim"))) {
+            throw usage("'add rule' needs 'drop' or 'trim': 'add rule drop <logger> ...' or 'add rule trim <logger> "
+                    + "...'.");
+        }
+        boolean drop = rest.get(0).equals("drop");
+        if (rest.size() < 2) {
+            throw usage("'add rule " + rest.get(0) + "' needs <logger>.");
+        }
+        if (o.anyClear()) {
+            throw usage("the --no- options apply only to 'alter rule'.");
+        }
+        String logger = exactLogger(rest.get(1));
+        Parser.TierChoice tier = fleetTier(rest.size() > 2 ? Parser.resolveTier(rest.subList(2, rest.size()))
+                : Questions.DEFAULT_TIER);
+        if (drop && o.message == null && o.throwable == null && o.throwableMessage == null) {
+            throw usage("'add rule drop' needs at least one content matcher (--message-contains, "
+                    + "--message-contains-ignore-case, --throwable, or --throwable-message-contains) -- use 'set "
+                    + "logger' to change a logger's level instead.");
+        }
+        if (drop && (o.frames != null || o.collapseCauses != null)) {
+            throw usage("--frames / --collapse-causes apply only to 'add rule trim' or 'alter rule'.");
+        }
+        if (!drop && o.sampleFull != null) {
+            throw usage("--sample-full / --no-sample-full apply only to 'add rule drop' or 'alter rule'.");
+        }
+        // The defaults logctl applies on one JVM, filled in here so the hub stores what was meant.
+        String below = o.below != null ? o.below : Parser.parseBelowLevel("ERROR");
+        Boolean sampleFull = drop ? !Boolean.FALSE.equals(o.sampleFull) : null;
+        Long sampleEvery = drop && sampleFull ? (o.sampleEveryMillis != null ? o.sampleEveryMillis
+                : SampleFullPolicy.DEFAULT_INTERVAL.toMillis()) : null;
+        Integer frames = drop ? null : o.frames != null ? o.frames : 0;
+        Boolean collapse = drop ? null : Boolean.TRUE.equals(o.collapseCauses);
+        return new FleetChange(FleetChange.Kind.ADD_RULE, logger, null, null,
+                drop ? Setting.Kind.DROP : Setting.Kind.TRIM, o.message, o.ignoreCase, false, o.throwable, false,
+                o.throwableMessage, false, o.anyCause, below, sampleFull, sampleEvery, frames, collapse, tierOf(tier),
+                forMillis(tier), false, o.reason, operator, requestId);
+    }
+
+    private static void bothForms(Options o) {
+        if ((o.message != null && o.clearMessage) || (o.throwable != null && o.clearThrowable)
+                || (o.throwableMessage != null && o.clearThrowableMessage)) {
+            throw usage("an option and its --no- form can't both be given.");
+        }
+    }
+
+    /** Patterns aren't in 1.1.0 (#10): a fleet setting names one logger exactly. */
+    private static String exactLogger(String logger) {
+        if (logger.contains("*")) {
+            throw usage("'" + logger + "' is a pattern, and a fleet setting names one logger exactly in this "
+                    + "release (#10).");
+        }
+        return logger;
+    }
+
+    private static Parser.TierChoice fleetTier(Parser.TierChoice tier) {
+        if (tier.tierName().equals("SESSION")) {
+            throw usage("A fleet setting is 'for <duration>' or 'sticky', never 'session' (#7): a node's session "
+                    + "ends with its JVM, and the hub's settings outlive it.");
+        }
+        return tier;
+    }
+
+    private static Setting.Tier tierOf(Parser.TierChoice tier) {
+        return tier.tierName().equals("STICKY") ? Setting.Tier.STICKY : Setting.Tier.FOR;
+    }
+
+    private static Long forMillis(Parser.TierChoice tier) {
+        return tier.tierName().equals("FOR") ? Duration.ofSeconds(tier.forSeconds()).toMillis() : null;
+    }
+
+    private static CliError usage(String message) {
+        return new CliError(CliError.USAGE, message);
+    }
+
+    // ---- running
+
+    /** The fleet's name as the hub has it; exit 2, suggesting similar names, when it has no such fleet (#17). */
+    static String knownFleet(HubStatusData status, String asked) {
+        List<String> similar = new ArrayList<>();
+        for (HubFleetData fleet : status.getFleets()) {
+            if (Names.key(fleet.getName()).equals(Names.key(asked))) {
+                return fleet.getName();
+            }
+            if (Names.similar(fleet.getName(), asked)) {
+                similar.add(fleet.getName());
+            }
+        }
+        StringBuilder message = new StringBuilder("Hub " + status.getName() + " has no fleet " + asked + ".");
+        if (!similar.isEmpty()) {
+            message.append(" Did you mean ").append(String.join(" or ", similar)).append('?');
+        } else if (!status.getFleets().isEmpty()) {
+            message.append(" Its fleets: ").append(String.join(", ",
+                    status.getFleets().stream().map(HubFleetData::getName).toList())).append('.');
+        } else {
+            message.append(" It has no fleets yet: a fleet is made when its first node connects.");
+        }
+        throw new CliError(CliError.USAGE, message.toString());
+    }
+
+    /**
+     * The fleet to change when {@code --fleet} wasn't given (#17): asked for on a terminal, otherwise exit 2 naming
+     * the fleets.
+     */
+    static String askFleet(HubStatusData status, Prompter question) {
+        List<HubFleetData> fleets = status.getFleets();
+        if (fleets.isEmpty()) {
+            throw usage("Hub " + status.getName() + " has no fleets yet: a fleet is made when its first node connects.");
+        }
+        if (question == null) {
+            throw usage("Name the fleet to change with --fleet <name>. Hub " + status.getName() + "'s fleets: "
+                    + String.join(", ", fleets.stream().map(HubFleetData::getName).toList()) + ".");
+        }
+        PrintStream out = question.out();
+        out.println("Hub " + status.getName() + " has " + fleets.size() + (fleets.size() == 1 ? " fleet:" : " fleets:"));
+        List<List<String>> rows = new ArrayList<>();
+        for (int i = 0; i < fleets.size(); i++) {
+            HubFleetData fleet = fleets.get(i);
+            rows.add(List.of(Integer.toString(i + 1), fleet.getName(), Integer.toString(fleet.getNodes())));
+        }
+        out.println(Format.table(List.of("#", "FLEET", "NODES"), rows).indent(2).stripTrailing());
+        for (String warning : similarNames(fleets)) {
+            out.println(warning);
+        }
+        while (true) {
+            String answer;
+            try {
+                answer = question.ask("", "Which fleet? (a number or a name; Enter to cancel)");
+            } catch (Prompter.Cancelled endOfInput) {
+                answer = "";
+            }
+            if (answer.isEmpty()) {
+                throw usage("No fleet chosen: nothing was changed.");
+            }
+            for (int i = 0; i < fleets.size(); i++) {
+                HubFleetData fleet = fleets.get(i);
+                if (answer.equals(Integer.toString(i + 1)) || Names.key(fleet.getName()).equals(Names.key(answer))) {
+                    out.println("Using fleet " + fleet.getName() + " — pass --fleet " + fleet.getName()
+                            + " to skip this question.");
+                    out.println();
+                    return fleet.getName();
+                }
+            }
+            out.println("'" + answer + "' isn't in the list.");
+        }
+    }
+
+    static int listFleets(HubStatusData status, boolean json, PrintStream out) {
+        List<String> warnings = similarNames(status.getFleets());
+        if (json) {
+            Map<String, Object> doc = new LinkedHashMap<>();
+            doc.put("hub", status.getName());
+            List<Object> fleets = new ArrayList<>();
+            for (HubFleetData fleet : status.getFleets()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("name", fleet.getName());
+                row.put("available", fleet.isAvailable());
+                row.put("revision", fleet.getRevision());
+                row.put("settings", (long) fleet.getSettings());
+                row.put("nodes", (long) fleet.getNodes());
+                if (!fleet.isAvailable()) {
+                    row.put("reason", fleet.getReason());
+                }
+                fleets.add(row);
+            }
+            doc.put("fleets", fleets);
+            doc.put("warnings", new ArrayList<Object>(warnings));
+            out.println(Json.write(doc));
+            return CliError.OK;
+        }
+        if (status.getFleets().isEmpty()) {
+            out.println("Hub " + status.getName() + " has no fleets yet: a fleet is made when its first node "
+                    + "connects.");
+            return CliError.OK;
+        }
+        List<List<String>> rows = new ArrayList<>();
+        for (HubFleetData fleet : status.getFleets()) {
+            rows.add(List.of(fleet.getName(), fleet.isAvailable() ? Long.toString(fleet.getRevision()) : "-",
+                    Integer.toString(fleet.getSettings()), Integer.toString(fleet.getNodes()),
+                    fleet.isAvailable() ? "" : "unavailable: " + fleet.getReason()));
+        }
+        out.println(Format.table(List.of("FLEET", "REVISION", "SETTINGS", "NODES", "STATE"), rows).stripTrailing());
+        for (String warning : warnings) {
+            out.println(warning);
+        }
+        return CliError.OK;
+    }
+
+    /** One line for each pair of fleets whose names look alike (#17). */
+    static List<String> similarNames(List<HubFleetData> fleets) {
+        List<String> warnings = new ArrayList<>();
+        for (int i = 0; i < fleets.size(); i++) {
+            for (int j = i + 1; j < fleets.size(); j++) {
+                String a = fleets.get(i).getName();
+                String b = fleets.get(j).getName();
+                if (Names.similar(a, b)) {
+                    warnings.add("Fleets " + a + " and " + b + " have similar names: if they were meant to be one "
+                            + "fleet, a node's --hub address names the wrong one.");
+                }
+            }
+        }
+        return warnings;
+    }
+
+    private static int change(HubControlMXBean hub, String fleet, Request request, PrintStream out) {
+        String changeJson;
+        try {
+            changeJson = Json.write(request.change().toJson());
+        } catch (JsonException e) {
+            throw new CliError(CliError.USAGE, "logctl: " + e.getMessage());
+        }
+        HubChangeData done = hub.change(fleet, changeJson);
+        HubResultsData results;
+        try {
+            results = done.isSaved() ? awaitNodes(hub, done, request.waitFor())
+                    : hub.results(done.getFleet(), done.getRevision());
+        } catch (RuntimeException e) {
+            if (!done.isSaved()) {
+                throw e;
+            }
+            // Saved: never report it as if nothing changed (exit 9). How the nodes stand is unknown.
+            Throwable t = e instanceof RuntimeMBeanException wrapped && wrapped.getTargetException() != null
+                    ? wrapped.getTargetException() : e;
+            List<String> notes = new ArrayList<>(done.getNotes());
+            notes.add("The change is saved, but the hub couldn't say how the nodes stand: "
+                    + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            done = new HubChangeData(done.getFleet(), done.getRevision(), true, done.getRequest(), done.getChanges(),
+                    notes, done.getRuleId());
+            results = new HubResultsData(done.getFleet(), done.getRevision(), List.of());
+            if (request.json()) {
+                out.println(Json.write(changeDocument(done, results)));
+            } else {
+                out.print(changeText(done, results, false));
+            }
+            return CliError.MIXED;
+        }
+        if (request.json()) {
+            out.println(Json.write(changeDocument(done, results)));
+        } else {
+            out.print(changeText(done, results));
+        }
+        if (!done.isSaved()) {
+            return CliError.OK;
+        }
+        return allApplied(results) ? CliError.OK : CliError.MIXED;
+    }
+
+    /** Asks the hub how its nodes stand until every connected one has reported the revision, or {@code wait} ends. */
+    private static HubResultsData awaitNodes(HubControlMXBean hub, HubChangeData done, Duration wait) {
+        long deadline = System.nanoTime() + wait.toNanos();
+        while (true) {
+            HubResultsData results = hub.results(done.getFleet(), done.getRevision());
+            boolean waiting = results.getNodes().stream().anyMatch(node -> node.isConnected()
+                    && node.getState().equals(HubNodeResultData.OUT_OF_DATE));
+            if (!waiting || System.nanoTime() - deadline >= 0) {
+                return results;
+            }
+            try {
+                Thread.sleep(Math.min(POLL_MILLIS, Math.max(1, (deadline - System.nanoTime()) / 1_000_000)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return results;
+            }
+        }
+    }
+
+    static boolean allApplied(HubResultsData results) {
+        return results.getNodes().stream().filter(HubNodeResultData::isConnected)
+                .allMatch(node -> node.getState().equals(HubNodeResultData.APPLIED));
+    }
+
+    static String changeText(HubChangeData done, HubResultsData results) {
+        return changeText(done, results, true);
+    }
+
+    /** @param nodesKnown whether {@code results} says how the nodes stand; when not, only the change is shown */
+    static String changeText(HubChangeData done, HubResultsData results, boolean nodesKnown) {
+        StringBuilder sb = new StringBuilder();
+        if (!done.isSaved()) {
+            sb.append("Fleet ").append(done.getFleet()).append(", revision ").append(done.getRevision())
+                    .append(": nothing to change.\n");
+            for (String note : done.getNotes()) {
+                sb.append(note).append('\n');
+            }
+            return sb.toString();
+        }
+        sb.append("Fleet ").append(done.getFleet()).append(", revision ").append(done.getRevision())
+                .append(" (saved).\n");
+        for (String change : done.getChanges()) {
+            sb.append("  ").append(change).append('\n');
+        }
+        for (String note : done.getNotes()) {
+            sb.append(note).append('\n');
+        }
+        if (!nodesKnown) {
+            return sb.toString();
+        }
+        int connected = 0;
+        int applied = 0;
+        int disconnected = 0;
+        List<List<String>> rows = new ArrayList<>();
+        for (HubNodeResultData node : results.getNodes()) {
+            if (node.isConnected()) {
+                connected++;
+                if (node.getState().equals(HubNodeResultData.APPLIED)) {
+                    applied++;
+                }
+            } else {
+                disconnected++;
+            }
+            rows.add(List.of(node.getNode(), node.getState().replace('-', ' '), node.getDetail()));
+        }
+        if (!rows.isEmpty()) {
+            sb.append(Format.table(List.of("NODE", "STATE", "DETAIL"), rows).stripTrailing()).append('\n');
+        }
+        if (connected == 0) {
+            sb.append("No node of the fleet is connected: each gets the change when it connects.");
+        } else {
+            sb.append(applied).append(" of ").append(connected).append(" connected node")
+                    .append(connected == 1 ? "" : "s").append(" applied it.");
+        }
+        if (disconnected > 0) {
+            sb.append(' ').append(disconnected).append(disconnected == 1 ? " node" : " nodes")
+                    .append(" disconnected.");
+        }
+        sb.append('\n');
+        if (applied < connected) {
+            sb.append("The change is saved: the nodes that didn't apply it say why above.\n");
+        }
+        return sb.toString();
+    }
+
+    static Map<String, Object> changeDocument(HubChangeData done, HubResultsData results) {
+        Map<String, Object> doc = new LinkedHashMap<>();
+        doc.put("fleet", done.getFleet());
+        doc.put("revision", done.getRevision());
+        doc.put("saved", done.isSaved());
+        doc.put("request", done.getRequest());
+        doc.put("changes", new ArrayList<Object>(done.getChanges()));
+        doc.put("notes", new ArrayList<Object>(done.getNotes()));
+        if (!done.getRuleId().isEmpty()) {
+            doc.put("ruleId", done.getRuleId());
+        }
+        List<Object> nodes = new ArrayList<>();
+        for (HubNodeResultData node : results.getNodes()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("node", node.getNode());
+            row.put("id", node.getId());
+            row.put("state", node.getState());
+            row.put("detail", node.getDetail());
+            row.put("connected", node.isConnected());
+            row.put("revision", node.getRevision());
+            nodes.add(row);
+        }
+        doc.put("nodes", nodes);
+        return doc;
+    }
+}
