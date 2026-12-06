@@ -225,8 +225,9 @@ recipes are not offered. `logctl list recipes --verbose` shows each error.
 
 ## Managed nodes
 
-A node started with `--hub` reports these too, when `doctor` is run through its hub with
-`logctl --fleet <name> doctor`. They are about the node's link to the hub.
+A node started with `--hub`, or with the Quarkus extension's `quarkus.logaperture.hub.*`, reports
+these too, when `doctor` is run through its hub with `logctl --fleet <name> doctor`. They are about
+the node's link to the hub.
 
 ### `hub.connection`
 
@@ -253,3 +254,15 @@ through the application's logging, so the hub client's own requests show up in t
 LogAperture controls. `WARNING` when it is set, else `OK`.
 
 **Fix:** remove `-Djdk.httpclient.HttpClient.log` from the JVM's options.
+
+### `hub.routes`
+
+Whether the agent and the [Quarkus extension](quarkus-extension-config.md) both name a hub's
+settings for one application. The agent always runs the JVM when both are present, so the
+extension's `quarkus.logaperture.hub.*` settings are ignored. `WARNING` when the agent has no
+`--hub` of its own: the application isn't managed, and `logctl` can change it. `INFO` when the
+agent's `--hub` manages it. Reported by a plain `logctl doctor` too, since such a JVM may not be
+managed.
+
+**Fix:** choose one route. Remove the agent's `-javaagent` so the extension connects, or give the
+agent the same settings as `--hub`, `--hub-pin`, and `--hub-token-file` or `--hub-token-env`.

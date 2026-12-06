@@ -553,6 +553,50 @@ What slice 4 settled that the sections above leave open. Nothing here changes an
   rather than that the node didn't answer.
 - The JSON output page's sections for fleets come with slice 6's guide work, captured from a real run.
 
+### Slice 5, as built (2026-12-05)
+
+What slice 5 settled that the sections above leave open. Nothing here changes an agreed decision.
+
+- **Settings.** `quarkus.logaperture.hub.url`, `.pins` (a list: a spare key after a comma), `.token-file`,
+  `.token-env` and `.dev-and-test` (default `false`). They are passed to the client as they are, never as
+  system properties, so the token's path or variable is never a property either (Q9).
+- **Which settings make a node managed (#12).** Any of the mapping's values, or any configuration name that
+  is `quarkus.logaperture.hub.<anything>` or its environment variable, except the opt-in. A blank value,
+  which Quarkus reads as none, and a misspelled name both count. A name for another profile (`%prod.…`,
+  `_PROD_…`) doesn't: the active profile's come without the prefix. Names that can't be listed count as a
+  hub setting, so a node never falls open because its configuration couldn't be read. A problem with the settings is
+  stated once, naming the property as the extension calls it (`quarkus.logaperture.hub.url needs the
+  hub's address…`), and the application starts and logs as usual.
+- **Dev and test mode (Q9).** The build's launch mode decides. Without the opt-in, an application with hub
+  settings is an ordinary node, open to `logctl`, with one warning that names the opt-in. With it, it is
+  managed as in production.
+- **Start and stop (Q9, C9).** The extension makes the node managed after it claims the JVM and before
+  the container opens a state store, then starts the client where the agent does, once the surface would
+  be published. It adds no shutdown hook: its stop step stops the client first (goodbye within 500 ms),
+  then withdraws the surface and the rest, and leaves managed mode last, so a dev-mode reload decides
+  afresh from its settings. Each start is a new node id, as agreed. Withdrawing the surface no longer asks
+  the platform MBean server about a bean a managed node never registered, which started that server at
+  shutdown (spike, "Run inside Quarkus"). The client's stop also shuts its `HttpClient` down on JDK 21 and
+  later, by reflection since the build targets 17. The whole stop, goodbye included, shares the one
+  500 ms limit (C9).
+- **The agent and the extension together (#12).** The agent runs the JVM, and the extension's hub
+  settings are ignored. The extension says so once on stderr, naming whether the agent's own `--hub`
+  manages the JVM, and sets `logaperture.extension.ignoredHub` (the address as given, never secret,
+  #14). `doctor` then reports `hub.routes`: `WARNING` when the JVM isn't managed, `INFO` when the agent's
+  `--hub` manages it. It is process-wide, like the agent-order checks, and appears on a plain
+  `logctl doctor` as well as through the hub. The same happens when a `logctl attach` takes the JVM in
+  the moment before the extension claims it.
+- **Tests.** The extension's unit tests start and stop a managed engine in one JVM (no MBean, no state
+  file, the client's threads gone after the stop, an ordinary node at the next start), cover unusable
+  settings, the dev and test rule, and the setting names. `ManagedQuarkusIT` runs the sample application
+  as a packaged jar against a real hub: it joins, is refused by `logctl`, takes a fleet's `TRACE`, answers
+  `doctor` through the hub, and says goodbye on `SIGTERM`; a blank address as the only hub setting
+  still manages it, which only the scan of names finds; and with the
+  agent too, the warning and `hub.routes` appear. Dev-mode reloads against a real hub were run in the
+  spike (question 9) and are not repeated in CI.
+- The guide's Quarkus extension configuration page lists the five settings; the doctor checks page lists
+  `hub.routes`.
+
 ## Testing
 
 - **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);

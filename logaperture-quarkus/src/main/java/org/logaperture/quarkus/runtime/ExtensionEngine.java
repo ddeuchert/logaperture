@@ -29,6 +29,7 @@ import org.logaperture.core.StderrAuditLog;
 import org.logaperture.core.SweepPolicy;
 import org.logaperture.core.VendorDefaults;
 import org.logaperture.startup.EngineStartup;
+import org.logaperture.startup.ManagedStart;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,23 +49,44 @@ final class ExtensionEngine {
     }
 
     static void start(LogApertureConfig settings, ShutdownContext shutdown) {
-        start(settings, shutdown, Optional.empty());
+        start(settings, shutdown, Optional.empty(), ExtensionHub.Route.NONE);
     }
 
-    /** @param bundled the text of the vendor defaults file bundled in the application, if any */
-    static void start(LogApertureConfig settings, ShutdownContext shutdown, Optional<String> bundled) {
+    /**
+     * @param bundled the text of the vendor defaults file bundled in the application, if any
+     * @param hub     what the hub settings make of this start ({@link ExtensionHub#route})
+     */
+    static void start(LogApertureConfig settings, ShutdownContext shutdown, Optional<String> bundled,
+            ExtensionHub.Route hub) {
         // First, before any engine class reads its settings: Diagnostics reads its level once, when
         // it is first used.
         List<String> propertiesSet = applyAsSystemProperties(settings);
         boolean claimed = false;
+        boolean managed = false;
         JBossLogManagerContainer host = null;
         JulLoggingAdapter adapter = null;
         try {
             if (!EngineStartup.claim(EngineStartup.Delivery.EXTENSION)) {
                 clearProperties(propertiesSet);
-                return; // an attach got in between; it owns the JVM
+                // An attach got in between; it owns the JVM. Hub settings are then ignored, as with the agent (#12).
+                if (hub != ExtensionHub.Route.NONE) {
+                    LogApertureRecorder.ignoredHub(settings.hub().url().orElse(""),
+                            LogApertureRecorder.ownerAfterLostClaim());
+                }
+                return;
             }
             claimed = true;
+            // doc/specs/hub.md S6: before anything opens a state file. The token is never made a property (Q9).
+            if (hub == ExtensionHub.Route.MANAGED) {
+                LogApertureConfig.Hub given = settings.hub();
+                managed = true;
+                ManagedStart.configureForExtension(given.url().orElse(null), given.pins().orElse(List.of()),
+                        given.tokenFile().orElse(null), given.tokenEnv().orElse(null));
+            } else if (hub == ExtensionHub.Route.OFF_IN_DEV_OR_TEST) {
+                Diagnostics.warn("quarkus.logaperture.hub.* is set, but this is Quarkus dev or test mode: this "
+                        + "application doesn't join the hub, and logctl can change it. Set "
+                        + "quarkus.logaperture.hub.dev-and-test=true to join it here too.");
+            }
             CapabilityPolicy policy = CapabilityPolicy.allowAll();
             AuditLog auditLog = new StderrAuditLog();
             VendorDefaults vendorDefaults = vendorDefaults(settings, bundled);
@@ -83,7 +105,8 @@ final class ExtensionEngine {
             };
             host.setContainerFindings(containerFindings);
             JBossLogManagerContainer running = host;
-            Runnable stopEngine = () -> stop(running, installed, propertiesSet);
+            boolean leaveHub = managed;
+            Runnable stopEngine = () -> stop(running, installed, propertiesSet, leaveHub);
             shutdown.addShutdownTask(stopEngine);
             Diagnostics.debug("level control installed (quarkus extension, system LogContext)");
         } catch (Throwable t) {
@@ -91,7 +114,7 @@ final class ExtensionEngine {
             // Leave nothing behind, so the next start -- a dev-mode reload -- begins clean instead of
             // standing down on this start's claim.
             if (claimed) {
-                stop(host, adapter, propertiesSet);
+                stop(host, adapter, propertiesSet, managed);
             } else {
                 clearProperties(propertiesSet);
             }
@@ -129,10 +152,18 @@ final class ExtensionEngine {
      * this start set, so the next start reads the configuration afresh. Each step runs even if an
      * earlier one fails: a held state-file lock would cost every later reload its persistence.
      *
+     * <p>A managed node's hub client stops first, with its goodbye, so that nothing reaches the engine while it stops;
+     * managed mode is left last, so the next start decides afresh from its settings (doc/specs/hub.md Q9, C9).
+     *
      * @param host    {@code null} if start failed before the host was built
      * @param adapter {@code null} if start failed before the context was installed
+     * @param managed whether this start made the JVM a managed node
      */
-    private static void stop(JBossLogManagerContainer host, JulLoggingAdapter adapter, List<String> propertiesSet) {
+    private static void stop(JBossLogManagerContainer host, JulLoggingAdapter adapter, List<String> propertiesSet,
+            boolean managed) {
+        if (managed) {
+            step("stop the hub client", ManagedStart::stop);
+        }
         step("withdraw the control surface", EngineStartup::withdrawControlSurface);
         if (host != null) {
             step("restore the loggers' own levels", () -> host.operations().restoreNativeLevelsForStop());
@@ -140,6 +171,9 @@ final class ExtensionEngine {
         }
         if (adapter != null) {
             step("take the handler wraps off", adapter::uninstall);
+        }
+        if (managed) {
+            step("leave managed mode", ManagedStart::leave);
         }
         clearProperties(propertiesSet);
     }

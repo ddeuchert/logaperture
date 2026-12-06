@@ -78,4 +78,17 @@ class HubSettingsTest {
         String pin = PinnedKeys.pinOf(spki);
         assertEquals(pin, HubSettings.digest(HubSettings.PIN_PREFIX + pin));
     }
+
+    @Test
+    void aProblemNamesTheSettingAsTheRouteHasIt() {
+        assertEquals("--hub needs the hub's address, https://<host>[:<port>]/?fleet=<name>.",
+                problem(null, List.of(PIN), "t", null));
+        assertEquals("quarkus.logaperture.hub.url needs the hub's address, https://<host>[:<port>]/?fleet=<name>.",
+                HubSettings.check(HubSettings.QUARKUS, "", List.of(PIN), "t", null).problem());
+        assertTrue(HubSettings.check(HubSettings.QUARKUS, "https://h/?fleet=a", List.of(), "t", null).problem()
+                .startsWith("quarkus.logaperture.hub.pins is missing"));
+        assertEquals("quarkus.logaperture.hub.token-file or quarkus.logaperture.hub.token-env is missing: the node "
+                + "needs the hub's join token.", HubSettings.check(HubSettings.QUARKUS, "https://h/?fleet=a",
+                        List.of(PIN), null, null).problem());
+    }
 }

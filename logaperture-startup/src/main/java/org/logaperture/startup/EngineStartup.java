@@ -346,7 +346,9 @@ public final class EngineStartup {
         surfaceUp = false;
         surfaceUpWithNoContext = false;
         try {
-            if (java.lang.management.ManagementFactory.getPlatformMBeanServer().isRegistered(JmxRegistrar.OBJECT_NAME)) {
+            // A managed node never registered it (hub.md S6); asking would start the platform MBean server at shutdown.
+            if (!org.logaperture.core.ManagedMode.isManaged() && java.lang.management.ManagementFactory
+                    .getPlatformMBeanServer().isRegistered(JmxRegistrar.OBJECT_NAME)) {
                 JmxRegistrar.unregister();
             }
         } catch (Throwable t) {

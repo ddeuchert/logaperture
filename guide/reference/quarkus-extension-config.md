@@ -14,6 +14,12 @@ and `-` as `_`. `quarkus.logaperture.home` is `QUARKUS_LOGAPERTURE_HOME`.
 A `-Dlogaperture.*` [system property](agent-options.md#system-properties) given on the command line
 still works, and wins over the property here.
 
+Any `quarkus.logaperture.hub.*` property except `dev-and-test` makes the application a managed node,
+even a blank or misspelled one: a mistake is stated once in the log, and the application starts and
+logs as usual, but doesn't connect until it is fixed. With the [agent](agent-options.md) too, the
+agent runs the JVM and these are ignored; `logctl doctor` reports it as
+[`hub.routes`](doctor-checks.md#hubroutes).
+
 | Property | Default | With the agent | What it sets |
 |---|---|---|---|
 | `quarkus.logaperture.enabled` | `true` | `-Dlogaperture.disabled=true` | `false` turns LogAperture off completely: it starts nothing and changes nothing. |
@@ -27,6 +33,11 @@ still works, and wins over the property here.
 | `quarkus.logaperture.diagnostics.level` | `WARN` | `-Dlogaperture.diagnostics.level` | How much LogAperture says about itself: `ERROR`, `WARN`, `INFO` or `DEBUG`. |
 | `quarkus.logaperture.drop.summary-interval` | `10m` | `-Dlogaperture.drop.summaryInterval` | How often a log line reports what `drop` rules discarded. At least `1m`. |
 | `quarkus.logaperture.follow-handlers` | `true` | `-Dlogaperture.followHandlers` | `false` stops the default handlers following `set logger`, as `--keep-handlers` does on every call. |
+| `quarkus.logaperture.hub.url` | none | `--hub=` | Makes the application a **managed node** of the LogAperture Hub at `https://<host>[:<port>]/?fleet=<name>`. It takes its logging settings from the hub only: `logctl` refuses it (exit 6), and it keeps no state file. |
+| `quarkus.logaperture.hub.pins` | none | `--hub-pin=` | The hub's public key, `sha256/<base64>`, as `logctl hub status` shows it. Separate a spare key with a comma. At least one is required. |
+| `quarkus.logaperture.hub.token-file` | none | `--hub-token-file=` | The file that holds the hub's join token, read at each connection. |
+| `quarkus.logaperture.hub.token-env` | none | `--hub-token-env=` | The environment variable that holds the join token, instead of a file. Give this or `token-file`, not both. |
+| `quarkus.logaperture.hub.dev-and-test` | `false` | none | `true` lets the application join its hub in Quarkus dev and test mode too. Otherwise it is an ordinary node there, which `logctl` can change, so a developer's machine never joins a real fleet. |
 
 For example, in a container:
 

@@ -44,6 +44,17 @@ public record HubSettings(URI base, String fleet, List<String> pins, Path tokenF
 
     public static final String PIN_PREFIX = "sha256/";
 
+    /** What a route calls each setting, so a problem names the one the user gave. */
+    public record Options(String url, String pin, String tokenFile, String tokenEnv) {
+    }
+
+    /** The agent's arguments. */
+    public static final Options AGENT = new Options("--hub", "--hub-pin", "--hub-token-file", "--hub-token-env");
+
+    /** The Quarkus extension's properties. */
+    public static final Options QUARKUS = new Options("quarkus.logaperture.hub.url", "quarkus.logaperture.hub.pins",
+            "quarkus.logaperture.hub.token-file", "quarkus.logaperture.hub.token-env");
+
     public HubSettings {
         pins = List.copyOf(pins);
     }
@@ -67,23 +78,28 @@ public record HubSettings(URI base, String fleet, List<String> pins, Path tokenF
      * @param tokenEnv  the token variable's name, or {@code null}
      */
     public static HubSettings check(String url, List<String> pins, String tokenFile, String tokenEnv) {
+        return check(AGENT, url, pins, tokenFile, tokenEnv);
+    }
+
+    /** As {@link #check(String, List, String, String)}, with problems naming the settings as {@code named} has them. */
+    public static HubSettings check(Options named, String url, List<String> pins, String tokenFile, String tokenEnv) {
         if (url == null || url.isBlank()) {
-            return problem("--hub needs the hub's address, https://<host>[:<port>]/?fleet=<name>.");
+            return problem(named.url() + " needs the hub's address, https://<host>[:<port>]/?fleet=<name>.");
         }
         URI uri;
         try {
             uri = new URI(url.strip());
         } catch (URISyntaxException e) {
-            return problem("--hub isn't an address: it must be https://<host>[:<port>]/?fleet=<name>.");
+            return problem(named.url() + " isn't an address: it must be https://<host>[:<port>]/?fleet=<name>.");
         }
         if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
                 || uri.getFragment() != null || (uri.getPath() != null && !uri.getPath().isEmpty()
                 && !uri.getPath().equals("/"))) {
-            return problem("--hub must be https://<host>[:<port>]/?fleet=<name>, with nothing else in it.");
+            return problem(named.url() + " must be https://<host>[:<port>]/?fleet=<name>, with nothing else in it.");
         }
         String query = uri.getRawQuery();
         if (query == null || !query.startsWith("fleet=") || query.indexOf('&') >= 0) {
-            return problem("--hub names no fleet: add ?fleet=<name>, such as https://" + uri.getAuthority()
+            return problem(named.url() + " names no fleet: add ?fleet=<name>, such as https://" + uri.getAuthority()
                     + "/?fleet=orders.");
         }
         String fleet = query.substring("fleet=".length());
@@ -95,29 +111,30 @@ public record HubSettings(URI base, String fleet, List<String> pins, Path tokenF
         for (String pin : pins) {
             String digest = digest(pin);
             if (digest == null) {
-                return problem("--hub-pin must be sha256/<base64 of 32 bytes>, as 'logctl hub status' shows it.");
+                return problem(named.pin() + " must be sha256/<base64 of 32 bytes>, as 'logctl hub status' shows it.");
             }
             digests.add(digest);
         }
         if (digests.isEmpty()) {
-            return problem("--hub-pin is missing: the node trusts only the keys it is given. 'logctl hub status' on "
+            return problem(named.pin() + " is missing: the node trusts only the keys it is given. 'logctl hub status' on "
                     + "the hub shows its pin.");
         }
         boolean file = tokenFile != null && !tokenFile.isBlank();
         boolean env = tokenEnv != null && !tokenEnv.isBlank();
         if (file == env) {
-            return problem(file ? "Give --hub-token-file or --hub-token-env, not both."
-                    : "--hub-token-file or --hub-token-env is missing: the node needs the hub's join token.");
+            return problem(file ? "Give " + named.tokenFile() + " or " + named.tokenEnv() + ", not both."
+                    : named.tokenFile() + " or " + named.tokenEnv() + " is missing: the node needs the hub's join "
+                    + "token.");
         }
         if (env && !tokenEnv.strip().matches("[A-Za-z_][A-Za-z0-9_]*")) {
-            return problem("--hub-token-env must name an environment variable.");
+            return problem(named.tokenEnv() + " must name an environment variable.");
         }
         Path path = null;
         if (file) {
             try {
                 path = Path.of(tokenFile.strip());
             } catch (RuntimeException e) {
-                return problem("--hub-token-file isn't a path.");
+                return problem(named.tokenFile() + " isn't a path.");
             }
         }
         URI base = URI.create("https://" + uri.getRawAuthority());

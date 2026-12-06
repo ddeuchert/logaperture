@@ -20,7 +20,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
-import org.logaperture.hub.control.HubControl;
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.Messages.Result;
 import org.logaperture.hub.protocol.Messages.SettingResult;
@@ -29,14 +28,9 @@ import org.logaperture.hub.protocol.Messages.Status;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import java.io.File;
-import java.io.OutputStream;
-import java.io.PrintStream;
-import java.lang.management.ManagementFactory;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ManagedNodeIT {
 
-    private static final String TOKEN = "join-token-0123456789";
+    private static final String TOKEN = TestHub.TOKEN;
 
     private static final String JUL_FIXTURE = """
             public class JulFixture {
@@ -136,6 +130,7 @@ class ManagedNodeIT {
     @TempDir
     Path scratch;
 
+    private TestHub testHub;
     private Hub hub;
     private Listener listener;
     private String pin;
@@ -144,29 +139,10 @@ class ManagedNodeIT {
 
     @BeforeEach
     void startHub() throws Exception {
-        Log.to(new PrintStream(OutputStream.nullOutputStream()));
-        Path keystore = scratch.resolve("hub.p12");
-        Path passwordFile = Files.writeString(scratch.resolve("hub.pw"), "changeit\n");
-        Process keytool = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
-                "-genkeypair", "-alias", "hub", "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=hub",
-                "-validity", "30", "-storetype", "PKCS12", "-keystore", keystore.toString(), "-storepass", "changeit")
-                .redirectErrorStream(true).start();
-        assertEquals(0, keytool.waitFor(), new String(keytool.getInputStream().readAllBytes()));
-        Path storage = Files.createDirectories(scratch.resolve("state"));
-        new Storage(storage).setUp();
-        Files.writeString(scratch.resolve("tokens"), TOKEN + "\n");
-        HubConfig config = new HubConfig("it-hub", new InetSocketAddress("127.0.0.1", 0), keystore, passwordFile,
-                storage, Duration.ofSeconds(1), Duration.ofSeconds(5), Duration.ofSeconds(1),
-                new HubConfig.NodeSettings(scratch.resolve("tokens"), Duration.ofSeconds(2), Duration.ofSeconds(60),
-                        100, 1000, 5000));
-        Tls tls = Tls.load(keystore, passwordFile);
-        pin = tls.pin();
-        Hub.Exit noExit = (code, why) -> { };
-        hub = new Hub(config, new Storage(storage), "it", List.of(pin), "127.0.0.1", false, noExit);
-        hub.start();
-        listener = Listener.start(config.listen(), tls, hub::live, hub::ready, hub.nodes());
-        // As HubMain does, so the real logctl reaches this hub by attaching to the test's JVM (slice 3).
-        ManagementFactory.getPlatformMBeanServer().registerMBean(hub, HubControl.OBJECT_NAME);
+        testHub = TestHub.start(scratch);
+        hub = testHub.hub;
+        listener = testHub.listener;
+        pin = testHub.pin;
     }
 
     @AfterEach
@@ -174,13 +150,7 @@ class ManagedNodeIT {
         if (app != null) {
             app.destroyForcibly();
         }
-        listener.stop();
-        hub.close();
-        try {
-            ManagementFactory.getPlatformMBeanServer().unregisterMBean(HubControl.OBJECT_NAME);
-        } catch (javax.management.JMException e) {
-            // not registered: the hub didn't start
-        }
+        testHub.close();
     }
 
     @ParameterizedTest

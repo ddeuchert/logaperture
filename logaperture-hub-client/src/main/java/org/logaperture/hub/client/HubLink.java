@@ -165,6 +165,8 @@ public final class HubLink {
      * {@link #GOODBYE_LIMIT}, then closes the connection. The node keeps the settings it holds.
      */
     public void stop() {
+        // C9: one 500 ms limit for the whole stop, goodbye included, so a stop never waits on the network for longer.
+        long deadline = System.nanoTime() + GOODBYE_LIMIT.toNanos();
         stopped = true;
         thread.interrupt();
         CompletableFuture<?> waiting = inFlight;
@@ -177,7 +179,7 @@ public final class HubLink {
             Leave leave = new Leave(settings.fleet(), nodeId, open, newId());
             try {
                 send(Protocol.LEAVE_PATH, leave.toJson(), token, secret, GOODBYE_LIMIT, false)
-                        .get(GOODBYE_LIMIT.toMillis(), TimeUnit.MILLISECONDS);
+                        .get(left(deadline), TimeUnit.NANOSECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (ExecutionException | TimeoutException | RuntimeException e) {
@@ -186,10 +188,36 @@ public final class HubLink {
         }
         readThread.shutdownNow();
         httpThreads.shutdownNow();
+        closeHttpClient(deadline);
         try {
-            thread.join(GOODBYE_LIMIT.toMillis());
+            thread.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(left(deadline))));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    private static long left(long deadline) {
+        return Math.max(0, deadline - System.nanoTime());
+    }
+
+    /**
+     * Ends the {@code HttpClient}'s own selector thread at once (JDK 21 and later), so a stop leaves no thread behind
+     * and the JVM's exit doesn't wait for it (spike, "Run inside Quarkus"). JDK 17 has no way to; the build targets 17,
+     * hence the reflection. Waits only for what is left of the stop's limit, and keeps an interrupt.
+     */
+    private void closeHttpClient(long deadline) {
+        try {
+            HttpClient.class.getMethod("shutdownNow").invoke(http);
+            HttpClient.class.getMethod("awaitTermination", Duration.class).invoke(http,
+                    Duration.ofNanos(left(deadline)));
+        } catch (NoSuchMethodException jdk17) {
+            // nothing to call: its thread ends once the client is unreachable
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // stopping anyway
         }
     }
 
