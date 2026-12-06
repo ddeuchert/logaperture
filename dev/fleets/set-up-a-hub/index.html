@@ -16,7 +16,7 @@
         <link rel="prev" href="../">
       
       
-        <link rel="next" href="../managed-instances/">
+        <link rel="next" href="../set-up-a-hub-on-aks/">
       
       
         
@@ -1301,6 +1301,8 @@
       
         
       
+        
+      
     
     
     
@@ -1505,6 +1507,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../set-up-a-hub-on-aks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up a hub on AKS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2495,7 +2525,8 @@
 
 
 <h1 id="set-up-a-hub">Set up a hub<a class="headerlink" href="#set-up-a-hub" title="Permanent link">&para;</a></h1>
-<p>This page sets up LogAperture Hub on a Linux host. The hub is one Java program. It needs:</p>
+<p>This page sets up LogAperture Hub on a Linux host; to run it on Azure Kubernetes Service instead, see
+<a href="../set-up-a-hub-on-aks/">Set up a hub on AKS</a>. The hub is one Java program. It needs:</p>
 <ul>
 <li><strong>Java 17 or later</strong>, a JDK rather than a JRE, since <code>logctl</code> runs on the same host.</li>
 <li><strong>An account of its own</strong>, here <code>logaperture-hub</code>. Everything you do to the hub, you do as that
@@ -2615,7 +2646,27 @@ empty. <code>name</code> is how <code>logctl</code> tells hubs apart, and how in
 </code></pre></div>
 <p>Keep it running with your service manager, restarting it when it exits. It exits by itself when it
 can no longer trust its storage (a disk that stops answering, another hub using the same folder), so
-that a restart finds the storage afresh.</p>
+that a restart finds the storage afresh. Whatever runs it should:</p>
+<ul>
+<li><strong>Restart it after exit 3</strong>, which means it stopped to be restarted, and after a crash.</li>
+<li><strong>Not restart it after exit 2</strong>, which means it must not run as it is: a mistake in the config file,
+  or its storage in use by another hub. Restarting won't help; the reason is in its log.</li>
+<li><strong>Leave <code>/tmp</code> shared</strong> with the hub's account's other processes, since <code>logctl</code> attaches through it.
+  Don't give the hub a private <code>/tmp</code>.</li>
+<li><strong>Allow it enough open files</strong>: every connected instance holds a connection open.</li>
+<li><strong>Not wait for the storage disk</strong> before starting it: without the disk, the hub starts in
+  maintenance, and serves by itself once the disk is back.</li>
+</ul>
+<p>For <code>systemd</code>, the release has an example unit,
+<code>examples/hub/systemd/logaperture-hub.service</code>, written for the paths on this page:</p>
+<div class="highlight"><pre><span></span><code>cp<span class="w"> </span>/opt/logaperture/examples/hub/systemd/logaperture-hub.service<span class="w"> </span>/etc/systemd/system/
+systemctl<span class="w"> </span>daemon-reload
+systemctl<span class="w"> </span><span class="nb">enable</span><span class="w"> </span>--now<span class="w"> </span>logaperture-hub
+journalctl<span class="w"> </span>-u<span class="w"> </span>logaperture-hub
+</code></pre></div>
+<p>It runs the hub as <code>logaperture-hub</code>, restarts it on failure but not after exit 2, and allows 65536
+open files. <code>/usr</code>, <code>/boot</code> and <code>/etc</code> are read-only to it, and the home folders (<code>/home</code>, <code>/root</code>)
+are hidden from it: keep the hub's Java, its keystore and its storage outside them.</p>
 <h2 id="6-set-up-its-storage-once">6. Set up its storage, once<a class="headerlink" href="#6-set-up-its-storage-once" title="Permanent link">&para;</a></h2>
 <p>A new hub starts in <strong>maintenance</strong>: it doesn't answer instances until its storage is set up.</p>
 <div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>-u<span class="w"> </span>logaperture-hub<span class="w"> </span>logctl<span class="w"> </span>hub<span class="w"> </span>status
@@ -2708,13 +2759,13 @@ Then <a href="../backup-and-restore/">back up</a> the hub's settings on a schedu
         
         
           
-          <a href="../managed-instances/" class="md-footer__link md-footer__link--next" aria-label="Next: Start managed instances">
+          <a href="../set-up-a-hub-on-aks/" class="md-footer__link md-footer__link--next" aria-label="Next: Set up a hub on AKS">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Start managed instances
+                Set up a hub on AKS
               </div>
             </div>
             <div class="md-footer__button md-icon">
