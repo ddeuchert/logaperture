@@ -1,0 +1,60 @@
+# Copyright 2026 David Deuchert
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# The AKS example on a local kind cluster, as LogAperture checks it: the same
+# manifests, with kind's own storage class and no Azure load balancer.
+#
+#   kind create cluster --name logaperture-hub
+#   kind load docker-image logaperture-hub:dev --name logaperture-hub
+#   kubectl apply -k examples/hub/kind
+#
+# kind's local storage can't be ReadWriteOncePod, so the claim is ReadWriteOnce;
+# on AKS keep ReadWriteOncePod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../aks/hub
+images:
+  - name: example.azurecr.io/logaperture-hub
+    newName: logaperture-hub
+    newTag: dev
+patches:
+  - target:
+      kind: StorageClass
+      name: logaperture-hub-disk
+    patch: |-
+      $patch: delete
+      apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: logaperture-hub-disk
+  - target:
+      kind: StatefulSet
+      name: logaperture-hub
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: standard
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/accessModes
+        value: ["ReadWriteOnce"]
+  - target:
+      kind: Service
+      name: logaperture-hub
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: ClusterIP
+      - op: remove
+        path: /metadata/annotations

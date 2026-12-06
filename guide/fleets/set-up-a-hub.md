@@ -1,6 +1,7 @@
 # Set up a hub
 
-This page sets up LogAperture Hub on a Linux host. The hub is one Java program. It needs:
+This page sets up LogAperture Hub on a Linux host; to run it on Azure Kubernetes Service instead, see
+[Set up a hub on AKS](set-up-a-hub-on-aks.md). The hub is one Java program. It needs:
 
 - **Java 17 or later**, a JDK rather than a JRE, since `logctl` runs on the same host.
 - **An account of its own**, here `logaperture-hub`. Everything you do to the hub, you do as that
@@ -112,7 +113,30 @@ Run it as the hub's account, in the foreground; it logs to standard output:
 
 Keep it running with your service manager, restarting it when it exits. It exits by itself when it
 can no longer trust its storage (a disk that stops answering, another hub using the same folder), so
-that a restart finds the storage afresh.
+that a restart finds the storage afresh. Whatever runs it should:
+
+- **Restart it after exit 3**, which means it stopped to be restarted, and after a crash.
+- **Not restart it after exit 2**, which means it must not run as it is: a mistake in the config file,
+  or its storage in use by another hub. Restarting won't help; the reason is in its log.
+- **Leave `/tmp` shared** with the hub's account's other processes, since `logctl` attaches through it.
+  Don't give the hub a private `/tmp`.
+- **Allow it enough open files**: every connected instance holds a connection open.
+- **Not wait for the storage disk** before starting it: without the disk, the hub starts in
+  maintenance, and serves by itself once the disk is back.
+
+For `systemd`, the release has an example unit,
+`examples/hub/systemd/logaperture-hub.service`, written for the paths on this page:
+
+```sh
+cp /opt/logaperture/examples/hub/systemd/logaperture-hub.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now logaperture-hub
+journalctl -u logaperture-hub
+```
+
+It runs the hub as `logaperture-hub`, restarts it on failure but not after exit 2, and allows 65536
+open files. `/usr`, `/boot` and `/etc` are read-only to it, and the home folders (`/home`, `/root`)
+are hidden from it: keep the hub's Java, its keystore and its storage outside them.
 
 ## 6. Set up its storage, once
 

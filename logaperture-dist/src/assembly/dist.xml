@@ -57,6 +57,13 @@
       <fileMode>0755</fileMode>
       <lineEnding>unix</lineEnding>
     </fileSet>
+    <!-- LogAperture Hub's deployment examples (doc/specs/hub.md, C4, Q7.8): LF endings throughout. -->
+    <fileSet>
+      <directory>${project.basedir}/../examples/hub</directory>
+      <outputDirectory>examples/hub</outputDirectory>
+      <fileMode>0644</fileMode>
+      <lineEnding>unix</lineEnding>
+    </fileSet>
     <!-- Top-level README for the bundle. -->
     <fileSet>
       <directory>${project.basedir}/src/dist</directory>

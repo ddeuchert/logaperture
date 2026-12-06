@@ -155,6 +155,7 @@ nav:
   - Manage a fleet:
       - Overview: fleets/index.md
       - Set up a hub: fleets/set-up-a-hub.md
+      - Set up a hub on AKS: fleets/set-up-a-hub-on-aks.md
       - Start managed instances: fleets/managed-instances.md
       - Change and read a fleet: fleets/daily-use.md
       - Back up and restore: fleets/backup-and-restore.md
