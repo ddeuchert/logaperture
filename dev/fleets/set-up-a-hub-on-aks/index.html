@@ -2677,9 +2677,9 @@ serves at once.</p>
 namespace. The application's image carries the agent jar, and the container's command starts the
 application with the agent and the hub's address, its two pins and the join token's file, from a
 secret in the application's namespace. Put the agent on the application's own command, not in
-<code>JAVA_TOOL_OPTIONS</code>: every JVM started in the container reads that, so a <code>jcmd</code> run through
-<code>kubectl exec</code>, or a script's <code>java</code>, would join the fleet too, as an extra instance with the pod's
-name.</p>
+<code>JAVA_TOOL_OPTIONS</code>: every JVM started in the container reads that, so another Java program that logs
+would join the fleet too, as an extra instance with the pod's name
+(<a href="../managed-instances/#give-the-agent-to-the-application-only">Give the agent to the application only</a>).</p>
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>create<span class="w"> </span>namespace<span class="w"> </span>orders
 kubectl<span class="w"> </span>-n<span class="w"> </span>orders<span class="w"> </span>create<span class="w"> </span>secret<span class="w"> </span>generic<span class="w"> </span>logaperture-join<span class="w"> </span>--from-file<span class="o">=</span>join-token<span class="o">=</span>join-tokens
 kubectl<span class="w"> </span>apply<span class="w"> </span>-k<span class="w"> </span>examples/hub/aks/example-node
