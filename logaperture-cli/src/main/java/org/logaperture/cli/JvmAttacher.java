@@ -37,7 +37,13 @@ interface JvmAttacher {
      * @param waiting  the agent is holding the control surface back (doc/specs/wait-for-log-manager.md)
      */
     record Target(long pid, String displayName, String version, String delivery, Instant startedAt,
-            String directory, boolean waiting) {
+            String directory, boolean waiting, String managedBy) {
+
+        /** Not a managed node. */
+        Target(long pid, String displayName, String version, String delivery, Instant startedAt, String directory,
+                boolean waiting) {
+            this(pid, displayName, version, delivery, startedAt, directory, waiting, null);
+        }
 
         /** A JVM that isn't waiting. */
         Target(long pid, String displayName, String version, String delivery, Instant startedAt, String directory) {

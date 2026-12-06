@@ -66,8 +66,19 @@ public final class StderrAuditLog implements AuditLog {
                 + " previous=" + record.previousValue()
                 + " new=" + record.newValue()
                 + " reason=" + (record.reason() == null ? "" : record.reason())
-                + (record.origin() == null ? "" : " origin=" + record.origin())
+                + origin(record)
                 + (instance == null ? "" : " instance=" + instance));
+    }
+
+    /**
+     * A hub change's origin is already {@code fleet=… revision=… operator=…} (doc/specs/hub.md C17) and is printed as
+     * those fields; any other origin is one value.
+     */
+    private static String origin(AuditRecord record) {
+        if (record.origin() == null) {
+            return "";
+        }
+        return CallOrigin.HUB_SOURCE.equals(record.source()) ? " " + record.origin() : " origin=" + record.origin();
     }
 
     private static PrintStream resolveTarget() {

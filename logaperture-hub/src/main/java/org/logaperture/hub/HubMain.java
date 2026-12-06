@@ -110,7 +110,7 @@ public final class HubMain {
 
         Listener listener;
         try {
-            listener = Listener.start(config.listen(), tls, hub::live, hub::ready);
+            listener = Listener.start(config.listen(), tls, hub::live, hub::ready, hub.nodes());
         } catch (IOException e) {
             err.println("logaperture-hub: can't listen on " + listen + ": " + e.getMessage());
             return Hub.EXIT_REFUSED;

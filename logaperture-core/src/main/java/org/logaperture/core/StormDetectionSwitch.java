@@ -151,7 +151,7 @@ public final class StormDetectionSwitch {
             }
             changedAt = now;
             this.tier = tier;
-            expiresAt = tier == PersistenceTier.FOR ? now.plus(forDuration) : null;
+            expiresAt = tier == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(now, forDuration) : null;
             if (tier == PersistenceTier.SESSION) {
                 stateStore.removeStormDetection();
             } else {
@@ -172,7 +172,7 @@ public final class StormDetectionSwitch {
     public void sweepExpired(Instant now) {
         boolean previous;
         synchronized (this) {
-            if (tier != PersistenceTier.FOR || expiresAt.isAfter(now)) {
+            if (tier != PersistenceTier.FOR || !MonotonicExpiry.isDue(expiresAt, now)) {
                 return;
             }
             previous = enabled;
@@ -205,7 +205,7 @@ public final class StormDetectionSwitch {
             return;
         }
         StormDetectionSetting setting = saved.get();
-        if (setting.tier() == PersistenceTier.FOR && !setting.expiresAt().isAfter(now)) {
+        if (setting.tier() == PersistenceTier.FOR && MonotonicExpiry.isDue(setting.expiresAt(), now)) {
             stateStore.removeStormDetection();
             auditLog.record(new AuditRecord(now, principal, "resume", AUDIT_NAME, position(setting.enabled()),
                     position(startedEnabled), "the 'for' setting expired while the JVM was stopped",

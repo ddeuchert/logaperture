@@ -41,6 +41,7 @@ import java.util.TreeSet;
  * tls.keystore=/etc/logaperture-hub/hub.p12
  * tls.keystore.password-file=/etc/logaperture-hub/hub.p12.password
  * storage=/var/lib/logaperture-hub/disk/state
+ * tokens.file=/etc/logaperture-hub/join-tokens
  * </pre>
  *
  * @param name              the hub's name, which {@code logctl --hub} picks it by (C15)
@@ -48,9 +49,43 @@ import java.util.TreeSet;
  * @param storageCheckEvery how often the hub checks it still owns and can write its storage (Q7.5, C10)
  * @param storageCheckLimit how long a check, or the time since the last good one, may take before the hub stops
  * @param recheckEvery      how often a hub in maintenance looks again (Q7.10)
+ * @param nodes             how the hub answers nodes
  */
 record HubConfig(String name, InetSocketAddress listen, Path keystore, Path keystorePasswordFile, Path storage,
-        Duration storageCheckEvery, Duration storageCheckLimit, Duration recheckEvery) {
+        Duration storageCheckEvery, Duration storageCheckLimit, Duration recheckEvery, NodeSettings nodes) {
+
+    /**
+     * How the hub answers nodes (doc/specs/hub.md "The connection", S2.1, C10, C11).
+     *
+     * @param tokensFile    the join tokens, one per line (two during a change); re-read every few seconds, and a
+     *                      session that joined with a token no longer in it is closed
+     * @param pollHold      how long a poll is held when there's nothing new
+     * @param dropAfter     how long a node may go without a request before the hub drops it: three missed polls
+     * @param maxFleets     the most fleets
+     * @param maxNodesPerFleet the most nodes connected to one fleet
+     * @param maxNodes      the most nodes connected in all
+     */
+    record NodeSettings(Path tokensFile, Duration pollHold, Duration dropAfter, int maxFleets, int maxNodesPerFleet,
+            int maxNodes) {
+
+        /** The defaults, with {@code tokensFile}. */
+        static NodeSettings defaults(Path tokensFile) {
+            return new NodeSettings(tokensFile, Duration.ofSeconds(25), Duration.ofSeconds(90), 100, 1000, 5000);
+        }
+    }
+
+    /** No node settings beyond the defaults, and no tokens: every join is refused. */
+    HubConfig(String name, InetSocketAddress listen, Path keystore, Path keystorePasswordFile, Path storage,
+            Duration storageCheckEvery, Duration storageCheckLimit, Duration recheckEvery) {
+        this(name, listen, keystore, keystorePasswordFile, storage, storageCheckEvery, storageCheckLimit,
+                recheckEvery, NodeSettings.defaults(null));
+    }
+
+    /** This config with {@code nodes}. */
+    HubConfig withNodes(NodeSettings nodes) {
+        return new HubConfig(name, listen, keystore, keystorePasswordFile, storage, storageCheckEvery,
+                storageCheckLimit, recheckEvery, nodes);
+    }
 
     static final String NAME = "name";
     static final String LISTEN = "listen";
@@ -60,9 +95,16 @@ record HubConfig(String name, InetSocketAddress listen, Path keystore, Path keys
     static final String STORAGE_CHECK_EVERY = "storage.check.every";
     static final String STORAGE_CHECK_LIMIT = "storage.check.limit";
     static final String RECHECK_EVERY = "maintenance.recheck.every";
+    static final String TOKENS_FILE = "tokens.file";
+    static final String POLL_HOLD = "poll.hold";
+    static final String DROP_AFTER = "nodes.drop-after";
+    static final String MAX_FLEETS = "limits.fleets";
+    static final String MAX_NODES_PER_FLEET = "limits.nodes-per-fleet";
+    static final String MAX_NODES = "limits.nodes";
 
     private static final Set<String> KEYS = Set.of(NAME, LISTEN, KEYSTORE, KEYSTORE_PASSWORD_FILE, STORAGE,
-            STORAGE_CHECK_EVERY, STORAGE_CHECK_LIMIT, RECHECK_EVERY);
+            STORAGE_CHECK_EVERY, STORAGE_CHECK_LIMIT, RECHECK_EVERY, TOKENS_FILE, POLL_HOLD, DROP_AFTER, MAX_FLEETS,
+            MAX_NODES_PER_FLEET, MAX_NODES);
 
     /** A config file the hub can't start with; every problem found is in the message. */
     static final class Invalid extends Exception {
@@ -106,10 +148,21 @@ record HubConfig(String name, InetSocketAddress listen, Path keystore, Path keys
             problems.add(STORAGE_CHECK_LIMIT + " must be at least twice " + STORAGE_CHECK_EVERY
                     + ", or one slow check would stop the hub.");
         }
+        Path tokens = path(properties, TOKENS_FILE, base, problems);
+        Duration hold = duration(properties, POLL_HOLD, "25s", problems);
+        Duration dropAfter = duration(properties, DROP_AFTER, "90s", problems);
+        if (hold != null && dropAfter != null && dropAfter.compareTo(hold.multipliedBy(2)) < 0) {
+            problems.add(DROP_AFTER + " must be at least twice " + POLL_HOLD
+                    + ", or nodes that are only waiting on a poll would be dropped.");
+        }
+        int fleets = count(properties, MAX_FLEETS, 100, problems);
+        int perFleet = count(properties, MAX_NODES_PER_FLEET, 1000, problems);
+        int nodes = count(properties, MAX_NODES, 5000, problems);
         if (!problems.isEmpty()) {
             throw new Invalid(String.join("\n", problems));
         }
-        return new HubConfig(name, listen, keystore, passwordFile, storage, every, limit, recheck);
+        return new HubConfig(name, listen, keystore, passwordFile, storage, every, limit, recheck,
+                new NodeSettings(tokens, hold, dropAfter, fleets, perFleet, nodes));
     }
 
     private static Path path(Properties properties, String key, Path base, List<String> problems) {
@@ -120,6 +173,20 @@ record HubConfig(String name, InetSocketAddress listen, Path keystore, Path keys
         }
         Path path = Path.of(value.trim());
         return base == null ? path : base.resolve(path).normalize();
+    }
+
+    private static int count(Properties properties, String key, int fallback, List<String> problems) {
+        String value = properties.getProperty(key, Integer.toString(fallback)).trim();
+        try {
+            int count = Integer.parseInt(value);
+            if (count < 1) {
+                throw new NumberFormatException();
+            }
+            return count;
+        } catch (NumberFormatException e) {
+            problems.add("'" + key + "' must be a whole number of at least 1, not '" + value + "'.");
+            return fallback;
+        }
     }
 
     private static InetSocketAddress address(String value, List<String> problems) {

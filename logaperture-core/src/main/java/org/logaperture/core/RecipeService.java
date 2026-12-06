@@ -122,7 +122,7 @@ public final class RecipeService implements RecipeOperations {
         }
 
         RecipeTag tag = new RecipeTag(recipe.id(), recipe.source().location());
-        Instant expiresAt = tier == PersistenceTier.FOR ? Instant.now().plus(expiresIn) : null;
+        Instant expiresAt = tier == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(Instant.now(), expiresIn) : null;
         List<Planned> toApply = plan.stream().filter(planned -> !planned.skipped()).toList();
         List<RecipeDetail.Change> skipped = plan.stream().filter(Planned::skipped).map(Planned::change).toList();
 

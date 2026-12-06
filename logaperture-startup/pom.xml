@@ -56,6 +56,11 @@
       <groupId>org.logaperture</groupId>
       <artifactId>logaperture-control-jmx</artifactId>
     </dependency>
+    <dependency>
+      <!-- A managed node's client (doc/specs/hub.md C4, Q9): loaded only when the agent is given hub settings. -->
+      <groupId>org.logaperture</groupId>
+      <artifactId>logaperture-hub-client</artifactId>
+    </dependency>
   </dependencies>
 
   <build>

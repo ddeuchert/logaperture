@@ -20,6 +20,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.logaperture.hub.control.HubControl;
 import org.logaperture.hub.control.HubControlMXBean;
 import org.logaperture.hub.control.HubStatusData;
+import org.logaperture.hub.protocol.Json;
+import org.logaperture.hub.protocol.Messages;
+import org.logaperture.hub.protocol.Protocol;
 
 import javax.management.JMX;
 import javax.net.ssl.SSLContext;
@@ -64,9 +67,11 @@ class HubMainTest {
             port = socket.getLocalPort();
         }
         Path storage = Files.createDirectories(temp.resolve("disk/state"));
+        Files.writeString(temp.resolve("tokens"), "join-token-0123456789\n");
         Path config = Files.writeString(temp.resolve("hub.conf"), "name=test-hub\nlisten=127.0.0.1:" + port
-                + "\ntls.keystore=hub.p12\ntls.keystore.password-file=hub.pw\nstorage=disk/state\n"
-                + "storage.check.every=100ms\nstorage.check.limit=2s\nmaintenance.recheck.every=100ms\n");
+                + "\ntls.keystore=hub.p12\ntls.keystore.password-file=hub.pw\nstorage=disk/state\ntokens.file=tokens\n"
+                + "storage.check.every=100ms\nstorage.check.limit=2s\nmaintenance.recheck.every=100ms\n"
+                + "poll.hold=300ms\nnodes.drop-after=2s\n");
 
         AtomicReference<Integer> exitCode = new AtomicReference<>();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -96,11 +101,44 @@ class HubMainTest {
             control.serve();
             assertEquals(200, status(client, ready));
             assertTrue(Files.exists(storage.resolve(Storage.MARKER)));
+
+            // A node joins over HTTPS, and its poll is held for poll.hold, then answered from another thread.
+            HttpResponse<String> joined = post(client, port, Protocol.JOIN_PATH, null, new Messages.Join("Orders",
+                    "n-1", "r-1", "orders-0", "1.1.0", "21", "agent", "none", List.of("jul"),
+                    List.of(Protocol.CAPABILITY_LEVELS)).toJson());
+            assertEquals(200, joined.statusCode(), joined.body());
+            Messages.Joined reply = Messages.Joined.read(Json.parseObject(joined.body()));
+            String secret = joined.headers().firstValue(Protocol.SECRET_HEADER).orElseThrow();
+            assertEquals(1, reply.snapshot().sequence());
+            long start = System.nanoTime();
+            HttpResponse<String> polled = post(client, port, Protocol.POLL_PATH, secret, new Messages.Poll("Orders",
+                    "n-1", reply.session(), "r-2", Messages.Status.none()).toJson());
+            long heldMillis = (System.nanoTime() - start) / 1_000_000;
+            assertEquals(200, polled.statusCode(), polled.body());
+            assertTrue(heldMillis >= 250, "held for about poll.hold, not answered at once: " + heldMillis + " ms");
+            assertEquals(1, control.status().getFleets().get(0).getNodes());
+            assertEquals("Orders", control.status().getFleets().get(0).getName());
+            HttpResponse<String> badToken = client.send(HttpRequest.newBuilder(
+                    URI.create("https://127.0.0.1:" + port + Protocol.JOIN_PATH))
+                    .header("Authorization", "Bearer not-the-token-at-all")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(400, badToken.statusCode(), "the message is read first: " + badToken.body());
         } finally {
             ManagementFactory.getPlatformMBeanServer().unregisterMBean(HubControl.OBJECT_NAME);
             System.clearProperty(HubControl.VERSION_PROPERTY);
             System.clearProperty(HubControl.NAME_PROPERTY);
         }
+    }
+
+    private static HttpResponse<String> post(HttpClient client, int port, String path, String secret,
+            java.util.Map<String, Object> body) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("https://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer join-token-0123456789")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.write(body)));
+        if (secret != null) {
+            request.header(Protocol.SECRET_HEADER, secret);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private static String expectedPin(Path keystore) throws Exception {

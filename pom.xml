@@ -76,6 +76,7 @@
     <module>logaperture-container-quarkus</module>
     <module>logaperture-control-jmx</module>
     <module>logaperture-hub-protocol</module>
+    <module>logaperture-hub-client</module>
     <module>logaperture-startup</module>
     <module>logaperture-agent</module>
     <module>logaperture-cli</module>
@@ -218,6 +219,11 @@
       <dependency>
         <groupId>org.logaperture</groupId>
         <artifactId>logaperture-hub-protocol</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.logaperture</groupId>
+        <artifactId>logaperture-hub-client</artifactId>
         <version>${project.version}</version>
       </dependency>
 

@@ -667,7 +667,7 @@ Every other surface is strictly worse and should be treated accordingly. JMX inh
 
 `logctl capture` collects log content and packages it to leave the customer's premises, with vendor-supplied rules deciding what goes in. Treat it as the egress path it is:
 
-- **The agent never transmits anything.** No outbound network connections, ever, for any feature. The bundle is written to local disk and a human moves it. Document this as an absolute property — it is a claim a customer's security team can verify by inspection.
+- **The agent never listens, and connects out only to a hub the operator configures** ([`specs/hub.md`](specs/hub.md) C18, S1, S3). Without `--hub` it opens no network connection, for any feature. With it, the agent connects to that one address only, verifies it by a pinned public key, and sends logger names, levels, counts and diagnostics, never message text unless a capability for it is granted. Capture bundles never go that way: the bundle is written to local disk and a human moves it. Document this as an absolute property — it is a claim a customer's security team can verify by inspection.
 - **A manifest** listing exactly what was included, so an administrator can review before sending.
 - **Customer redaction is additive.** The customer can add patterns; they cannot remove vendor ones, and neither can remove those covering credentials.
 - `capture` is separately deniable, so a customer can permit diagnostics while forbidding extraction.

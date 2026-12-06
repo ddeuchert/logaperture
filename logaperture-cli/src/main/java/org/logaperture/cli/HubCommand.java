@@ -205,16 +205,17 @@ final class HubCommand {
         }
         sb.append('\n');
         if (status.getFleets().isEmpty()) {
-            sb.append("No fleets with saved settings.\n");
+            sb.append("No fleets yet.\n");
         } else {
             List<List<String>> rows = new ArrayList<>();
             for (HubFleetData fleet : status.getFleets()) {
                 rows.add(fleet.isAvailable()
-                        ? List.of(fleet.getName(), Long.toString(fleet.getRevision()),
-                                Integer.toString(fleet.getSettings()), "available")
-                        : List.of(fleet.getName(), "-", "-", "UNAVAILABLE: " + fleet.getReason()));
+                        ? List.of(fleet.getName(), Integer.toString(fleet.getNodes()),
+                                Long.toString(fleet.getRevision()), Integer.toString(fleet.getSettings()), "available")
+                        : List.of(fleet.getName(), Integer.toString(fleet.getNodes()), "-", "-",
+                                "UNAVAILABLE: " + fleet.getReason()));
             }
-            sb.append(Format.table(List.of("FLEET", "REVISION", "SETTINGS", "STATE"), rows));
+            sb.append(Format.table(List.of("FLEET", "NODES", "REVISION", "SETTINGS", "STATE"), rows));
         }
         return sb.toString();
     }
@@ -251,6 +252,7 @@ final class HubCommand {
             row.put("available", fleet.isAvailable());
             row.put("revision", fleet.getRevision());
             row.put("settings", fleet.getSettings());
+            row.put("nodes", (long) fleet.getNodes());
             row.put("reason", fleet.getReason());
             fleets.add(row);
         }
@@ -314,8 +316,8 @@ final class HubCommand {
             out.println(org.logaperture.hub.protocol.Json.write(statusObject(status)));
         } else {
             int fleets = status.getFleets().size();
-            out.println("Hub " + status.getName() + " is serving: " + fleets + " fleet" + (fleets == 1 ? "" : "s")
-                    + " with saved settings.");
+            out.println("Hub " + status.getName() + " is serving " + fleets + " fleet" + (fleets == 1 ? "" : "s")
+                    + ".");
         }
         return CliError.OK;
     }

@@ -204,6 +204,8 @@ public final class JBossLogManagerContainer implements AutoCloseable {
 
         this.sweeper = Executors.newSingleThreadScheduledExecutor(this::newDaemonThread);
         long intervalMillis = sweepInterval.toMillis();
+        // The sweep runs on real time, so expiry counts down on the monotonic clock (doc/specs/hub.md #6).
+        org.logaperture.core.MonotonicExpiry.enable();
         sweeper.scheduleAtFixedRate(this::sweepTick, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS);
     }
 
@@ -605,6 +607,10 @@ public final class JBossLogManagerContainer implements AutoCloseable {
     }
 
     private static StateStore openStateStore() {
+        if (org.logaperture.core.ManagedMode.isManaged()) {
+            // doc/specs/hub.md S6, #15: a managed node's settings come only from its hub; any state file is left alone.
+            return StateStore.noOp();
+        }
         try {
             return FileStateStore.open();
         } catch (FileStateStore.InstanceLockedException e) {

@@ -1,0 +1,181 @@
+/*
+ * Copyright 2026 David Deuchert
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.logaperture.hub.protocol;
+
+import org.junit.jupiter.api.Test;
+import org.logaperture.hub.protocol.Messages.Effective;
+import org.logaperture.hub.protocol.Messages.Join;
+import org.logaperture.hub.protocol.Messages.Joined;
+import org.logaperture.hub.protocol.Messages.Leave;
+import org.logaperture.hub.protocol.Messages.Poll;
+import org.logaperture.hub.protocol.Messages.PollReply;
+import org.logaperture.hub.protocol.Messages.Refusal;
+import org.logaperture.hub.protocol.Messages.Result;
+import org.logaperture.hub.protocol.Messages.SettingResult;
+import org.logaperture.hub.protocol.Messages.Snapshot;
+import org.logaperture.hub.protocol.Messages.Status;
+import org.logaperture.hub.protocol.Setting.Kind;
+import org.logaperture.hub.protocol.Setting.Match;
+import org.logaperture.hub.protocol.Setting.Tier;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The node messages and settings (doc/specs/hub.md "The connection", #4, #6, C3, C16). */
+class MessagesTest {
+
+    static Setting level(String id, String logger, String level, Long timeLeft) {
+        return new Setting(id, Kind.LEVEL, logger, level, null, null, 0, false,
+                timeLeft == null ? Tier.STICKY : Tier.FOR, timeLeft, "incident 42", "alice", 1_700_000_000_000L);
+    }
+
+    static Setting drop(String id) {
+        return new Setting(id, Kind.DROP, "com.acme.Noisy", null,
+                new Match("connection reset", true, "java.io.IOException", null, true, "ERROR"), 60_000L, 0, false,
+                Tier.STICKY, null, null, "bob", 1_700_000_000_000L);
+    }
+
+    static Setting trim(String id) {
+        return new Setting(id, Kind.TRIM, "com.acme.Deep", null, new Match(null, false, null, null, false, null),
+                null, 5, true, Tier.FOR, 30_000L, null, "bob", 1_700_000_000_000L);
+    }
+
+    private static <T> T viaText(Map<String, Object> json, java.util.function.Function<Map<String, Object>, T> read) {
+        return read.apply(Json.parseObject(Json.write(json)));
+    }
+
+    @Test
+    void everyMessageRoundTrips() {
+        Snapshot snapshot = new Snapshot(3, 17, List.of(level("s1", "com.acme", "DEBUG", 1_000L), drop("s2"),
+                trim("s3")));
+        Join join = new Join("KeywordService", "n-1", "r-1", "orders-0", "1.1.0", "21.0.5", "agent", "none",
+                List.of("logback"), List.of(Protocol.CAPABILITY_LEVELS));
+        assertEquals(join, viaText(join.toJson(), Join::read));
+        Joined joined = new Joined("KeywordService", "n-1", "sess-1", "r-1", "prod-hub", "1.1.0",
+                List.of(Protocol.CAPABILITY_LEVELS), 25_000, snapshot);
+        assertEquals(joined, viaText(joined.toJson(), Joined::read));
+        Joined unavailable = new Joined("KeywordService", "n-1", "sess-1", "r-1", "prod-hub", "1.1.0", List.of(),
+                25_000, null);
+        assertEquals(unavailable, viaText(unavailable.toJson(), Joined::read));
+        Poll poll = new Poll("KeywordService", "n-1", "sess-1", "r-2", new Status(3, 17,
+                List.of(new SettingResult("s1", Result.APPLIED, null, null),
+                        new SettingResult("s2", Result.UNSUPPORTED, "rules-unsupported", "Logback has no rules yet")),
+                List.of(new Effective("com.acme", "DEBUG"))));
+        assertEquals(poll, viaText(poll.toJson(), Poll::read));
+        PollReply idle = new PollReply("KeywordService", "n-1", "sess-1", "r-2", null);
+        assertEquals(idle, viaText(idle.toJson(), PollReply::read));
+        PollReply news = new PollReply("KeywordService", "n-1", "sess-1", "r-2", snapshot);
+        assertEquals(news, viaText(news.toJson(), PollReply::read));
+        Leave leave = new Leave("KeywordService", "n-1", "sess-1", "r-3");
+        assertEquals(leave, viaText(leave.toJson(), Leave::read));
+        Refusal refusal = new Refusal(Refusal.BAD_TOKEN, "The join token isn't one this hub accepts.", "r-1");
+        assertEquals(refusal, viaText(refusal.toJson(), Refusal::read));
+    }
+
+    @Test
+    void unknownMembersAreIgnored() {
+        Map<String, Object> json = new Leave("KeywordService", "n-1", "sess-1", "r-3").toJson();
+        json.put("addedInALaterMinor", List.of(1L, 2L));
+        assertEquals("sess-1", Leave.read(json).session());
+    }
+
+    @Test
+    void anotherProtocolOrTypeIsRefused() {
+        Map<String, Object> json = new Leave("KeywordService", "n-1", "sess-1", "r-3").toJson();
+        json.put("protocol", 2L);
+        assertEquals(2, Messages.protocolOf(json));
+        assertTrue(assertThrows(JsonException.class, () -> Leave.read(json)).getMessage().contains("protocol 2"));
+        json.put("protocol", 1L);
+        assertThrows(JsonException.class, () -> Poll.read(json));
+    }
+
+    @Test
+    void storedSettingsKeepWhenTheyEnd() {
+        Setting setting = level("s1", "com.acme", "DEBUG", 60_000L);
+        Map<String, Object> stored = setting.toStored(1_000_000L);
+        assertEquals(1_060_000L, stored.get("expiresAtMillis"));
+        assertFalse(stored.containsKey("timeLeftMillis"));
+        assertEquals(15_000L, Setting.fromStored(stored, 1_045_000L).timeLeftMillis());
+        assertNull(Setting.fromStored(stored, 1_060_000L), "an ended setting no longer applies");
+        Setting sticky = drop("s2");
+        assertEquals(sticky, Setting.fromStored(sticky.toStored(5), 99_999_999L));
+    }
+
+    @Test
+    void settingsAreComparedWholeNotById() {
+        assertTrue(level("a", "com.acme", "DEBUG", 1_000L).sameAs(level("b", "com.acme", "DEBUG", 9_000L)));
+        assertFalse(level("a", "com.acme", "DEBUG", 1_000L).sameAs(level("a", "com.acme", "INFO", 1_000L)));
+        assertFalse(level("a", "com.acme", "DEBUG", 1_000L).sameAs(level("a", "com.acme", "DEBUG", null)));
+        assertTrue(drop("x").sameAs(drop("y")));
+        assertFalse(drop("x").sameAs(trim("x")));
+    }
+
+    @Test
+    void badSettingsAreRefused() {
+        Map<String, Object> good = level("s1", "com.acme", "DEBUG", 1_000L).toJson();
+        List<Map<String, Object>> bad = new ArrayList<>();
+        for (Object[] change : new Object[][] {{"level", "LOUD"}, {"level", null}, {"kind", "mute"},
+                {"tier", "session"}, {"timeLeftMillis", 0L}, {"timeLeftMillis", null}, {"logger", ""},
+                {"id", "../x"}, {"operator", null}, {"match", Map.of()}, {"frames", 3L},
+                // C17: no line break that could forge an audit line
+                {"operator", "alice\n2026-12-05T10:00:00Z action=MUTATION principal=root"},
+                {"reason", "incident\u2028forged"}, {"logger", "com.acme\r"}}) {
+            Map<String, Object> copy = new java.util.LinkedHashMap<>(good);
+            copy.put((String) change[0], change[1]);
+            bad.add(copy);
+        }
+        for (Map<String, Object> json : bad) {
+            assertThrows(JsonException.class, () -> Setting.read(json), json.toString());
+        }
+        Map<String, Object> sticky = level("s1", "com.acme", "DEBUG", null).toJson();
+        sticky.put("timeLeftMillis", 5L);
+        assertThrows(JsonException.class, () -> Setting.read(sticky));
+        Map<String, Object> emptyDrop = drop("s2").toJson();
+        emptyDrop.put("match", Map.of("below", "WARN"));
+        assertThrows(JsonException.class, () -> Setting.read(emptyDrop), "a drop must match something");
+    }
+
+    @Test
+    void badEnvelopesAreRefused() {
+        Map<String, Object> json = new Join("KeywordService", "n-1", "r-1", "orders-0", "1.1.0", "21", "agent",
+                "none", List.of(), List.of()).toJson();
+        json.put("fleet", "../etc");
+        assertThrows(JsonException.class, () -> Join.read(json));
+        json.put("fleet", "KeywordService");
+        json.put("node", "n 1");
+        assertThrows(JsonException.class, () -> Join.read(json));
+        json.put("node", "n-1");
+        json.put("backends", List.of(1L));
+        assertThrows(JsonException.class, () -> Join.read(json));
+    }
+
+    @Test
+    void aSnapshotHasLimits() {
+        List<Setting> many = new ArrayList<>();
+        for (int i = 0; i <= Protocol.MAX_SETTINGS; i++) {
+            many.add(level("s" + i, "l" + i, "INFO", null));
+        }
+        assertThrows(JsonException.class, () -> new Snapshot(1, 1, many));
+        assertThrows(JsonException.class, () -> new Snapshot(0, 1, List.of()));
+    }
+}

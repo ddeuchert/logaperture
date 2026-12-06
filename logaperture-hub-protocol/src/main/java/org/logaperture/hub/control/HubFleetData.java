@@ -25,6 +25,7 @@ public final class HubFleetData {
     private final boolean available;
     private final String reason;
     private final int settings;
+    private final int nodes;
 
     /**
      * @param revision  the last saved revision, or 0 when unavailable
@@ -34,6 +35,13 @@ public final class HubFleetData {
      */
     @ConstructorProperties({"name", "revision", "available", "reason", "settings"})
     public HubFleetData(String name, long revision, boolean available, String reason, int settings) {
+        this(name, revision, available, reason, settings, 0);
+    }
+
+    /** @param nodes how many nodes of the fleet are connected (added in slice 2: a hub before it has none) */
+    @ConstructorProperties({"name", "revision", "available", "reason", "settings", "nodes"})
+    public HubFleetData(String name, long revision, boolean available, String reason, int settings, int nodes) {
+        this.nodes = nodes;
         this.name = name;
         this.revision = revision;
         this.available = available;
@@ -60,5 +68,10 @@ public final class HubFleetData {
     /** How many settings the fleet holds. */
     public int getSettings() {
         return settings;
+    }
+
+    /** How many of the fleet's nodes are connected now. */
+    public int getNodes() {
+        return nodes;
     }
 }

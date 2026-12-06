@@ -73,7 +73,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
     private final AuditLog auditLog;
     private final StateStore stateStore;
     private final String principal;
-    private final String source;
+    private final String fixedSource;
     private final ActiveLoggerFloor activeLoggerFloor;
 
     /**
@@ -131,7 +131,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore");
         this.principal = Objects.requireNonNull(principal, "principal");
-        this.source = Objects.requireNonNull(source, "source");
+        this.fixedSource = Objects.requireNonNull(source, "source");
         this.activeLoggerFloor = Objects.requireNonNull(activeLoggerFloor, "activeLoggerFloor");
     }
 
@@ -443,7 +443,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         defaultHandlerGroup.setExplicit(resolved);
         safePersist(() -> stateStore.saveDefaultHandlerMembers(toNames(resolved)));
         onDefaultHandlerMembersChanged(membersBefore);
-        audit(new AuditRecord(Instant.now(), principal, source, HandlerRef.DEFAULT_HANDLERS.value(),
+        audit(new AuditRecord(Instant.now(), principal, source(), HandlerRef.DEFAULT_HANDLERS.value(),
                 previousValue, describeMembers(Optional.of(resolved)), null, AuditRecord.Action.MUTATION));
         return List.copyOf(resolved);
     }
@@ -480,15 +480,15 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
 
         Optional<Level> explicit = activeLoggerFloor.lowestActive();
         Instant now = Instant.now();
-        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? now.plus(opts.expiresIn()) : null;
+        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(now, opts.expiresIn()) : null;
 
         if (isGroupRef(ref)) {
-            Optional<Level> tracked = applyAutoToGroup(ref, explicit, source, opts.reason());
+            Optional<Level> tracked = applyAutoToGroup(ref, explicit, source(), opts.reason());
             if (tracked.isEmpty()) {
                 return Optional.empty(); // no real handler resolved anything to track -- nothing to activate
             }
             HandlerLevelOverride override = new HandlerLevelOverride(
-                    ref, tracked.get(), HandlerLevelMode.AUTO, opts.reason(), now, source,
+                    ref, tracked.get(), HandlerLevelMode.AUTO, opts.reason(), now, source(),
                     opts.tier(), expiresAt);
             return Optional.of(trackAutoOverride(override));
         }
@@ -498,7 +498,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
             return Optional.empty(); // no active floor and no baseline to fall back to -- nothing to track
         }
         HandlerLevelOverride override = new HandlerLevelOverride(ref, target.get(), HandlerLevelMode.AUTO,
-                opts.reason(), now, source, opts.tier(), expiresAt, null, recipeId(opts));
+                opts.reason(), now, source(), opts.tier(), expiresAt, null, recipeId(opts));
         return Optional.of(trackAutoOverride(override));
     }
 
@@ -795,13 +795,13 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
             return Optional.of(updated);
         }
         String origin = "follows " + String.join(", ", loggers);
-        Optional<Level> target = applyAutoTarget(handler, activeLoggerFloor.lowestActive(), source, null, origin);
+        Optional<Level> target = applyAutoTarget(handler, activeLoggerFloor.lowestActive(), source(), null, origin);
         if (target.isEmpty()) {
             return Optional.empty();
         }
         pendingResume.remove(handler);
         HandlerLevelOverride follower = new HandlerLevelOverride(handler, target.get(), HandlerLevelMode.AUTO, null,
-                Instant.now(), source, tier, expiresAt, null, null, List.copyOf(loggers), List.of());
+                Instant.now(), source(), tier, expiresAt, null, null, List.copyOf(loggers), List.of());
         existing.ifPresent(replaced -> overrides.removeIfCurrent(handler, replaced));
         return Optional.of(trackAutoOverride(follower));
     }
@@ -1317,7 +1317,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         defaultHandlerGroup.clearExplicit();
         safePersist(stateStore::removeDefaultHandlerMembers);
         String newValue = defaultHandlerGroup.vendorMembersInEffect(adapter) ? "<vendor-defaults>" : "<rule-derived>";
-        audit(new AuditRecord(Instant.now(), principal, source, HandlerRef.DEFAULT_HANDLERS.value(),
+        audit(new AuditRecord(Instant.now(), principal, source(), HandlerRef.DEFAULT_HANDLERS.value(),
                 previousValue, newValue, ResetStep.reason(layerChanged, toNative), AuditRecord.Action.MUTATION));
         onDefaultHandlerMembersChanged(membersBefore);
         return membersOf(HandlerRef.DEFAULT_HANDLERS);
@@ -1418,7 +1418,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         // Only a handler whose vendor layer actually switched gets the reason -- a group member the
         // vendor file doesn't name simply returned to its baseline.
         Function<HandlerRef, String> reasonFor = target -> layerChanged.contains(target) ? reason : null;
-        if (current != null && applyReset(ref, current, source, reasonFor)) {
+        if (current != null && applyReset(ref, current, source(), reasonFor)) {
             return new ResetStep(true, true); // the reset landed every target on its (new) baseline
         }
         for (HandlerRef target : layerChanged) {
@@ -1445,7 +1445,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         if (baseline == null || !trySetHandlerLevel(ref, baseline, "revert")) {
             return;
         }
-        audit(new AuditRecord(Instant.now(), principal, source, ref.value(), previousValue,
+        audit(new AuditRecord(Instant.now(), principal, source(), ref.value(), previousValue,
                 baseline.toString(), reason, AuditRecord.Action.REVERSION));
     }
 
@@ -1542,7 +1542,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
             if (override == null) {
                 continue; // reset out from under this sweep between snapshot and now
             }
-            if (override.tier() == PersistenceTier.FOR && !override.expiresAt().isAfter(now)) {
+            if (override.tier() == PersistenceTier.FOR && MonotonicExpiry.isDue(override.expiresAt(), now)) {
                 continue; // expired -- the expiry sweep owns this one
             }
 
@@ -1858,7 +1858,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
     private boolean resumeOne(HandlerLevelOverride persisted, Instant now) {
         captureBaselineFor(persisted.handlerRef());
 
-        if (persisted.tier() == PersistenceTier.FOR && !persisted.expiresAt().isAfter(now)) {
+        if (persisted.tier() == PersistenceTier.FOR && MonotonicExpiry.isDue(persisted.expiresAt(), now)) {
             recordReversionForNeverApplied(persisted, now);
             safePersist(() -> stateStore.removeHandler(persisted.handlerRef()));
             return false;
@@ -1919,7 +1919,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         List<HandlerRef> reverted = new ArrayList<>();
         for (HandlerRef ref : overrides.all().keySet()) {
             Consumer<HandlerLevelOverride> revertIfExpired = override -> {
-                if (override.tier() != PersistenceTier.FOR || override.expiresAt().isAfter(now)) {
+                if (override.tier() != PersistenceTier.FOR || !MonotonicExpiry.isDue(override.expiresAt(), now)) {
                     return;
                 }
                 if (carryOn(override).isPresent()) {
@@ -2019,7 +2019,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
                 safePersist(() -> stateStore.removeHandler(real));
             }
             audit(new AuditRecord(
-                    now, principal, source, real.value(), previousValue, level.toString(), opts.reason(),
+                    now, principal, source(), real.value(), previousValue, level.toString(), opts.reason(),
                     AuditRecord.Action.MUTATION));
         }
         if (mutated == 0 && !reals.isEmpty()) {
@@ -2034,9 +2034,9 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
             safePersist(() -> stateStore.removeHandler(HandlerRef.DEFAULT_HANDLERS));
         }
 
-        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? now.plus(opts.expiresIn()) : null;
+        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(now, opts.expiresIn()) : null;
         HandlerLevelOverride override = HandlerLevelOverride.fixed(
-                groupRef, level, opts.reason(), now, source, opts.tier(), expiresAt);
+                groupRef, level, opts.reason(), now, source(), opts.tier(), expiresAt);
         overrides.put(override); // one tracked entry for the whole group
         if (opts.tier() != PersistenceTier.SESSION) {
             safePersist(() -> stateStore.saveHandler(override));
@@ -2053,7 +2053,7 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
 
     /** A recipe's change is audited as source {@code recipe} (doc/specs/recipes.md #13). */
     private String auditSource(SetHandlerLevelOptions opts) {
-        return opts.recipe() == null ? source : LevelControlService.RECIPE_AUDIT_SOURCE;
+        return opts.recipe() == null ? source() : LevelControlService.RECIPE_AUDIT_SOURCE;
     }
 
     private static String origin(SetHandlerLevelOptions opts) {
@@ -2065,9 +2065,9 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         String previousValue = adapter.handlerLevel(ref).map(Level::toString).orElse("<none>");
 
         Instant now = Instant.now();
-        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? now.plus(opts.expiresIn()) : null;
+        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(now, opts.expiresIn()) : null;
         HandlerLevelOverride override = new HandlerLevelOverride(ref, level, HandlerLevelMode.FIXED, opts.reason(),
-                now, source, opts.tier(), expiresAt, null, recipeId(opts));
+                now, source(), opts.tier(), expiresAt, null, recipeId(opts));
         HandlerOverrideApplier.apply(override, adapter, this::governedMembersOf); // mutation: the point of no return
         pendingResume.remove(ref); // a direct, successful apply proves ref resolves now, if it was ever pending
 
@@ -2343,5 +2343,10 @@ public final class HandlerLevelControlService implements HandlerLevelControlOper
         if (!policy.isGranted(capability)) {
             throw new CapabilityDeniedException(capability);
         }
+    }
+
+    /** The source of a change made now: the caller's {@link CallOrigin}, else the fixed one. */
+    private String source() {
+        return CallOrigin.source(fixedSource);
     }
 }

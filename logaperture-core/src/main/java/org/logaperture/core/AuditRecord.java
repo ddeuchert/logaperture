@@ -52,6 +52,8 @@ public record AuditRecord(
 
     public AuditRecord {
         target = target == null ? Target.LOGGER : target;
+        // doc/specs/hub.md C17: a record made inside a hub change carries the change's details, wherever it is built.
+        origin = origin == null ? CallOrigin.detail() : origin;
     }
 
     /** A logger record -- every record whose writer doesn't say otherwise. */

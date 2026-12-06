@@ -144,4 +144,42 @@ class AgentArgumentsTest {
         assertTrue(args.warnings().get(0).startsWith("ignoring agent argument 'config=/etc/x.yaml' -- expected"),
                 args.warnings().get(0));
     }
+
+    // --- doc/specs/hub.md "Starting a managed node" ---------------------------------------------
+
+    @Test
+    void hubOptions_pinsRepeatAndTheTokenFileResolves() {
+        AgentArguments args = AgentArguments.parse("--hub=https://10.1.0.4/?fleet=KeywordService,--hub-pin=sha256/a,"
+                + "--hub-pin=sha256/b,--hub-token-file=secrets/join,--storm-detection=on", CWD);
+
+        assertEquals(new AgentArguments.Hub("https://10.1.0.4/?fleet=KeywordService", List.of("sha256/a", "sha256/b"),
+                CWD.resolve("secrets/join").toString(), null), args.hub());
+        assertTrue(args.stormDetection());
+        assertEquals(List.of(), args.warnings());
+    }
+
+    @Test
+    void noHubOptions_noHub() {
+        assertEquals(null, AgentArguments.parse("--storm-detection=on", CWD).hub());
+        assertFalse(AgentArguments.mentionsHub("--storm-detection=on"));
+        assertFalse(AgentArguments.mentionsHub(null));
+        assertFalse(AgentArguments.mentionsHub("--vendor-defaults=/opt/--hub=x"), "inside a value, not an option");
+    }
+
+    @Test
+    void anyHubOption_isFoundBeforeParsing() {
+        assertTrue(AgentArguments.mentionsHub("--hub=https://h/?fleet=a"));
+        assertTrue(AgentArguments.mentionsHub("--storm-detection=on, --hub-token-env=TOKEN"));
+        assertTrue(AgentArguments.mentionsHub("--hub-pin = sha256/x"));
+        assertEquals(List.of("sha256/x"), AgentArguments.parse("--hub-pin = sha256/x", CWD).hub().pins(),
+                "found and parsed alike");
+        AgentArguments args = AgentArguments.parse("--hub-token-env=TOKEN", CWD);
+        assertEquals(new AgentArguments.Hub(null, List.of(), null, "TOKEN"), args.hub(), "managed, with no address");
+    }
+
+    @Test
+    void aTokenFileThatIsNoPath_isPassedOnForTheHubCheckToRefuse() {
+        AgentArguments args = AgentArguments.parse("--hub=https://h/?fleet=a,--hub-token-file=bad\u0000name", CWD);
+        assertEquals("bad\u0000name", args.hub().tokenFile(), "parsing never throws (#12)");
+    }
 }

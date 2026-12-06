@@ -421,6 +421,31 @@ public final class Json {
         return member;
     }
 
+    /** The string member {@code key}, or {@code fallback} when it is missing or {@code null}. */
+    public static String stringOr(Map<String, Object> object, String key, String fallback) {
+        return object.get(key) == null ? fallback : string(object, key);
+    }
+
+    /** The whole-number member {@code key}, or {@code null} when it is missing or {@code null}. */
+    public static Long numberOrNull(Map<String, Object> object, String key) {
+        return object.get(key) == null ? null : number(object, key);
+    }
+
+    /** The boolean member {@code key}, or {@code fallback} when it is missing or {@code null}. */
+    public static boolean boolOr(Map<String, Object> object, String key, boolean fallback) {
+        return object.get(key) == null ? fallback : bool(object, key);
+    }
+
+    /** The array member {@code key}, or an empty list when it is missing or {@code null}. */
+    public static List<Object> listOrEmpty(Map<String, Object> object, String key) {
+        return object.get(key) == null ? List.of() : list(object, key);
+    }
+
+    /** The object member {@code key}, or {@code null} when it is missing or {@code null}. */
+    public static Map<String, Object> objectOrNull(Map<String, Object> object, String key) {
+        return object.get(key) == null ? null : object(object, key);
+    }
+
     /** {@code value} as an object, for the items of an array. */
     public static Map<String, Object> asObject(Object value, String what) {
         if (!(value instanceof Map)) {

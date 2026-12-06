@@ -1,0 +1,468 @@
+/*
+ * Copyright 2026 David Deuchert
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.logaperture.hub;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.logaperture.hub.protocol.Json;
+import org.logaperture.hub.protocol.Messages.Join;
+import org.logaperture.hub.protocol.Messages.Joined;
+import org.logaperture.hub.protocol.Messages.Leave;
+import org.logaperture.hub.protocol.Messages.Poll;
+import org.logaperture.hub.protocol.Messages.PollReply;
+import org.logaperture.hub.protocol.Messages.Refusal;
+import org.logaperture.hub.protocol.Messages.Result;
+import org.logaperture.hub.protocol.Messages.SettingResult;
+import org.logaperture.hub.protocol.Messages.Status;
+import org.logaperture.hub.protocol.Names;
+import org.logaperture.hub.protocol.Setting;
+
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The hub's sessions, held polls and snapshots (doc/specs/hub.md "The connection", S2.1, S5, #4, #8, C10, C11). */
+class NodesTest {
+
+    private static final String TOKEN = "join-token-0123456789";
+    private static final String NEXT_TOKEN = "join-token-abcdefghij";
+
+    @TempDir
+    Path temp;
+
+    private final AtomicLong nanos = new AtomicLong(1_000_000_000L);
+    private final AtomicLong wall = new AtomicLong(1_700_000_000_000L);
+    private final Map<String, Nodes.FleetView> fleets = new LinkedHashMap<>();
+    private final List<String> created = new ArrayList<>();
+    private boolean serving = true;
+    private Path tokensFile;
+    private Tokens tokens;
+    private Nodes nodes;
+    private HubConfig.NodeSettings settings;
+
+    /** One request's reply, once it is sent. */
+    private static final class Caught implements Nodes.Responder {
+        Nodes.Reply reply;
+        int calls;
+
+        @Override
+        public void send(Nodes.Reply reply) {
+            this.reply = reply;
+            calls++;
+        }
+
+        int status() {
+            return reply == null ? -1 : reply.status();
+        }
+
+        String code() {
+            return (String) reply.body().get("code");
+        }
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        Log.to(new PrintStream(OutputStream.nullOutputStream()));
+        tokensFile = Files.writeString(temp.resolve("tokens"), "# current\n" + TOKEN + "\n");
+        settings = new HubConfig.NodeSettings(tokensFile, Duration.ofSeconds(25), Duration.ofSeconds(90), 3, 2, 3);
+        build();
+    }
+
+    /** Replies to other polls run on the caller's thread, so tests see them at once; one test uses threads. */
+    private java.util.concurrent.Executor replies = Runnable::run;
+
+    private void build() {
+        HubConfig config = new HubConfig("test-hub", null, null, null, temp, Duration.ofSeconds(5),
+                Duration.ofSeconds(15), Duration.ofSeconds(5), settings);
+        tokens = new Tokens(tokensFile);
+        tokens.reload();
+        Nodes.Fleets view = new Nodes.Fleets() {
+            @Override
+            public boolean serving() {
+                return serving;
+            }
+
+            @Override
+            public Nodes.FleetView fleet(String key) {
+                return fleets.get(key);
+            }
+
+            @Override
+            public Nodes.FleetView fleetForJoin(String name, String byNode) throws Nodes.Refused {
+                Nodes.FleetView known = fleets.get(Names.key(name));
+                if (known != null) {
+                    return known;
+                }
+                if (fleets.size() >= 3) {
+                    throw new Nodes.Refused(429, Refusal.LIMIT, "too many fleets");
+                }
+                created.add(name);
+                Nodes.FleetView fleet = new Nodes.FleetView(name, 0, List.of(), null);
+                fleets.put(Names.key(name), fleet);
+                return fleet;
+            }
+        };
+        nodes = new Nodes(config, tokens, view, "test-hub", "1.1.0", nanos::get, wall::get, replies);
+    }
+
+    private static Map<String, Object> stored(Setting setting, long now) {
+        return setting.toStored(now);
+    }
+
+    private void setFleet(String name, long revision, Setting... settings) {
+        List<Map<String, Object>> stored = new ArrayList<>();
+        for (Setting setting : settings) {
+            stored.add(stored(setting, wall.get()));
+        }
+        fleets.put(Names.key(name), new Nodes.FleetView(name, revision, stored, null));
+    }
+
+    private static Setting level(String id, String logger, String level, Long timeLeft) {
+        return new Setting(id, Setting.Kind.LEVEL, logger, level, null, null, 0, false,
+                timeLeft == null ? Setting.Tier.STICKY : Setting.Tier.FOR, timeLeft, null, "alice", 1L);
+    }
+
+    private static Join join(String fleet, String node) {
+        return new Join(fleet, node, "r-" + node, node + "-instance", "1.1.0", "21", "agent", "none",
+                List.of("jul"), List.of("levels"));
+    }
+
+    private record Session(String id, String secret, Joined joined) {
+    }
+
+    private Session joinOk(String fleet, String node) {
+        Caught out = new Caught();
+        nodes.join("10.0.0.1", TOKEN, join(fleet, node).toJson(), out);
+        assertEquals(200, out.status(), () -> String.valueOf(out.reply.body()));
+        Joined joined = Joined.read(out.reply.body());
+        assertNotNull(out.reply.secret());
+        return new Session(joined.session(), out.reply.secret(), joined);
+    }
+
+    private Caught poll(Session session, String fleet, String node, Status status) {
+        Caught out = new Caught();
+        nodes.poll("10.0.0.1", TOKEN, session.secret(), new Poll(fleet, node, session.id(), "p-1", status).toJson(),
+                out);
+        return out;
+    }
+
+    @Test
+    void aJoinCreatesTheFleetAndAlwaysGetsASnapshot() {
+        Session session = joinOk("KeywordService", "n-1");
+        assertEquals(List.of("KeywordService"), created);
+        assertEquals(1, session.joined().snapshot().sequence());
+        assertEquals(List.of(), session.joined().snapshot().settings(), "an empty snapshot all the same (#4)");
+        assertEquals(25_000, session.joined().pollHoldMillis());
+        joinOk("keywordservice", "n-2");
+        assertEquals(List.of("KeywordService"), created, "names are compared without case");
+        assertEquals(2, nodes.connected("keywordservice"));
+    }
+
+    @Test
+    void aPollWithNothingNewIsHeldUntilTheHoldEnds() {
+        Session session = joinOk("KeywordService", "n-1");
+        Caught held = poll(session, "KeywordService", "n-1", Status.none());
+        assertNull(held.reply, "held, not answered");
+        nanos.addAndGet(Duration.ofSeconds(24).toNanos());
+        nodes.tick(false);
+        assertNull(held.reply);
+        nanos.addAndGet(Duration.ofSeconds(1).toNanos());
+        nodes.tick(false);
+        assertEquals(200, held.status());
+        assertNull(PollReply.read(held.reply.body()).snapshot(), "nothing new");
+    }
+
+    @Test
+    void aChangeAnswersTheHeldPollWithTheNextSnapshot() {
+        setFleet("KeywordService", 4, level("s1", "com.acme", "DEBUG", null));
+        Session session = joinOk("KeywordService", "n-1");
+        assertEquals(4, session.joined().snapshot().revision());
+        Caught held = poll(session, "KeywordService", "n-1", Status.none());
+        assertNull(held.reply);
+        wall.addAndGet(10_000);
+        setFleet("KeywordService", 5, level("s1", "com.acme", "DEBUG", null), level("s2", "org.x", "WARN", 60_000L));
+        nodes.fleetChanged("keywordservice");
+        PollReply reply = PollReply.read(held.reply.body());
+        assertEquals(2, reply.snapshot().sequence());
+        assertEquals(5, reply.snapshot().revision());
+        assertEquals(2, reply.snapshot().settings().size());
+        assertEquals(1, held.calls);
+    }
+
+    @Test
+    void aSnapshotLeavesOutSettingsThatEndedAndCountsTimeDown() {
+        setFleet("KeywordService", 1, level("s1", "com.acme", "DEBUG", 60_000L), level("s2", "org.x", "WARN", 5_000L));
+        wall.addAndGet(20_000);
+        Session session = joinOk("KeywordService", "n-1");
+        List<Setting> settings = session.joined().snapshot().settings();
+        assertEquals(1, settings.size());
+        assertEquals(40_000L, settings.get(0).timeLeftMillis());
+    }
+
+    @Test
+    void aPollAfterAMissedChangeGetsItAtOnce() {
+        setFleet("KeywordService", 1);
+        Session session = joinOk("KeywordService", "n-1");
+        setFleet("KeywordService", 2, level("s1", "com.acme", "DEBUG", null));
+        Caught out = poll(session, "KeywordService", "n-1", Status.none());
+        assertEquals(2, PollReply.read(out.reply.body()).snapshot().revision());
+    }
+
+    @Test
+    void theNodesStatusIsKept() {
+        Session session = joinOk("KeywordService", "n-1");
+        Status status = new Status(1, 0, List.of(new SettingResult("s1", Result.FAILED, "no-context", null)),
+                List.of());
+        poll(session, "KeywordService", "n-1", status);
+        assertEquals(status, nodes.statuses("keywordservice").get("n-1"));
+    }
+
+    @Test
+    void requestsOutsideTheSessionAreRefused() {
+        Session session = joinOk("KeywordService", "n-1");
+        Caught wrongSecret = new Caught();
+        nodes.poll("10.0.0.1", TOKEN, "not-it", new Poll("KeywordService", "n-1", session.id(), "p", Status.none())
+                .toJson(), wrongSecret);
+        assertEquals(403, wrongSecret.status());
+        Caught unknown = new Caught();
+        nodes.poll("10.0.0.1", TOKEN, session.secret(), new Poll("KeywordService", "n-1", "nosuchsession", "p",
+                Status.none()).toJson(), unknown);
+        assertEquals(410, unknown.status());
+        assertEquals(Refusal.SESSION_ENDED, unknown.code());
+        Caught otherNode = poll(session, "KeywordService", "n-2", Status.none());
+        assertEquals(400, otherNode.status());
+        Caught badToken = new Caught();
+        nodes.poll("10.0.0.1", "wrong-token-0123456789", session.secret(), new Poll("KeywordService", "n-1",
+                session.id(), "p", Status.none()).toJson(), badToken);
+        assertEquals(401, badToken.status());
+        Caught garbage = new Caught();
+        nodes.poll("10.0.0.1", TOKEN, session.secret(), Map.of("protocol", 1L, "type", "poll"), garbage);
+        assertEquals(400, garbage.status());
+    }
+
+    @Test
+    void joiningAgainReplacesTheOldSession() {
+        Session first = joinOk("KeywordService", "n-1");
+        Caught held = poll(first, "KeywordService", "n-1", Status.none());
+        Session second = joinOk("KeywordService", "n-1");
+        assertEquals(410, held.status(), "the old session's held poll ends");
+        assertEquals(1, nodes.connected("keywordservice"));
+        assertEquals(410, poll(first, "KeywordService", "n-1", Status.none()).status());
+        assertNull(poll(second, "KeywordService", "n-1", Status.none()).reply);
+    }
+
+    @Test
+    void limitsAreKept() {
+        joinOk("A", "n-1");
+        joinOk("A", "n-2");
+        Caught perFleet = new Caught();
+        nodes.join("10.0.0.1", TOKEN, join("A", "n-3").toJson(), perFleet);
+        assertEquals(429, perFleet.status());
+        assertTrue(((String) perFleet.reply.body().get("message")).contains("limits.nodes-per-fleet=2"));
+        joinOk("B", "n-3");
+        Caught total = new Caught();
+        nodes.join("10.0.0.1", TOKEN, join("B", "n-4").toJson(), total);
+        assertEquals(429, total.status());
+        assertTrue(((String) total.reply.body().get("message")).contains("limits.nodes=3"));
+        joinOk("A", "n-1"); // joining again doesn't count twice
+        joinOk("C", "n-1"); // nor does moving fleet
+        Caught fleetLimit = new Caught();
+        nodes.join("10.0.0.1", TOKEN, join("D", "n-2").toJson(), fleetLimit);
+        assertEquals(429, fleetLimit.status());
+    }
+
+    @Test
+    void aQuietNodeIsDropped() {
+        Session session = joinOk("KeywordService", "n-1");
+        nanos.addAndGet(Duration.ofSeconds(91).toNanos());
+        nodes.tick(false);
+        assertEquals(0, nodes.connected("keywordservice"));
+        assertEquals(410, poll(session, "KeywordService", "n-1", Status.none()).status());
+    }
+
+    @Test
+    void aNodeWaitingOnAPollIsNotDropped() {
+        Session session = joinOk("KeywordService", "n-1");
+        for (int i = 0; i < 8; i++) {
+            Caught held = poll(session, "KeywordService", "n-1", Status.none());
+            nanos.addAndGet(Duration.ofSeconds(25).toNanos());
+            nodes.tick(false);
+            assertEquals(200, held.status());
+        }
+        assertEquals(1, nodes.connected("keywordservice"));
+    }
+
+    @Test
+    void aRevokedTokenClosesItsSessions() throws Exception {
+        Session moves = joinOk("KeywordService", "n-1");
+        Session stays = joinOk("KeywordService", "n-2");
+        Files.writeString(tokensFile, TOKEN + "\n" + NEXT_TOKEN + "\n");
+        assertTrue(tokens.reload());
+        nodes.tick(true);
+        assertEquals(2, nodes.connected("keywordservice"), "two tokens during a change");
+        Caught moved = new Caught();
+        nodes.poll("10.0.0.1", NEXT_TOKEN, moves.secret(), new Poll("KeywordService", "n-1", moves.id(), "p",
+                Status.none()).toJson(), moved);
+        assertNull(moved.reply, "n-1 read the new token and polls with it");
+        Caught oldToken = poll(stays, "KeywordService", "n-2", Status.none());
+        assertNull(oldToken.reply);
+
+        Files.writeString(tokensFile, NEXT_TOKEN + "\n");
+        assertTrue(tokens.reload());
+        nodes.tick(true);
+        assertEquals(401, oldToken.status(), "n-2 still used the old token");
+        assertNull(moved.reply);
+        assertEquals(1, nodes.connected("keywordservice"));
+        Caught refused = new Caught();
+        nodes.join("10.0.0.1", TOKEN, join("KeywordService", "n-3").toJson(), refused);
+        assertEquals(401, refused.status());
+    }
+
+    @Test
+    void endingEverySessionAnswersHeldPollsWith503() {
+        Session session = joinOk("KeywordService", "n-1");
+        Caught held = poll(session, "KeywordService", "n-1", Status.none());
+        nodes.endAll("stopping");
+        assertEquals(503, held.status());
+        assertEquals(0, nodes.connected("keywordservice"));
+        serving = false;
+        Caught join = new Caught();
+        nodes.join("10.0.0.1", TOKEN, join("KeywordService", "n-1").toJson(), join);
+        assertEquals(503, join.status());
+    }
+
+    @Test
+    void aNewerProtocolIsRefusedByName() {
+        Map<String, Object> json = join("KeywordService", "n-1").toJson();
+        json.put("protocol", 2L);
+        Caught out = new Caught();
+        nodes.join("10.0.0.1", TOKEN, json, out);
+        assertEquals(409, out.status());
+        String message = (String) out.reply.body().get("message");
+        assertTrue(message.contains("protocol 2") && message.contains("speaks 1") && message.contains("Upgrade the hub"),
+                message);
+    }
+
+    @Test
+    void anUnavailableFleetGetsNoSnapshotUntilItIsBack() {
+        fleets.put("keywordservice", new Nodes.FleetView("KeywordService", 0, List.of(), "its file is missing"));
+        Session session = joinOk("KeywordService", "n-1");
+        assertNull(session.joined().snapshot(), "#8: no snapshot, so the node keeps its settings");
+        Caught held = poll(session, "KeywordService", "n-1", Status.none());
+        assertNull(held.reply);
+        setFleet("KeywordService", 7, level("s1", "com.acme", "DEBUG", null));
+        nodes.fleetChanged("keywordservice");
+        assertEquals(7, PollReply.read(held.reply.body()).snapshot().revision());
+    }
+
+    @Test
+    void aNodeThatStopsReadingHoldsUpNobodyElse() throws Exception {
+        java.util.concurrent.ExecutorService threads = java.util.concurrent.Executors.newCachedThreadPool();
+        replies = threads;
+        build();
+        try {
+            Session stuck = joinOk("KeywordService", "n-1");
+            Session fine = joinOk("KeywordService", "n-2");
+            java.util.concurrent.CountDownLatch unblock = new java.util.concurrent.CountDownLatch(1);
+            Nodes.Responder neverReads = reply -> {
+                try {
+                    unblock.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            };
+            nodes.poll("10.0.0.1", TOKEN, stuck.secret(), new Poll("KeywordService", "n-1", stuck.id(), "p",
+                    Status.none()).toJson(), neverReads);
+            java.util.concurrent.CompletableFuture<Nodes.Reply> answered = new java.util.concurrent.CompletableFuture<>();
+            nodes.poll("10.0.0.1", TOKEN, fine.secret(), new Poll("KeywordService", "n-2", fine.id(), "p",
+                    Status.none()).toJson(), answered::complete);
+            setFleet("KeywordService", 1, level("s1", "com.acme", "DEBUG", null));
+            long start = System.nanoTime();
+            nodes.fleetChanged("keywordservice");
+            assertTrue(System.nanoTime() - start < 1_000_000_000L, "fleetChanged doesn't wait for a reply");
+            assertEquals(1, PollReply.read(answered.get(5, java.util.concurrent.TimeUnit.SECONDS).body()).snapshot()
+                    .revision());
+            assertEquals(2, nodes.connected("keywordservice"), "and the lock is free");
+            unblock.countDown();
+        } finally {
+            threads.shutdownNow();
+        }
+    }
+
+    @Test
+    void aGoodbyeEndsTheSession() {
+        Session session = joinOk("KeywordService", "n-1");
+        Caught out = new Caught();
+        nodes.leave("10.0.0.1", TOKEN, session.secret(), new Leave("KeywordService", "n-1", session.id(), "l")
+                .toJson(), out);
+        assertEquals(200, out.status());
+        assertEquals(0, nodes.connected("keywordservice"));
+    }
+
+    @Test
+    void badTokensFilesAcceptNothingAtFirst() throws Exception {
+        Files.writeString(tokensFile, "short\n");
+        Tokens fresh = new Tokens(tokensFile);
+        assertFalse(fresh.reload());
+        assertNotNull(fresh.problem());
+        Files.writeString(tokensFile, TOKEN + "\n" + NEXT_TOKEN + "\njoin-token-third-one-xyz\n");
+        fresh.reload();
+        assertTrue(fresh.problem().contains("at most 2") && fresh.problem().contains("every node is refused"),
+                fresh.problem());
+        assertEquals(0, fresh.count());
+        assertNull(fresh.accept(TOKEN));
+    }
+
+    @Test
+    void aTokensFileCaughtHalfRewrittenKeepsTheLastGoodTokens() throws Exception {
+        Session session = joinOk("KeywordService", "n-1");
+        for (String bad : new String[] {"", "short\n", null}) {
+            if (bad == null) {
+                Files.delete(tokensFile);
+            } else {
+                Files.writeString(tokensFile, bad);
+            }
+            assertFalse(tokens.reload(), "nothing accepted changed: " + bad);
+            nodes.tick(false);
+            assertTrue(tokens.problem().contains("still accepted"), tokens.problem());
+            assertEquals(1, tokens.count());
+        }
+        assertEquals(1, nodes.connected("keywordservice"));
+        assertNull(poll(session, "KeywordService", "n-1", Status.none()).reply, "the session goes on");
+        Files.writeString(tokensFile, TOKEN + "\n");
+        tokens.reload();
+        assertNull(tokens.problem());
+        Caught out = new Caught();
+        nodes.join("10.0.0.1", "not-the-join-token-xyz", join("KeywordService", "n-2").toJson(), out);
+        assertEquals(401, out.status());
+        assertEquals(Refusal.BAD_TOKEN, out.code());
+        assertEquals(0, Json.write(out.reply.body()).indexOf("{"), "a JSON refusal");
+    }
+}

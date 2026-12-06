@@ -30,6 +30,25 @@ argument is skipped with a warning in the log; the agent still starts.
     Quarkus. Default `off`. See
     [An application that chooses its own LogManager](../get-started/install-plain-jvm.md#an-application-that-chooses-its-own-logmanager).
 
+`--hub=https://<host>[:<port>]/?fleet=<name>`
+:   Makes this JVM a **managed node** of the LogAperture Hub at that address, in the fleet named.
+    It takes its logging settings from the hub only: `logctl` and `logctl attach` refuse it (exit
+    6), it keeps no state file, and the settings it has last until they expire or the JVM stops if
+    the hub can't be reached. Any `--hub` argument makes the JVM managed, even one with a mistake
+    in it; the mistake is stated once in the log. Ignored, with a warning, on WildFly.
+
+`--hub-pin=sha256/<base64>`
+:   The hub's public key, as `logctl hub status` shows it. The node trusts only the pinned keys, in
+    place of certificate checks. Repeat it to pin a spare key. At least one is required.
+
+`--hub-token-file=<file>`
+:   The file that holds the hub's join token, read at each connection. A relative path is resolved
+    against the JVM's working directory.
+
+`--hub-token-env=<VARIABLE>`
+:   The environment variable that holds the join token, where the platform hands secrets over that
+    way. Give this or `--hub-token-file`, not both.
+
 ## System properties
 
 `-Dlogaperture.disabled=true`
@@ -118,7 +137,9 @@ supported configuration.
 `logaperture.version` is set by the agent itself once it is running; `logctl` uses it to find JVMs
 with the agent. `logaperture.delivery` says whether the agent or the
 [Quarkus extension](quarkus-extension-config.md) is running in this JVM. `logaperture.waiting` is set
-while `--wait-for-log-manager=on` is holding `logctl` back. `logaperture.hub.version` and
+while `--wait-for-log-manager=on` is holding `logctl` back. `logaperture.managed.fleet` and
+`logaperture.managed.hub` are set on a managed node in place of `logaperture.version`, so that
+`logctl` can say where its logging is changed. `logaperture.hub.version` and
 `logaperture.hub.name` are set by LogAperture Hub, not the agent, so that `logctl hub` can find it.
 Don't set any of them.
 

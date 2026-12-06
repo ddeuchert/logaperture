@@ -380,6 +380,72 @@ What slice 1 settled that the sections above leave open. Nothing here changes an
   doesn't apply (setup on a serving hub), 10 when a save may have happened or the connection was lost
   during setup.
 
+### Slice 2, as built (2026-12-05)
+
+What slice 2 settled that the sections above leave open. Nothing here changes an agreed decision.
+
+- **Modules.** `logaperture-hub-client` holds the node side and depends only on the protocol module. It
+  reaches the agent through `logaperture-startup`, which shades into the agent jar; `core` doesn't depend
+  on it (Q9). The client's classes that use `java.net.http` are loaded only after the module is found.
+- **Endpoints.** `POST /v1/join`, `/v1/poll` and `/v1/leave` on the hub's HTTPS listener, JSON bodies of
+  at most 1 MiB. The join token travels in `Authorization: Bearer`, the session secret in a
+  `LogAperture-Session-Secret` header, so message bodies hold no secret and can be logged. Refusals are
+  an HTTP status with a JSON body naming a code: 400 `bad-message`, 401 `bad-token`, 403 `bad-secret`,
+  409 `protocol`, 410 `session-ended` (join again), 429 `limit`, 503 `maintenance`. Every message has
+  `protocol: 1`; readers ignore members they don't know (C16).
+- **Settings on the wire.** A setting is a `level`, `drop` or `trim` on one logger, `for` or `sticky`
+  (#7), with an id of letters, digits, `-` and `_`, a reason, the operator and when it was made. The hub
+  stores `expiresAtMillis`; snapshots carry `timeLeftMillis` instead (#6). Nodes compare settings as a
+  whole, ignoring the id and when each was made, and count two ends within 2 s as the same (#4).
+  A snapshot holds at most 1,000 settings. No text in a message may hold a control character or a line or
+  paragraph separator, since texts end up in log and audit lines (C17).
+- **Hub settings.** New config keys: `tokens.file` (required), `poll.hold` (25 s), `nodes.drop-after`
+  (90 s, at least twice `poll.hold`), `limits.fleets` (100), `limits.nodes-per-fleet` (1,000) and
+  `limits.nodes` (5,000) (C10, C11). The token file holds one or two tokens of at least 16 characters, one
+  per line. The hub keeps only their SHA-256 and compares in constant time. It reads the file again every
+  `maintenance.recheck.every`, and a session whose token is gone gets 401 at its next request (S2.1). A
+  file that can't be used (unreadable, empty, or with a bad token) changes nothing once tokens have been
+  accepted: the problem is logged and the last good tokens stay, so a file caught half rewritten doesn't
+  disconnect the fleet. A stored setting that doesn't read, or more than 1,000 settings, makes the fleet
+  unavailable (#8), and a change that would leave more than 1,000 is refused.
+- **Fleets created by a join (S5).** The fleet file is written first, then the list, as one timed
+  storage call; one that may have happened is "not confirmed" (Q7.9) and the node is refused with 503.
+  When the list certainly wasn't saved, the new fleet file is removed again, so the next start doesn't
+  find a file the list doesn't name.
+  `logctl hub status` gains a `NODES` column.
+- **Sessions.** A join with a node id that already has a session replaces it; the old session's held
+  poll gets 410. A poll is held until the fleet changes or `poll.hold` passes; a fleet change answers
+  every held poll of that fleet at once. Replies to polls other than the request's own are written each
+  on a thread of its own, so a node that stops reading its connection holds up no other node and no hub
+  lock. Refusals are logged at most once a minute per address and code.
+- **The client.** Backoff 250 ms doubling to 30 s with jitter; a refused token or key waits 60 s, a
+  protocol mismatch 5 min, and neither stops (Q6). The token is read from its file or variable at each
+  join. It writes one stderr line when its state changes (connected, not connected and why) and never
+  logs through the logging it controls (Q3). A JVM shutdown hook sends the goodbye with a 500 ms limit
+  and writes nothing (C9). Settings that failed or are waiting are tried again every 30 s (C22).
+- **Applying a snapshot.** The client keeps the diff: settings it holds unchanged are left alone; new
+  ones are applied first, then old ones removed, so a level that replaces another on the same logger
+  never lets the logger fall back in between. Only settings that were applied are removed. The status
+  names each setting's result and, for each level setting, the logger's effective level.
+- **The engine.** A `for` setting made in this run of the engine ends on `System.nanoTime`: each expiry
+  the engine computes also records a monotonic deadline, and the sweeps use it; what is shown and audited
+  stays wall-clock time (#6). This is on wherever the containers' sweeper runs. A fleet rule keeps the
+  hub's id in every context; ids of the engine's own form (`r<n>`, `vendor:…`) and ids already in place
+  are refused, and a rule changed under the same id is removed before the new one is added. Each fleet
+  change runs with source `hub`, so the override or rule shows `source=hub`; the audit line keeps the
+  JVM's account as `principal` and adds `fleet=<name> revision=<n> operator=<claimed>` (C17). `request=`
+  comes with slice 3, whose `logctl` changes carry a request id.
+- **Managed mode (S6).** Any `--hub`, `--hub-pin`, `--hub-token-file` or `--hub-token-env` argument makes
+  the JVM managed; the arguments are searched for before they are parsed. A managed node opens no state
+  file, registers no MBean, and sets neither `logaperture.version` nor `logaperture.waiting`. It sets
+  `logaperture.managed.fleet` and `logaperture.managed.hub` instead, and its startup line ends `managed by
+  hub <address>, fleet <name>`. Settings that can't be used, or a runtime without `java.net.http`, are
+  stated once and the node stays managed (#12). WildFly ignores the hub arguments with a warning (C12).
+  Rules on a node with Logback report `unsupported` with code `rules-unsupported` (#10, #440).
+- **`logctl` on a managed node.** A command with `--pid`, `logctl attach`, and discovery that finds only
+  managed nodes exit 6, naming each node's fleet and hub. With other JVMs to choose from, managed nodes
+  are left out of discovery; when none is ready, they are named beside the waiting ones.
+
 ## Testing
 
 - **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);

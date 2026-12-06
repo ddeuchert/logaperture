@@ -32,6 +32,7 @@ class HubConfigTest {
         properties.setProperty("tls.keystore", "hub.p12");
         properties.setProperty("tls.keystore.password-file", "/run/secrets/hub.pw");
         properties.setProperty("storage", "/var/lib/hub/disk/state");
+        properties.setProperty("tokens.file", "join-tokens");
         return properties;
     }
 
@@ -45,6 +46,22 @@ class HubConfigTest {
         assertEquals(Duration.ofSeconds(5), config.storageCheckEvery());
         assertEquals(Duration.ofSeconds(15), config.storageCheckLimit());
         assertEquals(Duration.ofSeconds(5), config.recheckEvery());
+        assertEquals(Path.of("/etc/logaperture-hub/join-tokens"), config.nodes().tokensFile());
+        assertEquals(Duration.ofSeconds(25), config.nodes().pollHold());
+        assertEquals(Duration.ofSeconds(90), config.nodes().dropAfter());
+        assertEquals(100, config.nodes().maxFleets());
+        assertEquals(1000, config.nodes().maxNodesPerFleet());
+        assertEquals(5000, config.nodes().maxNodes());
+    }
+
+    @Test
+    void nodesMustNotBeDroppedWhileTheirPollIsHeld() {
+        Properties properties = minimal();
+        properties.setProperty("poll.hold", "60s");
+        properties.setProperty("limits.fleets", "0");
+        String message = assertThrows(HubConfig.Invalid.class, () -> HubConfig.from(properties, null)).getMessage();
+        assertTrue(message.contains("nodes.drop-after must be at least twice poll.hold"), message);
+        assertTrue(message.contains("'limits.fleets' must be a whole number of at least 1"), message);
     }
 
     @Test
@@ -56,7 +73,7 @@ class HubConfigTest {
         properties.setProperty("storage.check.every", "5 seconds");
         String message = assertThrows(HubConfig.Invalid.class, () -> HubConfig.from(properties, null)).getMessage();
         for (String expected : new String[] {"Unknown setting 'storge'", "hub name '../prod'", "no valid port",
-                "'tls.keystore' is required", "'storage' is required", "'storage.check.every' must be a duration"}) {
+                "'tls.keystore' is required", "'storage' is required", "'tokens.file' is required", "'storage.check.every' must be a duration"}) {
             assertTrue(message.contains(expected), expected + " in:\n" + message);
         }
     }

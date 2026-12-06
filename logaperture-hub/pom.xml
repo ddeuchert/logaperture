@@ -46,6 +46,12 @@
       <groupId>org.logaperture</groupId>
       <artifactId>logaperture-hub-protocol</artifactId>
     </dependency>
+    <dependency>
+      <!-- Only to test the hub against the real node client. -->
+      <groupId>org.logaperture</groupId>
+      <artifactId>logaperture-hub-client</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
