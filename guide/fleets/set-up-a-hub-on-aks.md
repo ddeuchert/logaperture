@@ -120,9 +120,9 @@ serves at once.
 namespace. The application's image carries the agent jar, and the container's command starts the
 application with the agent and the hub's address, its two pins and the join token's file, from a
 secret in the application's namespace. Put the agent on the application's own command, not in
-`JAVA_TOOL_OPTIONS`: every JVM started in the container reads that, so a `jcmd` run through
-`kubectl exec`, or a script's `java`, would join the fleet too, as an extra instance with the pod's
-name.
+`JAVA_TOOL_OPTIONS`: every JVM started in the container reads that, so another Java program that logs
+would join the fleet too, as an extra instance with the pod's name
+([Give the agent to the application only](managed-instances.md#give-the-agent-to-the-application-only)).
 
 ```sh
 kubectl create namespace orders

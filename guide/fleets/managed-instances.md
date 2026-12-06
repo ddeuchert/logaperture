@@ -57,6 +57,26 @@ Each instance shows under a name: the App Service instance id, the Kubernetes po
 `-Dlogaperture.instanceId` when you set it; otherwise the host's name. Instances that share a host
 need `-Dlogaperture.instanceId` to be told apart.
 
+## Give the agent to the application only
+
+Put the agent and its hub settings on the application's own start command: the container's
+`command` and `args` on Kubernetes, or the startup command or the `JAVA_OPTS` app setting on App
+Service. Don't put them in `JAVA_TOOL_OPTIONS`. Every JVM started where that variable is set reads it,
+including a shell opened with `kubectl exec` or App Service's SSH console, and each of those JVMs then
+loads the agent with your hub settings:
+
+```
+Picked up JAVA_TOOL_OPTIONS: -javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://…
+```
+
+A tool that never starts logging, such as `jcmd`, `java -version` or `logctl`, doesn't join the fleet.
+Another Java program that does log joins as a second instance with the same name, until it exits.
+Reads then label each instance with its id, and `--node` asks which one you mean:
+
+```
+Several nodes of fleet orders are named pod-a. Give one's id with --node: 31871b59ec0e2f5a64d9733d3f5f6ec7, 8232df6cd6f6b4421e75e67d43f7c539.
+```
+
 ## What changes on a managed node
 
 - **Its logging settings come from the hub only.** `logctl` on the instance's own host refuses it

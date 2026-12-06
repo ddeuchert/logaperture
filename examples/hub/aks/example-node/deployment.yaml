@@ -30,9 +30,9 @@ spec:
         - name: orders
           image: example.azurecr.io/orders:1.0.0 # your application's image
           # The agent goes on the application's own command, not in JAVA_TOOL_OPTIONS:
-          # every JVM started in the container reads that, so a jcmd or a script's
-          # java would join the fleet too (#457). The pod's name is the instance's
-          # name on the hub.
+          # every JVM started in the container reads that, so another Java program
+          # that logs would join the fleet too, as a second instance with the pod's
+          # name (#457). The pod's name is the instance's name on the hub.
           command: ["java"]
           args:
             - -javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://logaperture-hub.logaperture-hub.svc:8443/?fleet=orders,--hub-pin=sha256/<hub-key-pin>,--hub-pin=sha256/<spare-key-pin>,--hub-token-file=/run/secrets/logaperture/join-token

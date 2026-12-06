@@ -135,6 +135,24 @@ java '-javaagent:logaperture-agent.jar=--hub=https://10.1.0.4/?fleet=KeywordServ
 A managed node's name is its #260 instance name, or, where there is none, the host name (C9). Its
 **node id** is random for each engine start (C9).
 
+**Other JVMs in a node's container (#457).** Only a JVM whose agent line carries `--hub` joins. But
+`JAVA_TOOL_OPTIONS` is read by every JVM started where it is set, so an agent line put there also
+reaches a shell opened with `kubectl exec` or App Service's SSH console, and any other Java program in
+the container. Such a JVM loads the agent with the hub settings. It joins only once its logging starts
+(the control surface is published, and the client started, when the first logging context is
+installed), so a tool that never starts logging (`jcmd`, `java -version`, `logctl`) never connects. A
+second program that does log joins as a second node under the same name, with its own node id, and
+leaves when it exits. Decided 2026-12-06 (David), from a local run: no code change.
+
+1. *Keep such JVMs out by main class, or join lazily?* No. A JVM that logs under the agent is a JVM
+   whose logging is managed, and the tools that prompted the question don't join.
+2. *Name duplicates apart (`<pod>#2`)?* No. `status` and other reads already label each node with its
+   id when names repeat, and `--node <name>` refuses a repeated name and lists the ids to give instead.
+3. *Is `logctl` affected?* No: it never starts logging, so it loads the agent and doesn't join.
+
+The guide says to put the agent on the application's own command (on App Service, its startup command
+or `JAVA_OPTS`, which the JVM itself doesn't read), never in `JAVA_TOOL_OPTIONS`, and why.
+
 ### The connection
 
 - **Transport (C2):** HTTPS long-poll with `java.net.http`. Each poll is held at most 25 s by the hub
@@ -718,8 +736,9 @@ decision.
   `get`) on `logaperture-hub-0` only, bound to an operators' group (Q7.7). The storage folder is created once
   by the operator through `kubectl exec`, since the hub never creates it.
 - **`aks/example-node/`.** A Deployment in its own namespace with the agent on the application's own
-  command, not in `JAVA_TOOL_OPTIONS`, which every JVM in the container reads (a tool JVM would join as
-  an extra node with the pod's name: #457), and the join token from a secret volume; the pod name is
+  command, not in `JAVA_TOOL_OPTIONS`, which every JVM in the container reads (another Java program
+  that logs would join as an extra node with the pod's name: #457, under "Starting a managed node"),
+  and the join token from a secret volume; the pod name is
   the instance name.
 - **`kind/`.** The AKS manifests with kind's `standard` class, `ReadWriteOnce` (kind's local volumes
   can't be `ReadWriteOncePod`), a `ClusterIP` Service, and a local image.
@@ -737,7 +756,7 @@ decision.
   would do; `get` is for older clusters); an image change replaces a not-ready hub with `Parallel`
   within seconds, and doesn't within a minute with `OrderedReady`; a bad config shows
   `CrashLoopBackOff`, exit code 2 and its reason through the commands the guide gives; and with the agent
-  on the application's command, a `jcmd` in the pod doesn't join. Nothing ran on Azure: the Azure Disk class, `ReadWriteOncePod` and the internal load
+  on the application's command, a `jcmd` in the pod doesn't load the agent. Nothing ran on Azure: the Azure Disk class, `ReadWriteOncePod` and the internal load
   balancer wait for slice 7.
 - **The `systemd` unit** was checked with `systemd-analyze verify`, and its settings were run as a
   transient user unit (no `User=`): `logctl` attaches with `ProtectSystem`, `ProtectHome` and a shared
