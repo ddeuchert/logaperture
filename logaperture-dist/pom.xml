@@ -66,7 +66,6 @@
       <groupId>org.logaperture</groupId>
       <artifactId>logaperture-hub</artifactId>
       <version>${project.version}</version>
-      <scope>provided</scope>
     </dependency>
   </dependencies>
 

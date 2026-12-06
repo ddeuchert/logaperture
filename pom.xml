@@ -347,8 +347,8 @@
       signs every artifact. `deploy` goes to a staging directory, never to Central:
         mvn -Prelease -DskipTests deploy -DaltDeploymentRepository=staging::file:target/staging
       then .github/scripts/central.sh bundles, checks and uploads it. Only the modules without
-      maven.deploy.skip reach the staging directory: this parent, the agent, logctl and the
-      release zip. Signing reads the key and passphrase from MAVEN_GPG_KEY and
+      maven.deploy.skip reach the staging directory: this parent, the agent, logctl, the
+      hub and the release zip (and the Quarkus extension, in the quarkus profile). Signing reads the key and passphrase from MAVEN_GPG_KEY and
       MAVEN_GPG_PASSPHRASE.
     -->
     <profile>
