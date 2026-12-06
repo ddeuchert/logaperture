@@ -314,6 +314,14 @@ public final class EngineStartup {
             }
             return;
         }
+        if (org.logaperture.core.ManagedMode.isManaged()) {
+            // doc/specs/hub.md S6: no platform MBean and no logaperture.version; the hub's client instead.
+            surfaceUp = true;
+            Diagnostics.notice(banner(version(), containerId, delivery, vendorDefaults, 0,
+                    ManagedStart.bannerPart()));
+            ManagedStart.connect(operations, delivery.id(), containerId);
+            return;
+        }
         try {
             JmxRegistrar.register(operations, operations, operations, operations, operations, operations, operations,
                     operations, recipes.get()); // AggregateLevelControl implements all eight operation interfaces

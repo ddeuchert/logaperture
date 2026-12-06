@@ -31,6 +31,7 @@ import org.logaperture.core.loader.FrameworkDetection;
 import org.logaperture.core.loader.KnownFrameworks;
 import org.logaperture.core.spi.ContainerIntegration;
 import org.logaperture.startup.EngineStartup;
+import org.logaperture.startup.ManagedStart;
 
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Path;
@@ -119,6 +120,7 @@ final class AgentBootstrap {
         try {
             CapabilityPolicy policy = CapabilityPolicy.allowAll();
             AuditLog auditLog = new StderrAuditLog();
+            boolean hubGiven = AgentArguments.mentionsHub(agentArgs); // doc/specs/hub.md S6: before anything else
             AgentArguments arguments = parseArguments(agentArgs);
             VendorDefaults vendorDefaults = EngineStartup.loadVendorDefaults(arguments.vendorDefaults());
             boolean stormDetection = arguments.stormDetection();
@@ -128,6 +130,9 @@ final class AgentBootstrap {
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException(
                             "no ContainerIntegration detected -- none should always match"));
+            if (hubGiven) {
+                manage(container.id(), arguments.hub());
+            }
 
             // The control surface is registered, and the discovery marker published, only once the
             // first context is actually installed -- so "MBean present" implies "there is something
@@ -179,6 +184,28 @@ final class AgentBootstrap {
             Diagnostics.warn("LogAperture could not start the search for bundled logging frameworks", t);
         }
     }
+
+    /**
+     * Makes this JVM a managed node (doc/specs/hub.md S6, #12), before the container opens its state store. WildFly
+     * isn't managed in this release (C12): it says so and runs as usual.
+     *
+     * @param hub the parsed {@code --hub*} options, or {@code null} when they couldn't be read
+     */
+    static void manage(String containerId, AgentArguments.Hub hub) {
+        if ("wildfly".equals(containerId)) {
+            Diagnostics.warn(WILDFLY_UNMANAGED);
+            return;
+        }
+        if (hub == null) {
+            ManagedStart.unreadable("the agent arguments couldn't be read.");
+            return;
+        }
+        ManagedStart.configure(hub.url(), hub.pins(), hub.tokenFile(), hub.tokenEnv());
+    }
+
+    /** C12: the line a WildFly server started with {@code --hub} writes. */
+    static final String WILDFLY_UNMANAGED = "LogAperture Hub can't manage a WildFly server in this release, so the "
+            + "--hub settings are ignored and logctl controls this server as usual.";
 
     /** quarkus-extension.md #3: the one line an agent start writes when another route owns the JVM. */
     static String claimedMessage(String claimant) {

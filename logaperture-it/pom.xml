@@ -74,6 +74,22 @@
       <artifactId>logback-classic</artifactId>
       <scope>test</scope>
     </dependency>
+    <!--
+      ManagedNodeIT runs a real hub in the test's own JVM, and fixture applications that log through Log4j 2
+      (doc/specs/hub.md "Testing").
+    -->
+    <dependency>
+      <groupId>org.logaperture</groupId>
+      <artifactId>logaperture-hub</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-core</artifactId>
+      <version>${log4j2.version}</version>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers</artifactId>

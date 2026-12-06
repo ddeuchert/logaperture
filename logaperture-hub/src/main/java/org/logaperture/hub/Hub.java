@@ -21,15 +21,22 @@ import org.logaperture.hub.control.HubProblemData;
 import org.logaperture.hub.control.HubRefusedException;
 import org.logaperture.hub.control.HubSetupData;
 import org.logaperture.hub.control.HubStatusData;
+import org.logaperture.hub.protocol.Json;
+import org.logaperture.hub.protocol.JsonException;
+import org.logaperture.hub.protocol.Messages;
 import org.logaperture.hub.protocol.Names;
+import org.logaperture.hub.protocol.Protocol;
+import org.logaperture.hub.protocol.Setting;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
@@ -98,11 +105,13 @@ final class Hub implements HubControlMXBean {
     private final long startedAt = System.currentTimeMillis();
     private final ScheduledExecutorService scheduler;
     private final ExecutorService storageCalls;
+    private final Tokens tokens;
+    private final Nodes nodes;
 
     private volatile Mode mode = Mode.MAINTENANCE;
     private volatile int stopCode = -1;
     private List<Problem> problems = List.of();
-    private List<Loaded> fleets = List.of();
+    private volatile List<Loaded> fleets = List.of();
     private boolean requested;
     private boolean repaired;
     private String ownerId;
@@ -124,7 +133,7 @@ final class Hub implements HubControlMXBean {
             thread.setContextClassLoader(null);
             return thread;
         };
-        this.scheduler = Executors.newScheduledThreadPool(3, daemons);
+        this.scheduler = Executors.newScheduledThreadPool(4, daemons);
         ThreadFactory storageThreads = runnable -> {
             Thread thread = new Thread(runnable, "logaperture-hub-storage");
             thread.setDaemon(true);
@@ -133,6 +142,181 @@ final class Hub implements HubControlMXBean {
         };
         // Cached, so one call stuck in a hung storage doesn't hold up the next one's time limit.
         this.storageCalls = Executors.newCachedThreadPool(storageThreads);
+        this.tokens = new Tokens(config.nodes().tokensFile());
+        this.nodes = new Nodes(config, tokens, new FleetsForNodes(), config.name(), version, System::nanoTime,
+                System::currentTimeMillis);
+    }
+
+    /** The connected nodes, which the listener hands requests to. */
+    Nodes nodes() {
+        return nodes;
+    }
+
+    /** What {@link Nodes} sees of the hub: whether it serves, and its fleets. */
+    private final class FleetsForNodes implements Nodes.Fleets {
+        @Override
+        public boolean serving() {
+            return mode == Mode.SERVING;
+        }
+
+        @Override
+        public Nodes.FleetView fleet(String key) {
+            for (Loaded loaded : fleets) {
+                if (Names.key(loaded.name()).equals(key)) {
+                    return view(loaded);
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public Nodes.FleetView fleetForJoin(String name, String byNode) throws Nodes.Refused {
+            Nodes.FleetView known = fleet(Names.key(name));
+            return known != null ? known : createFleet(name, byNode);
+        }
+    }
+
+    /**
+     * Saves {@code settings} as the fleet's next revision, durably, then sends them to its nodes (#4, #8, Q7.9).
+     * {@code logctl}'s changes (slice 3) come through here.
+     *
+     * @return the new revision
+     * @throws HubRefusedException {@code UNAVAILABLE} when the hub isn't serving or the fleet is unknown or
+     *                             unavailable; {@code NOT_CONFIRMED} when the save may have happened
+     */
+    synchronized long saveFleet(String name, List<Setting> settings) {
+        refuseIfStopped();
+        if (mode != Mode.SERVING) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The hub is in maintenance.");
+        }
+        String key = Names.key(name);
+        int index = -1;
+        for (int i = 0; i < fleets.size(); i++) {
+            if (Names.key(fleets.get(i).name()).equals(key)) {
+                index = i;
+            }
+        }
+        if (index < 0) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "There is no fleet " + name + ".");
+        }
+        Loaded current = fleets.get(index);
+        if (current.fleet() == null) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "Fleet " + current.name()
+                    + " is unavailable: " + current.reason());
+        }
+        if (settings.size() > Protocol.MAX_SETTINGS) {
+            throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE, "A fleet may have at most "
+                    + Protocol.MAX_SETTINGS + " settings (C11); this change would leave " + current.name() + " with "
+                    + settings.size() + ".");
+        }
+        long now = System.currentTimeMillis();
+        List<Object> stored = new ArrayList<>();
+        for (Setting setting : settings) {
+            stored.add(setting.toStored(now));
+        }
+        Storage.Fleet next = new Storage.Fleet(current.name(), current.fleet().revision() + 1, stored);
+        try {
+            timed("saving fleet " + current.name(), () -> {
+                storage.writeFleet(next);
+                return null;
+            }, HubRefusedException.NOT_CONFIRMED);
+        } catch (StorageCallFailed e) {
+            if (e.getCause() instanceof Storage.SaveFailed failed && failed.mayHaveHappened()) {
+                notConfirmed(failed);
+            }
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "Fleet " + current.name()
+                    + " couldn't be saved: " + e.getMessage());
+        }
+        List<Loaded> updated = new ArrayList<>(fleets);
+        updated.set(index, new Loaded(current.name(), next, ""));
+        fleets = List.copyOf(updated);
+        nodes.fleetChanged(key);
+        return next.revision();
+    }
+
+    private static Nodes.FleetView view(Loaded loaded) {
+        if (loaded.fleet() == null) {
+            return new Nodes.FleetView(loaded.name(), 0, List.of(), loaded.reason());
+        }
+        List<Map<String, Object>> settings = new ArrayList<>();
+        for (Object setting : loaded.fleet().settings()) {
+            settings.add(Json.asObject(setting, "a setting"));
+        }
+        return new Nodes.FleetView(loaded.name(), loaded.fleet().revision(), List.copyOf(settings), null);
+    }
+
+    /**
+     * A fleet created by the first node that joins it (S5, #16): its file first, then the list, so a crash between
+     * leaves a file the list doesn't name, which the next start reports, rather than a listed fleet with no file.
+     */
+    private synchronized Nodes.FleetView createFleet(String name, String byNode) throws Nodes.Refused {
+        for (Loaded loaded : fleets) {
+            if (Names.key(loaded.name()).equals(Names.key(name))) {
+                return view(loaded); // created by another node meanwhile
+            }
+        }
+        if (mode != Mode.SERVING) {
+            throw new Nodes.Refused(503, Messages.Refusal.MAINTENANCE, "Hub " + config.name()
+                    + " isn't answering nodes now.");
+        }
+        if (fleets.size() >= config.nodes().maxFleets()) {
+            throw new Nodes.Refused(429, Messages.Refusal.LIMIT, "Hub " + config.name() + " has its most fleets ("
+                    + HubConfig.MAX_FLEETS + "=" + config.nodes().maxFleets() + "), so fleet " + name
+                    + " can't be created.");
+        }
+        Storage.Fleet fleet = new Storage.Fleet(name, 0, List.of());
+        List<String> names = new ArrayList<>();
+        for (Loaded loaded : fleets) {
+            names.add(loaded.name());
+        }
+        names.add(name);
+        StorageCall<Void> writeFleetThenList = () -> {
+            storage.writeFleet(fleet);
+            try {
+                storage.writeList(names);
+            } catch (Storage.SaveFailed listNotSaved) {
+                if (!listNotSaved.mayHaveHappened()) {
+                    removeUnlistedFleetFile(name, listNotSaved);
+                }
+                throw listNotSaved;
+            }
+            return null;
+        };
+        try {
+            timed("creating fleet " + name, writeFleetThenList, HubRefusedException.NOT_CONFIRMED);
+        } catch (StorageCallFailed e) {
+            if (e.getCause() instanceof Storage.SaveFailed failed && failed.mayHaveHappened()) {
+                try {
+                    notConfirmed(failed);
+                } catch (HubRefusedException expected) {
+                    // the hub restarts; the node joins again
+                }
+            } else {
+                Log.info("fleet " + name + " couldn't be created: " + e.getMessage());
+            }
+            throw new Nodes.Refused(503, Messages.Refusal.MAINTENANCE, "Fleet " + name + " couldn't be created.");
+        } catch (HubRefusedException storageHung) {
+            throw new Nodes.Refused(503, Messages.Refusal.MAINTENANCE, "Fleet " + name + " couldn't be created.");
+        }
+        List<Loaded> updated = new ArrayList<>(fleets);
+        Loaded loaded = new Loaded(name, fleet, "");
+        updated.add(loaded);
+        fleets = List.copyOf(updated);
+        Log.info("fleet " + name + " created, as node " + byNode + " joined it");
+        return view(loaded);
+    }
+
+    /**
+     * Takes back the file of a fleet whose list entry was certainly not saved, so the next start doesn't find a file
+     * the list doesn't name and stop in maintenance. If that fails too, the creation is "not confirmed" (Q7.9).
+     */
+    private void removeUnlistedFleetFile(String name, Storage.SaveFailed listNotSaved) throws Storage.SaveFailed {
+        try {
+            Files.deleteIfExists(storage.fleetFile(name));
+        } catch (IOException e) {
+            throw new Storage.SaveFailed("The fleet list couldn't be saved (" + listNotSaved.getMessage()
+                    + "), and fleet " + name + "'s new file couldn't be removed: " + e.getMessage(), e, true);
+        }
     }
 
     /** A storage call, which may throw what the storage throws. */
@@ -200,9 +384,19 @@ final class Hub implements HubControlMXBean {
 
     /** Looks at the storage and serves or enters maintenance; then keeps looking while in maintenance. */
     void start() {
+        tokens.reload();
         synchronized (this) {
             evaluate();
         }
+        Runnable answerDuePolls = () -> nodes.tick(false);
+        scheduler.scheduleWithFixedDelay(guarded(answerDuePolls), 250, 250, TimeUnit.MILLISECONDS);
+        Runnable rereadTokens = () -> {
+            if (tokens.reload()) {
+                nodes.tick(true);
+            }
+        };
+        long tokensEvery = config.recheckEvery().toMillis();
+        scheduler.scheduleWithFixedDelay(guarded(rereadTokens), tokensEvery, tokensEvery, TimeUnit.MILLISECONDS);
         long recheck = config.recheckEvery().toMillis();
         Runnable recheckInMaintenance = () -> {
             synchronized (this) {
@@ -306,7 +500,9 @@ final class Hub implements HubControlMXBean {
         for (String name : names) {
             unlisted.remove(Names.key(name));
             try {
-                loaded.add(new Loaded(name, storage.readFleet(name), ""));
+                Storage.Fleet fleet = storage.readFleet(name);
+                String damaged = damagedSetting(fleet);
+                loaded.add(damaged == null ? new Loaded(name, fleet, "") : new Loaded(name, null, damaged));
             } catch (NoSuchFileException e) {
                 loaded.add(new Loaded(name, null, "its file is missing"));
             } catch (Storage.Damaged e) {
@@ -318,6 +514,25 @@ final class Hub implements HubControlMXBean {
                     + ".", "Restore " + Storage.LIST + " from a backup, or move the files out of the folder."));
         }
         return new Checked(null, found, loaded);
+    }
+
+    /** Why one of the fleet's settings can't be used, or {@code null} when they all can. */
+    private static String damagedSetting(Storage.Fleet fleet) {
+        if (fleet.settings().size() > Protocol.MAX_SETTINGS) {
+            return "its file holds " + fleet.settings().size() + " settings, more than a fleet may have ("
+                    + Protocol.MAX_SETTINGS + ")";
+        }
+        long now = System.currentTimeMillis();
+        int index = 0;
+        for (Object setting : fleet.settings()) {
+            try {
+                Setting.fromStored(Json.asObject(setting, "a setting"), now);
+            } catch (JsonException | IllegalArgumentException | NullPointerException e) {
+                return "setting " + index + " in its file can't be used: " + e.getMessage();
+            }
+            index++;
+        }
+        return null;
     }
 
     private Problem notSetUp() {
@@ -408,6 +623,7 @@ final class Hub implements HubControlMXBean {
     private void stop(int code, String why) {
         stopCode = code;
         mode = Mode.STOPPED;
+        nodes.endAll("Hub " + config.name() + " is stopping.");
         Log.info(why);
         exit.exit(code, why);
     }
@@ -420,6 +636,7 @@ final class Hub implements HubControlMXBean {
     void close() {
         boolean storageFailed = stopCode == EXIT_RESTART;
         mode = Mode.STOPPED;
+        nodes.endAll("Hub " + config.name() + " is stopping.");
         scheduler.shutdownNow();
         storageCalls.shutdownNow();
         if (storageFailed) {
@@ -452,10 +669,11 @@ final class Hub implements HubControlMXBean {
         }
         List<HubFleetData> fleetData = new ArrayList<>();
         for (Loaded fleet : fleets) {
+            int connected = nodes.connected(Names.key(fleet.name()));
             fleetData.add(fleet.fleet() == null
-                    ? new HubFleetData(fleet.name(), 0, false, fleet.reason(), 0)
+                    ? new HubFleetData(fleet.name(), 0, false, fleet.reason(), 0, connected)
                     : new HubFleetData(fleet.name(), fleet.fleet().revision(), true, "",
-                            fleet.fleet().settings().size()));
+                            fleet.fleet().settings().size(), connected));
         }
         Storage.Volume volume = null;
         if (mode != Mode.STOPPED) {
@@ -466,6 +684,9 @@ final class Hub implements HubControlMXBean {
             }
         }
         List<String> warnings = new ArrayList<>();
+        if (tokens.problem() != null) {
+            warnings.add(tokens.problem());
+        }
         if (volume != null
                 && (volume.freeBytes() < LOW_SPACE_BYTES || volume.freeBytes() < volume.totalBytes() / 20)) {
             warnings.add("Low disk space: " + volume.freeBytes() / (1 << 20) + " MiB free. A change fails on a full "
@@ -553,6 +774,7 @@ final class Hub implements HubControlMXBean {
         Runnable stopAfterReplying = () -> stop(EXIT_RESTART, why);
         scheduler.schedule(guarded(stopAfterReplying), 200, TimeUnit.MILLISECONDS);
         mode = Mode.STOPPED;
+        nodes.endAll("Hub " + config.name() + " is stopping.");
         throw new HubRefusedException(HubRefusedException.NOT_CONFIRMED, "Not confirmed: " + why);
     }
 

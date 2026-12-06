@@ -179,6 +179,18 @@ class AttachCommandTest {
     }
 
     @Test
+    void aManagedNodeIsRefused() {
+        attacher.targets.add(new JvmAttacher.Target(9, "app.jar", null, "agent", null, "/w", false,
+                "fleet Orders on hub 10.1.0.4:443"));
+
+        int exit = run(connector(null), null, "attach", "9", "--agent-jar", agentJar.toString());
+
+        assertEquals(CliError.REFUSED, exit);
+        assertTrue(attacher.loads.isEmpty());
+        assertTrue(err().contains("PID 9 is managed by LogAperture Hub (fleet Orders on hub 10.1.0.4:443)"), err());
+    }
+
+    @Test
     void aJvmThatAlreadyRunsLogApertureIsLeftAlone() {
         attacher.targets.add(new JvmAttacher.Target(9, "app.jar", "1.0.0", "agent", null, "/w"));
 

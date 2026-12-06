@@ -24,6 +24,8 @@ final class FaultyOps implements Storage.FileOps {
 
     volatile boolean failRename;
     volatile boolean failWrite;
+    /** Fails writing only the file of this name, before anything is renamed: a save that certainly didn't happen. */
+    volatile String failWriteOf;
     volatile boolean failOwnerWrite;
     volatile CountDownLatch hangOwnerWrite;
     volatile CountDownLatch hangReads;
@@ -31,7 +33,8 @@ final class FaultyOps implements Storage.FileOps {
 
     @Override
     public void writeAndSync(Path file, byte[] bytes) throws IOException {
-        if (failWrite) {
+        String only = failWriteOf;
+        if (failWrite || (only != null && file.getFileName().toString().equals("." + only + ".tmp"))) {
             throw new IOException("No space left on device");
         }
         Storage.FileOps.REAL.writeAndSync(file, bytes);

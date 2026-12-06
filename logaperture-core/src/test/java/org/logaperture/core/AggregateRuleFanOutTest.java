@@ -94,6 +94,32 @@ class AggregateRuleFanOutTest {
         return rules;
     }
 
+    @Test
+    void aFleetRuleKeepsTheHubsIdInEveryContext() {
+        RuleView added = aggregate.addRuleDropWithId("3f2a9c", "com.acme", MATCHERS, FOR_AN_HOUR,
+                SampleFullPolicy.disabled());
+        assertEquals("3f2a9c", added.rule().id());
+        assertEquals(List.of("3f2a9c"), ids(appA));
+        assertEquals(List.of("3f2a9c"), ids(appB));
+        assertEquals(List.of("3f2a9c"), ids(system));
+        RuleView minted = aggregate.addRuleDrop("org.other", MATCHERS, FOR_AN_HOUR, SampleFullPolicy.disabled());
+        assertEquals("r1", minted.rule().id(), "the engine's own numbering is untouched");
+        assertTrue(aggregate.resetRule("3f2a9c", true, false).isPresent());
+        assertEquals(List.of("r1"), ids(appA));
+    }
+
+    @Test
+    void aFleetRuleCantTakeAnIdTheEngineMints() {
+        aggregate.addRuleDropWithId("3f2a9c", "com.acme", MATCHERS, FOR_AN_HOUR, SampleFullPolicy.disabled());
+        assertThrows(IllegalArgumentException.class, () -> aggregate.addRuleDropWithId("3f2a9c", "com.acme",
+                MATCHERS, FOR_AN_HOUR, SampleFullPolicy.disabled()), "an id already in place");
+        assertEquals(List.of("3f2a9c"), ids(appA), "still one rule");
+        for (String id : new String[] {"r7", "vendor:x", ""}) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> aggregate.addRuleTrimWithId(id, "com.acme", MATCHERS, FOR_AN_HOUR, 3, false), id);
+        }
+    }
+
     private static List<String> ids(RuleService service) {
         return service.listRules().stream().map(view -> view.rule().id()).toList();
     }

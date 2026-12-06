@@ -62,6 +62,9 @@ final class AttachCommand implements Standalone {
         String agentArguments = agentArguments(); // before anything is touched: a bad option fails alone
         Long named = pid != null ? pid : explicitPid;
         JvmAttacher.Target target = named != null ? attacher.inspect(named) : pick(attacher, jvmQuestion);
+        if (target.managedBy() != null) {
+            throw ManagedNodes.refusal(target.pid(), target.managedBy()); // doc/specs/hub.md S6, #13
+        }
 
         if (target.hasLogAperture()) {
             report(out, Result.alreadyRunning(target));

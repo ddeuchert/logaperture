@@ -83,7 +83,7 @@ public final class RuleService implements RuleOperations {
     private final StateStore stateStore;
     private final String context;
     private final String principal;
-    private final String source;
+    private final String fixedSource;
     private final ProtectedCategories protectedCategories;
     private final AtomicLong idSequence = new AtomicLong(1);
     private final Map<String, RuleFactory> actionFactories = new ConcurrentHashMap<>();
@@ -205,7 +205,7 @@ public final class RuleService implements RuleOperations {
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore");
         this.context = Objects.requireNonNull(context, "context");
         this.principal = Objects.requireNonNull(principal, "principal");
-        this.source = Objects.requireNonNull(source, "source");
+        this.fixedSource = Objects.requireNonNull(source, "source");
         this.protectedCategories = Objects.requireNonNull(protectedCategories, "protectedCategories");
     }
 
@@ -330,7 +330,7 @@ public final class RuleService implements RuleOperations {
             advanceIdSequencePast(fixedId); // a later own-sequence attach never reuses it
         }
         Instant now = Instant.now();
-        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? now.plus(opts.expiresIn()) : null;
+        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(now, opts.expiresIn()) : null;
         LogRule rule = factory.create(id, loggerName, matchers, opts.reason(), opts.tier(), expiresAt, now,
                 Map.of());
 
@@ -342,7 +342,7 @@ public final class RuleService implements RuleOperations {
             safePersist(() -> stateStore.saveRule(toPersisted(rule)));
         }
         auditLog.record(new AuditRecord(now, principal,
-                opts.recipe() == null ? source : LevelControlService.RECIPE_AUDIT_SOURCE, loggerName, null,
+                opts.recipe() == null ? source() : LevelControlService.RECIPE_AUDIT_SOURCE, loggerName, null,
                 describe(rule), opts.reason(), AuditRecord.Action.MUTATION,
                 opts.recipe() == null ? null : opts.recipe().origin()));
         return rule;
@@ -441,7 +441,7 @@ public final class RuleService implements RuleOperations {
         List<RuleView> live = new ArrayList<>();
         for (LogRule rule : registry.all()) {
             boolean expired = rule.tier() == PersistenceTier.FOR && rule.expiresAt() != null
-                    && !rule.expiresAt().isAfter(now);
+                    && MonotonicExpiry.isDue(rule.expiresAt(), now);
             if (!isVendorRule(rule.id()) && !expired) {
                 live.add(view(rule));
             }
@@ -470,7 +470,7 @@ public final class RuleService implements RuleOperations {
         if (rule.tier() != PersistenceTier.SESSION) {
             safePersist(() -> stateStore.removeRule(id));
         }
-        auditLog.record(new AuditRecord(Instant.now(), principal, source, rule.loggerName(), describe(rule), null,
+        auditLog.record(new AuditRecord(Instant.now(), principal, source(), rule.loggerName(), describe(rule), null,
                 reason, AuditRecord.Action.REVERSION));
     }
 
@@ -602,7 +602,7 @@ public final class RuleService implements RuleOperations {
         Instant newExpiresAt;
         if (tier != null) {
             newTier = tier;
-            newExpiresAt = tier == PersistenceTier.FOR ? now.plus(expiresIn) : null;
+            newExpiresAt = tier == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(now, expiresIn) : null;
         } else if (firstVendorAlteration) {
             newTier = PersistenceTier.FOR;
             newExpiresAt = now.plus(VENDOR_ALTERATION_DEFAULT_FOR);
@@ -640,7 +640,7 @@ public final class RuleService implements RuleOperations {
             safePersist(() -> stateStore.removeRule(id));
         }
         if (firstToAudit(audited, id)) {
-            auditLog.record(new AuditRecord(now, principal, source, current.loggerName(), previousValue,
+            auditLog.record(new AuditRecord(now, principal, source(), current.loggerName(), previousValue,
                     describeFull(candidate, false), newReason, AuditRecord.Action.MUTATION));
         }
         return Optional.of(new RuleAlteration(before, view(candidate), true));
@@ -844,7 +844,7 @@ public final class RuleService implements RuleOperations {
         if (toNative) {
             switchVendorRuleOff(current, baseline);
         } else if (altered) {
-            restoreVendorDefinition(current, baseline, source, null);
+            restoreVendorDefinition(current, baseline, source(), null);
         } else {
             return Optional.empty(); // already at its baseline
         }
@@ -865,7 +865,7 @@ public final class RuleService implements RuleOperations {
         }
         // Otherwise evaluation state is left alone: the vendor set is small and fixed, and keeping the hit
         // counter lets `list rules` show what the rule had matched before it was switched off.
-        auditLog.record(new AuditRecord(Instant.now(), principal, source, current.loggerName(),
+        auditLog.record(new AuditRecord(Instant.now(), principal, source(), current.loggerName(),
                 describeFull(current, true), null, "vendor default switched off until restart",
                 AuditRecord.Action.REVERSION));
     }
@@ -874,7 +874,7 @@ public final class RuleService implements RuleOperations {
     private void switchVendorRuleBackOn(LogRule baseline) {
         if (toNativeVendorRules.remove(baseline.id(), baseline)) {
             registry.attach(baseline);
-            auditLog.record(new AuditRecord(Instant.now(), principal, source, baseline.loggerName(), null,
+            auditLog.record(new AuditRecord(Instant.now(), principal, source(), baseline.loggerName(), null,
                     describeFull(baseline, false), "vendor default switched back on", AuditRecord.Action.MUTATION));
         }
     }
@@ -959,7 +959,7 @@ public final class RuleService implements RuleOperations {
                     if (toNative) {
                         switchVendorRuleOff(rule, baseline);
                     } else if (rule != baseline) {
-                        restoreVendorDefinition(rule, baseline, source, null);
+                        restoreVendorDefinition(rule, baseline, source(), null);
                     } else {
                         continue; // already at its baseline
                     }
@@ -1011,7 +1011,8 @@ public final class RuleService implements RuleOperations {
     void sweepExpiredRules(Instant now, Set<String> audited) {
         List<String> expired = new ArrayList<>();
         for (LogRule rule : registry.all()) {
-            if (rule.tier() != PersistenceTier.FOR || rule.expiresAt() == null || rule.expiresAt().isAfter(now)) {
+            if (rule.tier() != PersistenceTier.FOR || rule.expiresAt() == null
+                    || !MonotonicExpiry.isDue(rule.expiresAt(), now)) {
                 continue;
             }
             if (isVendorRule(rule.id())) {
@@ -1041,7 +1042,7 @@ public final class RuleService implements RuleOperations {
         if (!firstToAudit(audited, rule.id())) {
             return;
         }
-        auditLog.record(new AuditRecord(Instant.now(), principal, source, rule.loggerName(), describe(rule), null,
+        auditLog.record(new AuditRecord(Instant.now(), principal, source(), rule.loggerName(), describe(rule), null,
                 rule.reason(), AuditRecord.Action.REVERSION));
     }
 
@@ -1108,7 +1109,7 @@ public final class RuleService implements RuleOperations {
         }
         advanceIdSequencePast(persisted.id());
 
-        if (persisted.tier() == PersistenceTier.FOR && !persisted.expiresAt().isAfter(now)) {
+        if (persisted.tier() == PersistenceTier.FOR && MonotonicExpiry.isDue(persisted.expiresAt(), now)) {
             // Expired while this JVM was down -- never (re-)applied this
             // session, but still recorded as a reversion and dropped from
             // the store, mirroring LevelControlService's identical case.
@@ -1565,5 +1566,10 @@ public final class RuleService implements RuleOperations {
         }
         int lastDot = loggerName.lastIndexOf('.');
         return lastDot < 0 ? "" : loggerName.substring(0, lastDot);
+    }
+
+    /** The source of a change made now: the caller's {@link CallOrigin}, else the fixed one. */
+    private String source() {
+        return CallOrigin.source(fixedSource);
     }
 }

@@ -54,7 +54,7 @@ class HubCommandTest {
                             : List.of(new HubProblemData("not-set-up", "The storage folder /d/state is not set up.",
                                     "Check that the right disk is mounted, then run: logctl hub setup")),
                     "/d/state", "/dev/sdc1", "ext4", 4L << 30, 8L << 30, "0.0.0.0:8443", List.of("sha256/AAAA"),
-                    0L, List.of(new HubFleetData("KeywordService", 42, true, "", 3),
+                    0L, List.of(new HubFleetData("KeywordService", 42, true, "", 3, 5),
                             new HubFleetData("SMTPService", 0, false, "its file is missing", 0)),
                     List.of());
         }
@@ -122,7 +122,7 @@ class HubCommandTest {
         assertTrue(text.contains("Key pin: sha256/AAAA"), text);
         assertTrue(text.contains("Storage: /d/state on /dev/sdc1 (ext4)"), text);
         assertTrue(text.contains("Why it isn't serving:\n  The storage folder /d/state is not set up.\n"), text);
-        assertTrue(text.contains("KeywordService  42"), text);
+        assertTrue(text.matches("(?s).*KeywordService\\s+5\\s+42\\s+3\\s+available.*"), text);
         assertTrue(text.contains("UNAVAILABLE: its file is missing"), text);
         assertEquals(List.of("null prod-hub"), connections);
     }
@@ -191,7 +191,7 @@ class HubCommandTest {
     @Test
     void serveReportsTheFleets() {
         assertEquals(0, run("", false, "hub", "serve"));
-        assertTrue(out().contains("Hub prod-hub is serving: 2 fleets"), out());
+        assertTrue(out().contains("Hub prod-hub is serving 2 fleets."), out());
     }
 
     @Test

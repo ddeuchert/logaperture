@@ -18,6 +18,7 @@ package org.logaperture.hub;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.logaperture.hub.protocol.Protocol;
 import org.junit.jupiter.api.io.TempDir;
 import org.logaperture.hub.control.HubFleetData;
 import org.logaperture.hub.control.HubProblemData;
@@ -71,9 +72,113 @@ class HubTest {
         hubs.forEach(Hub::close);
     }
 
+    private int maxFleets = 100;
+
     private HubConfig config(Path storage) {
+        Path tokens = temp.resolve("tokens");
+        try {
+            Files.writeString(tokens, TOKEN + "\n");
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
         return new HubConfig("test-hub", new InetSocketAddress("127.0.0.1", 0), temp.resolve("k.p12"),
-                temp.resolve("k.pw"), storage, Duration.ofMillis(50), Duration.ofMillis(400), recheck);
+                temp.resolve("k.pw"), storage, Duration.ofMillis(50), Duration.ofMillis(400), recheck,
+                new HubConfig.NodeSettings(tokens, Duration.ofSeconds(25), Duration.ofSeconds(90), maxFleets, 1000,
+                        5000));
+    }
+
+    private static final String TOKEN = "join-token-0123456789";
+
+    /** Joins {@code fleet} as node {@code node}; the reply's status. */
+    private static int join(Hub hub, String fleet, String node) {
+        int[] status = new int[1];
+        Nodes.Responder recordStatus = reply -> status[0] = reply.status();
+        hub.nodes().join("127.0.0.1", TOKEN, new org.logaperture.hub.protocol.Messages.Join(fleet, node, "r-1",
+                node, "1.1.0", "21", "agent", "none", List.of("jul"), List.of("levels")).toJson(), recordStatus);
+        return status[0];
+    }
+
+    @Test
+    void theFirstNodeOfAFleetCreatesItOnDisk() throws Exception {
+        Path dir = setUpStorage("state");
+        Hub hub = hub(dir);
+        assertEquals(200, join(hub, "Orders", "n-1"));
+        assertEquals(200, join(hub, "ORDERS", "n-2"));
+        assertTrue(Files.exists(dir.resolve(Storage.FLEETS).resolve("orders.json")));
+        assertEquals(List.of("Orders"), new Storage(dir).readList());
+        HubFleetData fleet = hub.status().getFleets().get(0);
+        assertEquals("Orders", fleet.getName(), "the first node's spelling");
+        assertEquals(2, fleet.getNodes());
+        hub.close();
+
+        Hub again = hub(dir);
+        assertEquals(Hub.Mode.SERVING, again.mode(), "a created fleet is in the list and has its file");
+        assertEquals(0, again.status().getFleets().get(0).getNodes(), "nodes join again after a restart");
+    }
+
+    @Test
+    void theFleetLimitIsKept() throws Exception {
+        maxFleets = 1;
+        Hub hub = hub(setUpStorage("state"));
+        assertEquals(200, join(hub, "Orders", "n-1"));
+        assertEquals(429, join(hub, "Billing", "n-2"));
+        assertEquals(1, hub.status().getFleets().size());
+    }
+
+    @Test
+    void aFleetThatMayHaveBeenCreatedRestartsTheHub() throws Exception {
+        FaultyOps ops = new FaultyOps();
+        Hub hub = hub(setUpStorage("state"), ops, false);
+        ops.failRename = true;
+        assertEquals(503, join(hub, "Orders", "n-1"));
+        assertEquals(Hub.EXIT_RESTART, exits.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void aFleetWhoseListCertainlyWasntSavedLeavesNoFileBehind() throws Exception {
+        FaultyOps ops = new FaultyOps();
+        Path dir = setUpStorage("state");
+        Hub hub = hub(dir, ops, false);
+        ops.failWriteOf = Storage.LIST;
+        assertEquals(503, join(hub, "Billing", "n-1"));
+        assertFalse(Files.exists(dir.resolve(Storage.FLEETS).resolve("billing.json")), "taken back");
+        assertEquals(Hub.Mode.SERVING, hub.mode());
+        assertNull(exits.poll(200, TimeUnit.MILLISECONDS), "nothing may have happened, so no restart");
+        hub.close();
+        assertEquals(Hub.Mode.SERVING, hub(dir).mode(), "the next start finds no unlisted file");
+    }
+
+    @Test
+    void aFleetOverTheSettingsLimitIsUnavailableAndCantBeSavedSo() throws Exception {
+        Path dir = setUpStorage("state", fleet("KeywordService", 3, Protocol.MAX_SETTINGS + 1),
+                fleet("Orders", 1, 0));
+        Hub hub = hub(dir);
+        HubFleetData keywords = hub.status().getFleets().stream().filter(f -> f.getName().equals("KeywordService"))
+                .findFirst().orElseThrow();
+        assertFalse(keywords.isAvailable());
+        assertTrue(keywords.getReason().contains("more than a fleet may have"), keywords.getReason());
+        assertEquals(200, join(hub, "KeywordService", "n-1"), "nodes join, and keep their settings (#8)");
+        List<org.logaperture.hub.protocol.Setting> tooMany = new ArrayList<>();
+        for (int i = 0; i <= Protocol.MAX_SETTINGS; i++) {
+            tooMany.add(new org.logaperture.hub.protocol.Setting("s" + i,
+                    org.logaperture.hub.protocol.Setting.Kind.LEVEL, "com.acme." + i, "DEBUG", null, null, 0, false,
+                    org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L));
+        }
+        HubRefusedException refused = assertThrows(HubRefusedException.class, () -> hub.saveFleet("Orders", tooMany));
+        assertEquals(HubRefusedException.NOT_APPLICABLE, refused.code());
+    }
+
+    @Test
+    void aDamagedSettingMakesItsFleetUnavailable() throws Exception {
+        Path dir = setUpStorage("state", fleet("KeywordService", 3, 1));
+        Storage storage = new Storage(dir);
+        storage.writeFleet(new Storage.Fleet("KeywordService", 3, List.of(Map.of("id", "s1", "kind", "level"))));
+        Hub hub = hub(dir);
+        assertEquals(Hub.Mode.SERVING, hub.mode(), "#8: one fleet, not the hub");
+        HubFleetData fleet = hub.status().getFleets().get(0);
+        assertFalse(fleet.isAvailable());
+        assertTrue(fleet.getReason().contains("setting 0"), fleet.getReason());
+        assertEquals(200, join(hub, "KeywordService", "n-1"), "nodes still join, and keep their settings");
     }
 
     private Hub hub(Path storage, FaultyOps ops, boolean maintenance) {
@@ -106,7 +211,9 @@ class HubTest {
     private static Storage.Fleet fleet(String name, long revision, int settings) {
         List<Object> list = new ArrayList<>();
         for (int i = 0; i < settings; i++) {
-            list.add(Map.of("logger", "com.acme." + i, "level", "DEBUG"));
+            list.add(new org.logaperture.hub.protocol.Setting("s" + i,
+                    org.logaperture.hub.protocol.Setting.Kind.LEVEL, "com.acme." + i, "DEBUG", null, null, 0, false,
+                    org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L).toStored(0));
         }
         return new Storage.Fleet(name, revision, list);
     }

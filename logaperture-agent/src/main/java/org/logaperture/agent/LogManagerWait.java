@@ -88,6 +88,9 @@ final class LogManagerWait implements Consumer<Runnable> {
 
     /** Marks the JVM as waiting. Package-visible for the test. */
     void begin() {
+        if (org.logaperture.core.ManagedMode.isManaged()) {
+            return; // doc/specs/hub.md S6: a managed node sets no marker but its own
+        }
         System.setProperty(WAITING_PROPERTY, "java.util.logging");
     }
 

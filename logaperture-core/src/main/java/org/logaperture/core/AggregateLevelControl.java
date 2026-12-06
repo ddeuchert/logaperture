@@ -416,7 +416,7 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
      * reversion; a context that never held it needs no reversion record.
      */
     private static boolean isStillLive(PersistenceTier tier, Instant expiresAt, Instant now) {
-        return tier != PersistenceTier.FOR || expiresAt.isAfter(now);
+        return tier != PersistenceTier.FOR || !MonotonicExpiry.isDue(expiresAt, now);
     }
 
     /**
@@ -843,19 +843,62 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
     }
 
     /**
+     * A fleet's {@code drop} rule on a managed node (doc/specs/hub.md "Settings on a managed node"): as {@link
+     * #addRuleDrop}, but under the hub's id for it, so the node and the hub name the rule alike. An id this engine
+     * mints ({@code r<n>}, {@code vendor:…}) or one a rule in place already has is refused with {@link
+     * IllegalArgumentException}.
+     */
+    public RuleView addRuleDropWithId(String id, String loggerName, CompiledMatchers matchers,
+            RuleAttachOptions options, SampleFullPolicy sampleFull) {
+        BiFunction<RuleService, String, RuleView> attachDropInFirstContext = (first, ruleId) ->
+                first.addRuleDrop(loggerName, matchers, options, sampleFull, ruleId);
+        return attachInEveryContext(attachDropInFirstContext, id);
+    }
+
+    /** As {@link #addRuleDropWithId}, for a {@code trim} rule. */
+    public RuleView addRuleTrimWithId(String id, String loggerName, CompiledMatchers matchers,
+            RuleAttachOptions options, int frames, boolean collapseCauses) {
+        BiFunction<RuleService, String, RuleView> attachTrimInFirstContext = (first, ruleId) ->
+                first.addRuleTrim(loggerName, matchers, options, frames, collapseCauses, ruleId);
+        return attachInEveryContext(attachTrimInFirstContext, id);
+    }
+
+    private void requireForeignId(String id) {
+        if (id == null || id.isEmpty() || id.matches("r[0-9]+") || id.startsWith(VendorDefaults.RULE_ID_PREFIX)) {
+            throw new IllegalArgumentException("'" + id + "' is not an id a fleet rule can have");
+        }
+        for (ContextControl context : sortedByKey()) {
+            if (context.ruleService().holds(id)) {
+                throw new IllegalArgumentException("a rule with id '" + id + "' is already in place");
+            }
+        }
+    }
+
+    /**
      * The one fan-out sequence of every {@code add rule} verb (doc/specs/rule-multi-context.md): under the rule lock,
      * mint the id, let the first context run the checks and write the row (a refusal hands the id back), then adopt
      * the rule in the others. {@code attachInFirstContext} is the verb-specific part.
      */
     private RuleView attachInEveryContext(BiFunction<RuleService, String, RuleView> attachInFirstContext) {
+        return attachInEveryContext(attachInFirstContext, null);
+    }
+
+    /** As above, with {@code fixedId} as the rule's id instead of a minted one, when it isn't {@code null}. */
+    private RuleView attachInEveryContext(BiFunction<RuleService, String, RuleView> attachInFirstContext,
+            String fixedId) {
         synchronized (ruleLock) {
+            if (fixedId != null) {
+                requireForeignId(fixedId); // under the rule lock, so two attaches can't both pass it
+            }
             List<ContextControl> contexts = contextsForNewRule();
-            String id = mintRuleId(contexts);
+            String id = fixedId != null ? fixedId : mintRuleId(contexts);
             RuleView first;
             try {
                 first = attachInFirstContext.apply(contexts.get(0).ruleService(), id);
             } catch (RuntimeException refused) {
-                releaseRuleId(id); // the checks failed: the number was never used
+                if (fixedId == null) {
+                    releaseRuleId(id); // the checks failed: the number was never used
+                }
                 throw refused;
             }
             return adoptEverywhere(first, contexts).withContext(ContextHandle.SYSTEM);

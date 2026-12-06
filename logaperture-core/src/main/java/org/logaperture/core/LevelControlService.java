@@ -64,7 +64,7 @@ public final class LevelControlService implements LevelControlOperations {
     private final AuditLog auditLog;
     private final StateStore stateStore;
     private final String principal;
-    private final String source;
+    private final String fixedSource;
 
     /** The audit source of a change made by applying a recipe (doc/specs/recipes.md #13). */
     static final String RECIPE_AUDIT_SOURCE = "recipe";
@@ -122,7 +122,7 @@ public final class LevelControlService implements LevelControlOperations {
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore");
         this.principal = Objects.requireNonNull(principal, "principal");
-        this.source = Objects.requireNonNull(source, "source");
+        this.fixedSource = Objects.requireNonNull(source, "source");
         this.changeListener = Objects.requireNonNull(changeListener, "changeListener");
         this.handlerFollowing = Objects.requireNonNull(handlerFollowing, "handlerFollowing");
     }
@@ -654,7 +654,7 @@ public final class LevelControlService implements LevelControlOperations {
         requireCapability(Capability.LEVEL_LOWER);
         List<String> reverted = new ArrayList<>();
         if (ownChange) {
-            ResetStep step = resetOne(target, existing.orElse(null), toNative, source);
+            ResetStep step = resetOne(target, existing.orElse(null), toNative, source());
             if (step.overrideRemoved()) {
                 safePersist(() -> stateStore.remove(target));
             }
@@ -684,7 +684,7 @@ public final class LevelControlService implements LevelControlOperations {
                 skippedSticky.add(name);
                 continue;
             }
-            if (resetOne(name, current.get(), baselines.isResetToNative(name), source).overrideRemoved()) {
+            if (resetOne(name, current.get(), baselines.isResetToNative(name), source()).overrideRemoved()) {
                 reverted.add(name);
             }
         }
@@ -772,7 +772,7 @@ public final class LevelControlService implements LevelControlOperations {
                 requireCapability(Capability.LEVEL_LOWER);
                 checked = true;
             }
-            ResetStep step = resetOne(name, current.orElse(null), toNative, source);
+            ResetStep step = resetOne(name, current.orElse(null), toNative, source());
             if (step.changed()) {
                 reverted.add(name);
             }
@@ -1054,7 +1054,7 @@ public final class LevelControlService implements LevelControlOperations {
             if (override == null) {
                 continue; // reset out from under this sweep between snapshot and now
             }
-            if (override.tier() == PersistenceTier.FOR && !override.expiresAt().isAfter(now)) {
+            if (override.tier() == PersistenceTier.FOR && MonotonicExpiry.isDue(override.expiresAt(), now)) {
                 continue; // expired -- the expiry sweep owns this one
             }
             Level current = adapter.effectiveLevel(loggerName);
@@ -1253,7 +1253,7 @@ public final class LevelControlService implements LevelControlOperations {
     private boolean resumeOne(LevelOverride persisted, Instant now) {
         baselines.captureIfAbsent(persisted.loggerName(), adapter);
 
-        if (persisted.tier() == PersistenceTier.FOR && !persisted.expiresAt().isAfter(now)) {
+        if (persisted.tier() == PersistenceTier.FOR && MonotonicExpiry.isDue(persisted.expiresAt(), now)) {
             // Expired while this JVM was down -- never (re-)applied this
             // session, but still recorded as a reversion and dropped
             // from the store, so the audit trail doesn't have a silent
@@ -1286,7 +1286,7 @@ public final class LevelControlService implements LevelControlOperations {
         for (String loggerName : overrides.all().keySet()) {
             Optional<LevelOverride> current = overrides.get(loggerName);
             if (current.isPresent() && current.get().tier() == PersistenceTier.FOR
-                    && !current.get().expiresAt().isAfter(now)
+                    && MonotonicExpiry.isDue(current.get().expiresAt(), now)
                     && applyReset(loggerName, current.get(), "expiry-sweep", null)) {
                 reverted.add(loggerName);
             }
@@ -1365,12 +1365,12 @@ public final class LevelControlService implements LevelControlOperations {
         baselines.captureIfAbsent(loggerName, adapter);
         String previousValue = adapter.effectiveLevel(loggerName).toString();
 
-        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? now.plus(opts.expiresIn()) : null;
+        Instant expiresAt = opts.tier() == PersistenceTier.FOR ? MonotonicExpiry.expiresAt(now, opts.expiresIn()) : null;
         RecipeTag recipe = forcedBy == null ? opts.recipe() : null;
-        LevelOverride override = new LevelOverride(loggerName, level, opts.reason(), now, source, opts.tier(),
+        LevelOverride override = new LevelOverride(loggerName, level, opts.reason(), now, source(), opts.tier(),
                 expiresAt, null, recipe == null ? null : recipe.id(), forcedBy);
         // doc/specs/recipes.md #13, B5: a recipe's change is audited as source "recipe", with its origin.
-        installOverride(override, recipe == null ? source : RECIPE_AUDIT_SOURCE, previousValue,
+        installOverride(override, recipe == null ? source() : RECIPE_AUDIT_SOURCE, previousValue,
                 forcedBy != null ? "forced by " + forcedBy : recipe == null ? null : recipe.origin());
         return override;
     }
@@ -1501,5 +1501,10 @@ public final class LevelControlService implements LevelControlOperations {
      */
     static HandlerFloor stricterFloor(HandlerFloor a, HandlerFloor b) {
         return a.currentLevel().compareTo(b.currentLevel()) >= 0 ? a : b;
+    }
+
+    /** The source of a change made now: the caller's {@link CallOrigin}, else the fixed one. */
+    private String source() {
+        return CallOrigin.source(fixedSource);
     }
 }

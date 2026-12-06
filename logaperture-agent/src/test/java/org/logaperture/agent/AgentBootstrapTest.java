@@ -53,4 +53,14 @@ class AgentBootstrapTest {
         assertEquals("LogAperture is already running in this JVM as the Quarkus extension; the agent starts nothing.",
                 AgentBootstrap.claimedMessage("extension"));
     }
+
+    /** doc/specs/hub.md C12: WildFly isn't managed in this release; it says so and runs as usual. */
+    @Test
+    void aWildFlyServerIgnoresTheHubSettings() {
+        AgentBootstrap.manage("wildfly", new AgentArguments.Hub("https://10.1.0.4/?fleet=Orders", java.util.List.of(
+                "sha256/x"), "/run/secrets/join", null));
+
+        org.junit.jupiter.api.Assertions.assertFalse(org.logaperture.core.ManagedMode.isManaged());
+        assertEquals(null, System.getProperty(org.logaperture.core.ManagedMode.FLEET_PROPERTY));
+    }
 }

@@ -73,7 +73,9 @@ final class AgentConnection implements ControlPlane {
         JMXConnector connector = null;
         try {
             // Read before connecting: reading properties starts nothing in the target.
-            refuseWhileWaiting(pid, vm.getSystemProperties());
+            Properties properties = vm.getSystemProperties();
+            ManagedNodes.refuseIfManaged(pid, properties); // doc/specs/hub.md S6
+            refuseWhileWaiting(pid, properties);
             String address = vm.startLocalManagementAgent();
             connector = JMXConnectorFactory.connect(new JMXServiceURL(address));
             MBeanServerConnection connection = connector.getMBeanServerConnection();

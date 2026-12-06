@@ -79,11 +79,23 @@ final class Discovery {
         }
 
         Found found = find(host, jvms);
+        if (found.candidates().isEmpty() && found.waiting().isEmpty() && !found.managed().isEmpty()) {
+            // doc/specs/hub.md S6: the agent is there, but logctl may not change these JVMs -- exit 6, not "none".
+            if (found.managed().size() == 1) {
+                Map.Entry<Long, String> only = found.managed().entrySet().iterator().next();
+                throw ManagedNodes.refusal(only.getKey(), only.getValue());
+            }
+            throw new CliError(CliError.REFUSED, ManagedNodes.severalRefused(found.managed()));
+        }
         if (found.candidates().isEmpty()) {
             // With a JVM waiting, the advice to add the agent would be to do what has been done.
             String message = found.waiting().isEmpty()
                     ? "No LogAperture-enabled JVM found. Start the application with -javaagent:logaperture-agent.jar."
                     : "No LogAperture-enabled JVM is ready.";
+            for (Map.Entry<Long, String> node : found.managed().entrySet()) {
+                message += "\nPID " + node.getKey() + " is managed by LogAperture Hub (" + node.getValue()
+                        + "): change its logging on the hub's host with logctl --fleet.";
+            }
             for (long pid : found.waiting()) {
                 message += "\nPID " + pid + " is waiting for the application to set up java.util.logging "
                         + "(--wait-for-log-manager): logctl can't connect to it until then.";
@@ -119,11 +131,14 @@ final class Discovery {
 
         List<Candidate> candidates = new ArrayList<>();
         List<Long> waiting = new ArrayList<>();
+        Map<Long, String> managed = new LinkedHashMap<>();
         int uninspectable = 0;
         for (Map.Entry<Long, String> target : targets.entrySet()) {
             Probe probe = jvms.probe(target.getKey(), target.getValue());
             if (probe.candidate() != null) {
                 candidates.add(probe.candidate());
+            } else if (probe.managedBy() != null) {
+                managed.put(target.getKey(), probe.managedBy());
             } else if (probe.waiting()) {
                 waiting.add(target.getKey());
             } else if (probe.failed()) {
@@ -131,14 +146,18 @@ final class Discovery {
             }
         }
         waiting.sort(null);
-        return new Found(candidates, waiting, uninspectable);
+        return new Found(candidates, waiting, uninspectable, managed);
     }
 
     /**
      * What {@link #find} saw: the candidates, the PIDs of the JVMs not yet to be connected to, and the count of JVMs
      * it could not look into.
      */
-    record Found(List<Candidate> candidates, List<Long> waiting, int uninspectable) {
+    record Found(List<Candidate> candidates, List<Long> waiting, int uninspectable, Map<Long, String> managed) {
+
+        Found(List<Candidate> candidates, List<Long> waiting, int uninspectable) {
+            this(candidates, waiting, uninspectable, Map.of());
+        }
     }
 
     /** A JVM the JDK's list names. */
@@ -239,6 +258,10 @@ final class Discovery {
             vm = VirtualMachine.attach(Long.toString(pid));
             Properties properties = vm.getSystemProperties();
             String version = properties.getProperty(MARKER_PROPERTY);
+            String managedBy = ManagedNodes.managedBy(properties);
+            if (managedBy != null) {
+                return Probe.managed(managedBy);
+            }
             if (version == null) {
                 return isWaiting(properties) ? Probe.WAITING : Probe.NOT_APPLICABLE;
             }
@@ -339,13 +362,22 @@ final class Discovery {
     }
 
     /** One descriptor's outcome: our agent (a {@link Candidate}), not ours, or un-attachable. */
-    record Probe(Candidate candidate, boolean failed, boolean waiting) {
+    record Probe(Candidate candidate, boolean failed, boolean waiting, String managedBy) {
         static final Probe NOT_APPLICABLE = new Probe(null, false, false);
         static final Probe FAILED = new Probe(null, true, false);
         static final Probe WAITING = new Probe(null, false, true);
 
+        Probe(Candidate candidate, boolean failed, boolean waiting) {
+            this(candidate, failed, waiting, null);
+        }
+
         static Probe of(Candidate candidate) {
             return new Probe(candidate, false, false);
+        }
+
+        /** A managed node (doc/specs/hub.md S6): never a candidate, named when nothing else is found. */
+        static Probe managed(String managedBy) {
+            return new Probe(null, false, false, managedBy);
         }
     }
 }
