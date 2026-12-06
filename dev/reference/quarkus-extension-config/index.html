@@ -2099,6 +2099,11 @@ environment. Most applications need none of them.</p>
 and <code>-</code> as <code>_</code>. <code>quarkus.logaperture.home</code> is <code>QUARKUS_LOGAPERTURE_HOME</code>.</p>
 <p>A <code>-Dlogaperture.*</code> <a href="../agent-options/#system-properties">system property</a> given on the command line
 still works, and wins over the property here.</p>
+<p>Any <code>quarkus.logaperture.hub.*</code> property except <code>dev-and-test</code> makes the application a managed node,
+even a blank or misspelled one: a mistake is stated once in the log, and the application starts and
+logs as usual, but doesn't connect until it is fixed. With the <a href="../agent-options/">agent</a> too, the
+agent runs the JVM and these are ignored; <code>logctl doctor</code> reports it as
+<a href="../doctor-checks/#hubroutes"><code>hub.routes</code></a>.</p>
 <table>
 <thead>
 <tr>
@@ -2174,6 +2179,36 @@ still works, and wins over the property here.</p>
 <td><code>true</code></td>
 <td><code>-Dlogaperture.followHandlers</code></td>
 <td><code>false</code> stops the default handlers following <code>set logger</code>, as <code>--keep-handlers</code> does on every call.</td>
+</tr>
+<tr>
+<td><code>quarkus.logaperture.hub.url</code></td>
+<td>none</td>
+<td><code>--hub=</code></td>
+<td>Makes the application a <strong>managed node</strong> of the LogAperture Hub at <code>https://&lt;host&gt;[:&lt;port&gt;]/?fleet=&lt;name&gt;</code>. It takes its logging settings from the hub only: <code>logctl</code> refuses it (exit 6), and it keeps no state file.</td>
+</tr>
+<tr>
+<td><code>quarkus.logaperture.hub.pins</code></td>
+<td>none</td>
+<td><code>--hub-pin=</code></td>
+<td>The hub's public key, <code>sha256/&lt;base64&gt;</code>, as <code>logctl hub status</code> shows it. Separate a spare key with a comma. At least one is required.</td>
+</tr>
+<tr>
+<td><code>quarkus.logaperture.hub.token-file</code></td>
+<td>none</td>
+<td><code>--hub-token-file=</code></td>
+<td>The file that holds the hub's join token, read at each connection.</td>
+</tr>
+<tr>
+<td><code>quarkus.logaperture.hub.token-env</code></td>
+<td>none</td>
+<td><code>--hub-token-env=</code></td>
+<td>The environment variable that holds the join token, instead of a file. Give this or <code>token-file</code>, not both.</td>
+</tr>
+<tr>
+<td><code>quarkus.logaperture.hub.dev-and-test</code></td>
+<td><code>false</code></td>
+<td>none</td>
+<td><code>true</code> lets the application join its hub in Quarkus dev and test mode too. Otherwise it is an ordinary node there, which <code>logctl</code> can change, so a developer's machine never joins a real fleet.</td>
 </tr>
 </tbody>
 </table>

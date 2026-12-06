@@ -2215,6 +2215,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#hubroutes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.routes
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2693,6 +2704,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#hubroutes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hub.routes
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2902,8 +2924,9 @@ soon as the handler appears, which on WildFly is a few seconds after startup.</p
 recipes are not offered. <code>logctl list recipes --verbose</code> shows each error.</p>
 <p><strong>Fix:</strong> correct the file; for a library's file, tell its maintainers.</p>
 <h2 id="managed-nodes">Managed nodes<a class="headerlink" href="#managed-nodes" title="Permanent link">&para;</a></h2>
-<p>A node started with <code>--hub</code> reports these too, when <code>doctor</code> is run through its hub with
-<code>logctl --fleet &lt;name&gt; doctor</code>. They are about the node's link to the hub.</p>
+<p>A node started with <code>--hub</code>, or with the Quarkus extension's <code>quarkus.logaperture.hub.*</code>, reports
+these too, when <code>doctor</code> is run through its hub with <code>logctl --fleet &lt;name&gt; doctor</code>. They are about
+the node's link to the hub.</p>
 <h3 id="hubconnection"><code>hub.connection</code><a class="headerlink" href="#hubconnection" title="Permanent link">&para;</a></h3>
 <p>Whether the node is connected to its hub: <code>OK</code> with the fleet, the hub's name and address, and
 since when, and the revision of the fleet's settings it last received. <code>WARNING</code> when it isn't
@@ -2921,6 +2944,15 @@ application hasn't set up its logging, <code>rules-unsupported</code> on Logback
 through the application's logging, so the hub client's own requests show up in the logs
 LogAperture controls. <code>WARNING</code> when it is set, else <code>OK</code>.</p>
 <p><strong>Fix:</strong> remove <code>-Djdk.httpclient.HttpClient.log</code> from the JVM's options.</p>
+<h3 id="hubroutes"><code>hub.routes</code><a class="headerlink" href="#hubroutes" title="Permanent link">&para;</a></h3>
+<p>Whether the agent and the <a href="../quarkus-extension-config/">Quarkus extension</a> both name a hub's
+settings for one application. The agent always runs the JVM when both are present, so the
+extension's <code>quarkus.logaperture.hub.*</code> settings are ignored. <code>WARNING</code> when the agent has no
+<code>--hub</code> of its own: the application isn't managed, and <code>logctl</code> can change it. <code>INFO</code> when the
+agent's <code>--hub</code> manages it. Reported by a plain <code>logctl doctor</code> too, since such a JVM may not be
+managed.</p>
+<p><strong>Fix:</strong> choose one route. Remove the agent's <code>-javaagent</code> so the extension connects, or give the
+agent the same settings as <code>--hub</code>, <code>--hub-pin</code>, and <code>--hub-token-file</code> or <code>--hub-token-env</code>.</p>
 
 
 

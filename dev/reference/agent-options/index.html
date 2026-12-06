@@ -2299,7 +2299,9 @@ with the agent. <code>logaperture.delivery</code> says whether the agent or the
 <a href="../quarkus-extension-config/">Quarkus extension</a> is running in this JVM. <code>logaperture.waiting</code> is set
 while <code>--wait-for-log-manager=on</code> is holding <code>logctl</code> back. <code>logaperture.managed.fleet</code> and
 <code>logaperture.managed.hub</code> are set on a managed node in place of <code>logaperture.version</code>, so that
-<code>logctl</code> can say where its logging is changed. <code>logaperture.hub.version</code> and
+<code>logctl</code> can say where its logging is changed. <code>logaperture.extension.ignoredHub</code> is set by the
+Quarkus extension when the agent runs the JVM though <code>quarkus.logaperture.hub.*</code> is set, so that
+<code>doctor</code> can report it as <code>hub.routes</code>. <code>logaperture.hub.version</code> and
 <code>logaperture.hub.name</code> are set by LogAperture Hub, not the agent, so that <code>logctl hub</code> can find it.
 Don't set any of them.</p>
 <p>On Quarkus with the LogAperture extension there is no <code>-javaagent</code> line: the same settings are
