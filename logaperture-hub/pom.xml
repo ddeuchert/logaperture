@@ -36,11 +36,6 @@
     the agent or the engine (enforced below): the hub holds settings, it doesn't apply them.
   </description>
 
-  <properties>
-    <!-- Published with the release zip from slice 6 of doc/specs/hub.md; not yet. -->
-    <maven.deploy.skip>true</maven.deploy.skip>
-  </properties>
-
   <dependencies>
     <dependency>
       <groupId>org.logaperture</groupId>
@@ -88,7 +83,12 @@
         </executions>
       </plugin>
 
-      <!-- Executable single jar: java -jar target/logaperture-hub.jar, with the config file option -->
+      <!--
+        Executable single jar: java -jar target/logaperture-hub.jar, with the config file option.
+        It replaces the module's artifact, so it is the jar published to Maven Central (doc/specs/hub.md
+        C4) and the one the release zip ships. logaperture-hub-protocol is inside it, so the
+        dependency-reduced POM published with it declares no dependencies.
+      -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>

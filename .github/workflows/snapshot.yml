@@ -100,7 +100,7 @@ jobs:
             echo "- Pull request: #${{ github.event.pull_request.number }} (${{ github.event.pull_request.title }})"
             echo "- Commit: \`${{ github.event.pull_request.head.sha }}\`"
             echo "- Repository: https://central.sonatype.com/repository/maven-snapshots/"
-            echo "- Files: \`org/logaperture/{logaperture-parent,logaperture-agent,logaperture-cli,logaperture-quarkus,logaperture-quarkus-deployment,logaperture}/${{ steps.v.outputs.version }}/\`"
+            echo "- Files: \`org/logaperture/{logaperture-parent,logaperture-agent,logaperture-cli,logaperture-hub,logaperture-quarkus,logaperture-quarkus-deployment,logaperture}/${{ steps.v.outputs.version }}/\`"
             echo
             echo "A later labeled pull request replaces this version. Central removes snapshots after 90 days."
           } >> "$GITHUB_STEP_SUMMARY"

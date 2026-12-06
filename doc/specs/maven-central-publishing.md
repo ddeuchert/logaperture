@@ -33,19 +33,21 @@ Group `org.logaperture`, for each release version (never a `-SNAPSHOT`, M11):
 
 | Artifact | Files | Why |
 |---|---|---|
-| `logaperture-parent` | `.pom` | the agent's and `logctl`'s POMs name it as their parent (M1) |
+| `logaperture-parent` | `.pom` | the agent's, `logctl`'s and the hub's POMs name it as their parent (M1) |
 | `logaperture-agent` | `.jar` (shaded), `-sources.jar`, `-javadoc.jar`, `.pom` | the `-javaagent` jar |
 | `logaperture-cli` | `.jar` (shaded), `-sources.jar`, `-javadoc.jar`, `.pom` | `logctl` |
+| `logaperture-hub` | `.jar` (shaded), `-sources.jar`, `-javadoc.jar`, `.pom` | LogAperture Hub, the fleet server, from 1.1.0 ([`hub.md`](hub.md) C4, issue #456) |
 | `logaperture` | `.zip`, `.pom` | the release zip, byte-identical to the GitHub Release asset and with the same file name (M2) |
 | `logaperture-quarkus` | `.jar` (shaded), `-sources.jar`, `-javadoc.jar`, `.pom` | the Quarkus extension's runtime module, from 1.1.0 ([`quarkus-extension.md`](quarkus-extension.md) #2) |
 | `logaperture-quarkus-deployment` | `.jar`, `-sources.jar`, `-javadoc.jar`, `.pom` | the Quarkus extension's build-time module, which Quarkus resolves from the runtime module's descriptor |
 
-Every file has a `.asc` signature and `.md5`/`.sha1` checksums. The agent's, `logctl`'s and the
-extension runtime's POMs are the shade plugin's dependency-reduced POMs: everything first-party is
-inside the jar, so the agent and `logctl` declare no runtime dependencies and the extension declares
-only `quarkus-core`. Nothing else is published: the internal modules (`bridge`, `api`, `core`,
-`startup`, the adapters, the container integrations, `control-jmx`) exist only inside the three
-shaded jars, and `logaperture-it`, `logaperture-sample-war`, `logaperture-sample-quarkus`,
+Every file has a `.asc` signature and `.md5`/`.sha1` checksums. The agent's, `logctl`'s, the hub's
+and the extension runtime's POMs are the shade plugin's dependency-reduced POMs: everything
+first-party is inside the jar, so the agent, `logctl` and the hub declare no runtime dependencies and
+the extension declares only `quarkus-core`. The hub jar is the one the release zip ships as
+`lib/logaperture-hub.jar`. Nothing else is published: the internal modules (`bridge`, `api`, `core`,
+`startup`, the adapters, the container integrations, `control-jmx`, `hub-protocol`, `hub-client`)
+exist only inside the shaded jars, and `logaperture-it`, `logaperture-sample-war`, `logaperture-sample-quarkus`,
 `logaperture-sample-quarkus-extension` and `logaperture-bench` are test fixtures.
 
 The extension modules are in the `quarkus` profile, so the release, dry-run and snapshot workflows
