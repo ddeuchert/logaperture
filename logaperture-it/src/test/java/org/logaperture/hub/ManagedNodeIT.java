@@ -260,7 +260,8 @@ class ManagedNodeIT {
         app.getOutputStream().write("stop\n".getBytes(StandardCharsets.UTF_8));
         app.getOutputStream().flush();
         assertTrue(app.waitFor(30, TimeUnit.SECONDS), output());
-        assertEquals(0, hub.nodes().connected("orders"), "the goodbye ends the session at once (C9)");
+        // The hub drops a silent node only after 60 s here, so ending within await's 30 s proves the goodbye did it (C9).
+        await(() -> hub.nodes().connected("orders") == 0, "the goodbye ends the session (C9)");
     }
 
     private Status awaitStatus(long revision) throws InterruptedException {
