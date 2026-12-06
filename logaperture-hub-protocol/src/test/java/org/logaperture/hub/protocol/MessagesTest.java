@@ -178,4 +178,70 @@ class MessagesTest {
         assertThrows(JsonException.class, () -> new Snapshot(1, 1, many));
         assertThrows(JsonException.class, () -> new Snapshot(0, 1, List.of()));
     }
+
+    @Test
+    void readsGoOutInPollRepliesAndAnswersComeBack() {
+        Messages.Read read = new Messages.Read("rd-1", "topLoggers", List.of(5L), 10_000);
+        PollReply reply = new PollReply("Orders", "n-1", "s-1", "p-1", null, List.of(read));
+        PollReply back = PollReply.read(Json.parseObject(Json.write(reply.toJson())));
+        assertEquals(reply, back);
+        assertFalse(Json.write(new PollReply("Orders", "n-1", "s-1", "p-1", null).toJson()).contains("reads"),
+                "no reads, no member: an older node reads it as before");
+
+        Messages.Answer answer = Messages.Answer.of("Orders", "n-1", "s-1", "a-1", "rd-1",
+                Map.of("trackedCount", 3L));
+        assertEquals(answer, Messages.Answer.read(Json.parseObject(Json.write(answer.toJson()))));
+        Messages.Answer refused = Messages.Answer.refused("Orders", "n-1", "s-1", "a-2", "rd-1",
+                Messages.Answer.REFUSED, "no");
+        Messages.Answer refusedBack = Messages.Answer.read(Json.parseObject(Json.write(refused.toJson())));
+        assertEquals(Messages.Answer.REFUSED, refusedBack.code());
+        assertNull(refusedBack.result());
+        assertEquals(Protocol.MAX_TEXT_CHARS, Messages.Answer.refused("Orders", "n-1", "s-1", "a-3", "rd-1",
+                Messages.Answer.FAILED, "x".repeat(5000)).message().length(), "a long message is cut");
+    }
+
+    @Test
+    void anUnknownOperationIsLeftForTheNodeToRefuse() {
+        Messages.Read read = Messages.Read.read(Json.parseObject(
+                "{\"request\":\"rd-1\",\"operation\":\"somethingNew\",\"timeLeftMillis\":1000}"));
+        assertEquals("somethingNew", read.operation(), "reading the poll reply doesn't fail on it");
+        assertEquals(List.of(), read.args());
+        assertThrows(JsonException.class, () -> new Messages.Read("rd-1", "diagnose", List.of(Map.of()), 1000),
+                "arguments are plain values");
+        assertThrows(JsonException.class, () -> new Messages.Read("rd-1", "diagnose", List.of(), 0));
+        assertThrows(JsonException.class, () -> new Messages.Read("rd-1", "diagnose", List.of(),
+                Protocol.MAX_READ_MILLIS + 1));
+    }
+
+    @Test
+    void aReadThisNodeCantTakeNeverFailsThePoll() {
+        Map<String, Object> reply = new PollReply("Orders", "n-1", "s-1", "p-1",
+                new Snapshot(2, 7, List.of())).toJson();
+        List<Object> reads = new ArrayList<>();
+        reads.add(Json.parseObject("{\"request\":\"rd-1\",\"operation\":\"diagnose\",\"timeLeftMillis\":1000}"));
+        reads.add(Json.parseObject("{\"request\":\"rd-2\",\"operation\":\"diagnose\","
+                + "\"timeLeftMillis\":99999999}")); // a newer hub's longer limit
+        reads.add(Json.parseObject("{\"request\":\"rd-3\",\"operation\":\"x\",\"args\":[{\"a\":1}],"
+                + "\"timeLeftMillis\":1000}")); // an argument type this node doesn't know
+        reads.add(Json.parseObject("{\"request\":\"bad id!\",\"operation\":\"x\"}"));
+        reads.add("not a read");
+        reply.put("reads", reads);
+        PollReply read = PollReply.read(Json.parseObject(Json.write(reply)));
+        assertEquals(7, read.snapshot().revision(), "the snapshot is still taken");
+        assertEquals(List.of("rd-1"), read.reads().stream().map(Messages.Read::request).toList());
+        assertEquals(List.of("rd-2", "rd-3"), read.unreadable().stream().map(Messages.Unreadable::request).toList(),
+                "refused in an answer; one with no usable id can't be answered");
+    }
+
+    @Test
+    void aCutMessageIsStillOneTheHubReads() {
+        String emoji = "\uD83D\uDE00";
+        String cut = Protocol.cut("a".repeat(1022) + emoji + "tail", 1024);
+        assertEquals(1023, cut.length(), "one short, rather than half a pair");
+        assertTrue(cut.endsWith("a\u2026"), "the pair isn't split");
+        assertEquals("a b \uFFFD", Protocol.cut("a\nb\t\uDC00", 100));
+        Messages.Answer answer = Messages.Answer.refused("Orders", "n-1", "s-1", "a-1", "rd-1",
+                Messages.Answer.FAILED, "x".repeat(1022) + emoji);
+        Json.parse(Json.write(answer.toJson()), Protocol.LIMITS);
+    }
 }

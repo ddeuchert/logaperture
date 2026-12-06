@@ -41,7 +41,7 @@ import java.util.function.BooleanSupplier;
  * The hub's HTTPS listener (doc/specs/hub.md "The connection"). TLS ends here, never at a proxy (Q7.2). It answers the
  * platform's health checks (Q7.6): {@code /live} while the process runs, so a hub in maintenance isn't restarted, and
  * {@code /ready} only while it serves. And it hands the nodes' requests ({@link Protocol#JOIN_PATH}, {@link
- * Protocol#POLL_PATH}, {@link Protocol#LEAVE_PATH}) to {@link Nodes}.
+ * Protocol#POLL_PATH}, {@link Protocol#LEAVE_PATH}, {@link Protocol#ANSWER_PATH}) to {@link Nodes}.
  *
  * <p>A held poll is answered after its handler has returned, from whichever thread completes it, so four threads
  * serve any number of waiting nodes.
@@ -112,6 +112,7 @@ final class Listener {
                         nodes.join(peer, token, body, reply);
                 case Protocol.POLL_PATH -> request = nodes::poll;
                 case Protocol.LEAVE_PATH -> request = nodes::leave;
+                case Protocol.ANSWER_PATH -> request = nodes::answer;
                 default -> {
                     out.send(refusal(404, Refusal.BAD_MESSAGE, "No such path: " + path));
                     return;

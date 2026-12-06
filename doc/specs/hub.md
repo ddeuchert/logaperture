@@ -498,6 +498,61 @@ What slice 3 settled that the sections above leave open. Nothing here changes an
 - The guide's how-to for fleets comes with slice 6, with the hub in the release zip. The `logctl`
   reference gains the `fleet` topic now.
 
+### Slice 4, as built (2026-12-05)
+
+What slice 4 settled that the sections above leave open. Nothing here changes an agreed decision.
+
+- **How a read runs.** `logctl` runs its own command, as it would against one JVM, once per node. Each agent
+  operation the command calls goes to that node through the hub, so a node's section, text or `--json`, is
+  what the same command prints on one JVM (#429 E2). The `Fleets` MXBean gains `nodes(fleet)` and
+  `read(fleet, node, read)`.
+- **What a node answers** (#10, C13): only the operations `status`, `list loggers`, `list handlers`,
+  `list rules`, `doctor`, `top` and `env` call (`listLoggers`, `listHandlers`, `listHandlerOverrides`,
+  `listRules`, `diagnose`, `topLoggers`, `environmentReport`). None changes anything, and none carries
+  message text. Both `logctl` and the node refuse any other. Storm detection isn't asked for, so `status`
+  leaves out its line and `doctor` its pointer. Any other command with `--fleet` is exit 2, naming the
+  changes and the reads, and so is `--wait` on a read.
+- **On the wire.** A read goes out in a poll reply (`reads`), only to a node that declared the `reads`
+  capability: at once when the node's poll is held, else with its next poll. A node runs its reads one at a
+  time on a thread of its own, so its next poll is already open, and answers at `POST /v1/answer` with the
+  result or a code (`refused`, `invalid`, `denied`, `failed`, `too-large`). A read carries `timeLeftMillis` (10 s from `logctl`,
+  at most 60 s), counted from when the node received it; a node skips a read whose time has passed. The
+  hub keeps at most 64 reads waiting for one node, and a node that disconnects fails its reads at once.
+  Reads work in a fleet that is unavailable (#8), since its nodes are still there; in maintenance there
+  are none.
+- **Results** cross as JSON of the operation's JMX open data: a composite is an object, a list an array,
+  a fraction or big number a string, a date its milliseconds. `logctl` reads them back with its own copy
+  of the interface's types, keeping the items both sides know, so a node of another version within the
+  major reads as it does over JMX (§11.1).
+- **Output.** One section per node, `=== <name> ===`, by name, with the id after the name when two
+  connected nodes share it; then `N of M nodes done[, K failed].` With `--json`: `fleet`, then
+  `instances` as `--target` gives them, each with the node's id in `node`, then `skipped` (always empty),
+  `succeeded` and `failed`. A node that didn't answer (it disconnected, was too slow, is too old for reads,
+  or its answer was too large) has `exitCode` `null` and the reason in `error`.
+- **Exit codes** follow `--target` (E9): 0 when the read worked on every node, the nodes' code when
+  every node failed with the same one, else 8. No connected node is exit 3, as no JVM is on one host.
+- **`--node`** takes a node's name or its id. A name two nodes share is exit 2, listing their ids; a name
+  no connected node has is exit 2, listing the connected ones.
+- **`doctor`'s `hub.*` checks** come from the node's client: `hub.connection` (the fleet, the hub, since
+  when, the last snapshot's revision), `hub.settings` (`WARNING` for a failed setting, `INFO` when the rest
+  only wait or aren't supported there) and `hub.http-client-log`. `hub.routes` needs the Quarkus
+  extension, so it comes with slice 5. The doctor checks page lists the three.
+- **The node's side.** A managed node builds the same control surface as an unmanaged one, without recipes
+  (#10), and registers it nowhere (S6); reads run against it, with the client's findings added to
+  `diagnose`. So `doctor` through the hub has no `recipe-files` check.
+- **Failures.** An operation that fails on the node is told apart as on one JVM: a refused argument (a bad
+  filter) is exit 2, a policy refusal exit 6, anything else exit 1. A node that stops answering partway
+  through a command fails that node's read at its first unanswered call, so its section never passes as
+  done with a part missing, and the read doesn't wait again.
+- **Reads the node can't take.** A node reads each read in a poll reply on its own. One it can't take (a
+  newer hub's argument type or time limit, C16) is refused in its answer; the rest of the reply, the
+  snapshot included, is applied as usual.
+- **Time and size.** A read that waited for the node's next poll goes out with the time the hub still
+  waits for it, and not at all once that has passed. A node checks its answer as the hub will (1 MiB of
+  UTF-8, the reader's limits) and sends `too-large` when the hub would refuse it, so `logctl` says so
+  rather than that the node didn't answer.
+- The JSON output page's sections for fleets come with slice 6's guide work, captured from a real run.
+
 ## Testing
 
 - **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);

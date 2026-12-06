@@ -667,4 +667,60 @@ class HubTest {
                 () -> proxy.change("Billing", setLevel("com.acme", "DEBUG", "req-2")));
         assertEquals(HubRefusedException.NOT_APPLICABLE, refused.code(), "the code crosses JMX");
     }
+
+    @Test
+    void aReadCrossesJmxToTheNodeAndBack() throws Exception {
+        Hub hub = hub(setUpStorage("state", fleet("Orders", 1, 0)));
+        javax.management.MBeanServer server = javax.management.MBeanServerFactory.newMBeanServer();
+        server.registerMBean(hub, org.logaperture.hub.control.HubControl.OBJECT_NAME);
+        org.logaperture.hub.control.HubControlMXBean proxy = javax.management.JMX.newMXBeanProxy(server,
+                org.logaperture.hub.control.HubControl.OBJECT_NAME,
+                org.logaperture.hub.control.HubControlMXBean.class);
+        org.logaperture.hub.protocol.Messages.Joined[] joined = new org.logaperture.hub.protocol.Messages.Joined[1];
+        String[] secret = new String[1];
+        Nodes.Responder keep = reply -> {
+            joined[0] = org.logaperture.hub.protocol.Messages.Joined.read(reply.body());
+            secret[0] = reply.secret();
+        };
+        hub.nodes().join("127.0.0.1", TOKEN, new org.logaperture.hub.protocol.Messages.Join("Orders", "n-1", "r-1",
+                "orders-a", "1.1.0", "21", "agent", "none", List.of("jul"),
+                List.of("levels", org.logaperture.hub.protocol.Protocol.CAPABILITY_READS)).toJson(), keep);
+        assertEquals("orders-a", proxy.nodes("orders").get(0).getNode());
+        assertTrue(proxy.nodes("orders").get(0).isReads());
+
+        java.util.concurrent.CompletableFuture<String> answered = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> proxy.read("Orders", "n-1", "{\"operation\":\"topLoggers\",\"args\":[3],"
+                        + "\"timeLeftMillis\":5000}"));
+        org.logaperture.hub.protocol.Messages.Read read = null;
+        long until = System.nanoTime() + 5_000_000_000L;
+        while (read == null && System.nanoTime() < until) {
+            org.logaperture.hub.protocol.Messages.PollReply[] got = new org.logaperture.hub.protocol.Messages.PollReply[1];
+            Nodes.Responder takeReply = reply -> got[0] = org.logaperture.hub.protocol.Messages.PollReply.read(
+                    reply.body());
+            hub.nodes().poll("127.0.0.1", TOKEN, secret[0], new org.logaperture.hub.protocol.Messages.Poll("Orders",
+                    "n-1", joined[0].session(), "p-1", org.logaperture.hub.protocol.Messages.Status.none()).toJson(),
+                    takeReply);
+            for (int i = 0; i < 100 && got[0] == null; i++) {
+                Thread.sleep(10);
+            }
+            if (got[0] != null && !got[0].reads().isEmpty()) {
+                read = got[0].reads().get(0);
+            }
+        }
+        assertNotNull(read, "the node gets the read");
+        assertEquals("topLoggers", read.operation());
+        assertEquals(List.of(3L), read.args());
+        hub.nodes().answer("127.0.0.1", TOKEN, secret[0], org.logaperture.hub.protocol.Messages.Answer.of("Orders",
+                "n-1", joined[0].session(), "a-1", read.request(), Map.of("trackedCount", 0L)).toJson(), reply -> { });
+        assertEquals("{\"result\":{\"trackedCount\":0}}", answered.get(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        HubRefusedException gone = assertThrows(HubRefusedException.class,
+                () -> proxy.read("Orders", "n-9", "{\"operation\":\"diagnose\",\"timeLeftMillis\":1000}"));
+        assertEquals(HubRefusedException.UNAVAILABLE, gone.code());
+        HubRefusedException notARead = assertThrows(HubRefusedException.class,
+                () -> proxy.read("Orders", "n-1", "{\"operation\":\"setLogger\",\"timeLeftMillis\":1000}"));
+        assertEquals(HubRefusedException.NOT_APPLICABLE, notARead.code());
+        assertEquals(HubRefusedException.NOT_APPLICABLE, assertThrows(HubRefusedException.class,
+                () -> proxy.nodes("Billing")).code());
+    }
 }

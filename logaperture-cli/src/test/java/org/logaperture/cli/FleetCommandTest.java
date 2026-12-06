@@ -18,12 +18,17 @@ package org.logaperture.cli;
 import org.junit.jupiter.api.Test;
 import org.logaperture.hub.control.HubChangeData;
 import org.logaperture.hub.control.HubControlMXBean;
+import org.logaperture.control.jmx.DoctorFindingData;
+import org.logaperture.control.jmx.LevelControlMXBean;
+import org.logaperture.control.jmx.LoggerInfoData;
 import org.logaperture.hub.control.HubFleetData;
+import org.logaperture.hub.control.HubNodeData;
 import org.logaperture.hub.control.HubNodeResultData;
 import org.logaperture.hub.control.HubRefusedException;
 import org.logaperture.hub.control.HubResultsData;
 import org.logaperture.hub.control.HubSetupData;
 import org.logaperture.hub.control.HubStatusData;
+import org.logaperture.hub.control.OpenJson;
 import org.logaperture.hub.protocol.FleetChange;
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.Setting;
@@ -35,8 +40,16 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import javax.management.MBeanException;
+import javax.management.MBeanOperationInfo;
+import javax.management.MBeanParameterInfo;
+import javax.management.StandardMBean;
+import javax.management.openmbean.OpenType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,6 +67,72 @@ class FleetCommandTest {
         RuntimeException refusal;
         RuntimeException resultsFailure;
         int resultCalls;
+        /** The connected nodes, and each one's agent, which a read runs on as a node would. */
+        final List<HubNodeData> nodes = new ArrayList<>();
+        final Map<String, FakeLevelControlMXBean> agents = new LinkedHashMap<>();
+        /** Nodes that don't answer in time; and nodes that answer this many reads, then go quiet. */
+        final Set<String> silent = new java.util.HashSet<>();
+        final Map<String, Integer> answersBeforeSilence = new java.util.HashMap<>();
+        final List<String> reads = new ArrayList<>();
+
+        void connect(String name, String id) {
+            nodes.add(new HubNodeData(name, id, "1.1.0", true));
+            agents.put(id, new FakeLevelControlMXBean());
+        }
+
+        @Override
+        public List<HubNodeData> nodes(String fleet) {
+            return nodes;
+        }
+
+        /** As a node runs it (HubEngine.read): the operation on its agent's MXBean, its result as JSON. */
+        @Override
+        public String read(String fleet, String node, String read) {
+            Map<String, Object> asked = Json.parseObject(read);
+            String operation = Json.string(asked, "operation");
+            List<Object> args = Json.listOrEmpty(asked, "args");
+            reads.add(node + " " + operation);
+            Integer left = answersBeforeSilence.get(node);
+            if (left != null) {
+                answersBeforeSilence.put(node, left - 1);
+            }
+            if (silent.contains(node) || left != null && left <= 0) {
+                throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The node didn't answer within 10s.");
+            }
+            StandardMBean agent = new StandardMBean(agents.get(node), LevelControlMXBean.class, true);
+            Map<String, Object> answer = new LinkedHashMap<>();
+            try {
+                for (MBeanOperationInfo info : agent.getMBeanInfo().getOperations()) {
+                    if (info.getName().equals(operation) && info.getSignature().length == args.size()) {
+                        MBeanParameterInfo[] parameters = info.getSignature();
+                        Object[] values = new Object[parameters.length];
+                        String[] signature = new String[parameters.length];
+                        for (int i = 0; i < parameters.length; i++) {
+                            values[i] = OpenJson.read(args.get(i),
+                                    (OpenType<?>) parameters[i].getDescriptor().getFieldValue("openType"));
+                            signature[i] = parameters[i].getType();
+                        }
+                        answer.put("result", OpenJson.write(agent.invoke(operation, values, signature)));
+                        return Json.write(answer);
+                    }
+                }
+                throw new AssertionError("no " + operation);
+            } catch (MBeanException | javax.management.ReflectionException | RuntimeException e) {
+                // as HubEngine.failure tells them apart
+                Throwable cause = e instanceof javax.management.RuntimeMBeanException wrapped
+                        ? wrapped.getTargetException() : e instanceof MBeanException wrapped
+                        ? wrapped.getTargetException() : e;
+                answer.put("result", null);
+                if (cause instanceof org.logaperture.core.CapabilityDeniedException denied) {
+                    answer.put("code", "denied");
+                    answer.put("message", String.valueOf(denied.capability()));
+                } else {
+                    answer.put("code", cause instanceof IllegalArgumentException ? "invalid" : "failed");
+                    answer.put("message", cause.getMessage());
+                }
+                return Json.write(answer);
+            }
+        }
 
         @Override
         public HubStatusData status() {
@@ -184,7 +263,11 @@ class FleetCommandTest {
             {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--force"},
             {"--fleet", "k", "set", "handler", "CONSOLE", "DEBUG"},
             {"--fleet", "k", "apply", "recipe", "x"},
-            {"--fleet", "k", "status"},
+            {"--fleet", "k", "storms"},
+            {"--fleet", "k", "list", "recipes"},
+            {"--fleet", "k", "list"},
+            {"--fleet", "k", "status", "--wait", "5s"},
+            {"--fleet", "k", "export", "vendor-defaults"},
             {"--fleet", "k", "--node", "n-1", "reset", "loggers"},
             {"--fleet", "k", "reset", "logger", "com.acme", "--to-native"},
             {"--fleet", "k", "add", "rule", "drop", "com.acme"},
@@ -199,6 +282,9 @@ class FleetCommandTest {
         assertEquals(List.of(), hub.changes);
         run("", false, "--fleet", "k", "set", "handler", "CONSOLE", "DEBUG");
         assertTrue(err().contains("isn't available on managed nodes"), err());
+        err.reset();
+        run("", false, "--fleet", "k", "storms");
+        assertTrue(err().contains("and the reads 'status', 'list loggers'"), "the reads are named too: " + err());
     }
 
     @Test
@@ -354,5 +440,141 @@ class FleetCommandTest {
                   com.acme → DEBUG (for 30m)
                 The change is saved, but the hub couldn't say how the nodes stand: The hub is stopping.
                 """, out());
+    }
+
+    // ---- reads (slice 4)
+
+    /** What {@code command} prints against {@code agent} directly, as on one JVM. */
+    private static String direct(Command command, LevelControlMXBean agent) {
+        ByteArrayOutputStream text = new ByteArrayOutputStream();
+        command.run(agent, new PrintStream(text, true, StandardCharsets.UTF_8), System.err,
+                java.io.InputStream.nullInputStream(), false);
+        return text.toString(StandardCharsets.UTF_8);
+    }
+
+    private void twoNodes() {
+        hub.connect("orders-a", "id-a");
+        hub.connect("orders-b", "id-b");
+        hub.agents.get("id-a").loggers = new ArrayList<>(List.of(
+                new LoggerInfoData("com.acme", "DEBUG", "INFO", true, "hub", null, "FOR", "2026-12-05T10:00:00Z")));
+        hub.agents.get("id-b").findings = new ArrayList<>(List.of(new DoctorFindingData("hub.settings", "WARNING",
+                "hub prod-hub", "1 of 2 fleet settings isn't applied.", "r-1: failed (invalid)", null, null)));
+    }
+
+    @Test
+    void aReadShowsEachNodeAsOneJvmWouldShowIt() {
+        twoNodes();
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "status"), err());
+        // as on one JVM, less storm detection, which managed nodes don't have (#10)
+        String storms = "Storm detection: enabled\n\n";
+        String expectedA = direct(Commands.status(false), hub.agents.get("id-a")).replace(storms, "");
+        String expectedB = direct(Commands.status(false), hub.agents.get("id-b")).replace(storms, "");
+        assertEquals("=== orders-a ===\n" + expectedA + "\n=== orders-b ===\n" + expectedB + "\n2 of 2 nodes done.\n",
+                out());
+        assertTrue(expectedA.contains("com.acme"), expectedA);
+        assertFalse(hub.reads.stream().anyMatch(read -> read.contains("torm")),
+                "storms aren't asked of a managed node (#10): " + hub.reads);
+    }
+
+    @Test
+    void readsTakeTheirOptionsAndJsonIsOneDocument() {
+        twoNodes();
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "top", "--limit", "5", "--json"));
+        assertEquals(List.of(5), hub.agents.get("id-a").topLoggersLimits);
+        Map<String, Object> document = Json.parseObject(out().strip());
+        assertEquals("KeywordService", document.get("fleet"));
+        List<Object> instances = Json.list(document, "instances");
+        assertEquals(2, instances.size());
+        Map<String, Object> first = Json.asObject(instances.get(0), "instance");
+        assertEquals("orders-a", first.get("instance"));
+        assertEquals("id-a", first.get("node"));
+        assertEquals(0L, first.get("exitCode"));
+        assertTrue(first.get("result") instanceof Map<?, ?>, String.valueOf(first));
+        assertEquals(2L, document.get("succeeded"));
+
+        out.reset();
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "list", "loggers", "com.acme*"));
+        assertEquals(List.of("com.acme*"), hub.agents.get("id-a").listLoggersFilters);
+    }
+
+    @Test
+    void doctorShowsTheNodesOwnFindings() {
+        twoNodes();
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "doctor", "--node", "orders-b"));
+        assertTrue(out().startsWith("=== orders-b ===\n"), out());
+        assertTrue(out().contains("1 of 2 fleet settings isn't applied."), out());
+        assertTrue(out().endsWith("1 of 1 node done.\n"), out());
+        assertFalse(hub.reads.stream().anyMatch(read -> read.startsWith("id-a")), "--node reads one node");
+    }
+
+    @Test
+    void nodeNamesOneNodeByNameOrId() {
+        twoNodes();
+        hub.connect("orders-a", "id-c");
+        assertEquals(CliError.USAGE, run("", false, "--fleet", "KeywordService", "env", "--node", "orders-a"));
+        assertTrue(err().contains("Several nodes of fleet KeywordService are named orders-a. Give one's id with "
+                + "--node: id-a, id-c."), err());
+        err.reset();
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "env", "--node", "id-c"));
+        assertTrue(out().startsWith("=== orders-a (id-c) ===\n"), "a shared name is shown with its id:\n" + out());
+        err.reset();
+        assertEquals(CliError.USAGE, run("", false, "--fleet", "KeywordService", "env", "--node", "nope"));
+        assertTrue(err().contains("has no connected node named nope. Connected: orders-a, orders-b."), err());
+    }
+
+    @Test
+    void aNodeThatDoesntAnswerIsShownAsFailedAndTheOthersStillAre() {
+        twoNodes();
+        hub.silent.add("id-b");
+        assertEquals(CliError.MIXED, run("", false, "--fleet", "KeywordService", "env"));
+        assertTrue(out().contains("=== orders-b ===\nFAILED: The node didn't answer within 10s.\n"), out());
+        assertTrue(out().endsWith("1 of 2 nodes done, 1 failed.\n"), out());
+    }
+
+    @Test
+    void anOperationThatFailsOnTheNodeIsThatNodesFailure() {
+        twoNodes();
+        hub.agents.get("id-a").throwOnNextCall = new IllegalStateException("no logging context yet");
+        assertEquals(CliError.MIXED, run("", false, "--fleet", "KeywordService", "env"));
+        assertTrue(out().contains("FAILED (exit 1): logctl: no logging context yet"), out());
+    }
+
+    @Test
+    void anOlderNodeIsToldApartAndNoNodeIsExit3() {
+        hub.nodes.add(new HubNodeData("orders-old", "id-old", "1.1.0-alpha.2", false));
+        assertEquals(CliError.MIXED, run("", false, "--fleet", "KeywordService", "status"),
+                "a node that never answered has no exit code of its own (E9):\n" + out());
+        assertTrue(out().contains("FAILED: this node runs LogAperture 1.1.0-alpha.2, which doesn't answer reads "
+                + "through the hub."), out());
+        hub.nodes.clear();
+        err.reset();
+        assertEquals(CliError.NO_JVM, run("", false, "--fleet", "KeywordService", "status"));
+        assertEquals("No node of fleet KeywordService is connected to the hub.\n", err());
+    }
+
+    @Test
+    void aNodesFailureExitsAsItWouldOnOneJvm() {
+        twoNodes();
+        hub.agents.get("id-a").invalidFilters.add("com.[bad");
+        hub.agents.get("id-b").invalidFilters.add("com.[bad");
+        assertEquals(CliError.USAGE, run("", false, "--fleet", "KeywordService", "list", "loggers", "com.[bad"),
+                "a bad filter is a usage error on every node, so exit 2 (E9):\n" + out());
+        assertTrue(out().contains("FAILED (exit 2): logctl: invalid filter 'com.[bad'"), out());
+
+        out.reset();
+        hub.agents.get("id-a").throwOnNextCall = new org.logaperture.core.CapabilityDeniedException(
+                org.logaperture.core.Capability.values()[0]);
+        assertEquals(CliError.MIXED, run("", false, "--fleet", "KeywordService", "env"));
+        assertTrue(out().contains("FAILED (exit 6): Refused: this JVM's policy does not grant "), out());
+    }
+
+    @Test
+    void aNodeThatStopsAnsweringPartwayIsFailedNotHalfShown() {
+        twoNodes();
+        hub.answersBeforeSilence.put("id-a", 1); // top's own call works; the handler census then gets no answer
+        assertEquals(CliError.MIXED, run("", false, "--fleet", "KeywordService", "top"));
+        assertTrue(out().startsWith("=== orders-a ===\nFAILED: The node didn't answer within 10s.\n"), out());
+        assertEquals(1, hub.reads.stream().filter(read -> read.startsWith("id-a ")).count() - 1,
+                "no second wait after the first unanswered call: " + hub.reads);
     }
 }

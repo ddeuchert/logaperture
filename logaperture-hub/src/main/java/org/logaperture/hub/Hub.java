@@ -360,6 +360,77 @@ final class Hub implements HubControlMXBean {
         return new HubResultsData(loaded.name(), revision, nodes.results(Names.key(loaded.name()), revision, label));
     }
 
+    @Override
+    public List<org.logaperture.hub.control.HubNodeData> nodes(String fleet) {
+        String key;
+        synchronized (this) {
+            key = Names.key(readableFleet(fleet).name());
+        }
+        return nodes.nodes(key);
+    }
+
+    @Override
+    public String read(String fleet, String node, String readJson) {
+        String key;
+        synchronized (this) {
+            key = Names.key(readableFleet(fleet).name());
+        }
+        String operation;
+        List<Object> args;
+        long timeLeft;
+        try {
+            Map<String, Object> read = Json.parseObject(readJson);
+            operation = Json.string(read, "operation");
+            args = Json.listOrEmpty(read, "args");
+            timeLeft = Json.number(read, "timeLeftMillis");
+            new Messages.Read("0", operation, args, timeLeft); // checks the arguments and the time
+        } catch (JsonException e) {
+            throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE, "The read can't be read: "
+                    + e.getMessage());
+        }
+        if (!Protocol.READ_OPERATIONS.contains(operation)) {
+            throw new HubRefusedException(HubRefusedException.NOT_APPLICABLE, "'" + operation
+                    + "' isn't a read a node answers through the hub.");
+        }
+        Nodes.Asked asked;
+        try {
+            asked = nodes.ask(key, node, operation, args, timeLeft);
+        } catch (Nodes.Refused e) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, e.getMessage());
+        }
+        Messages.Answer answer;
+        try {
+            answer = asked.answer().get(timeLeft, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            nodes.forget(node, asked.id());
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The node didn't answer within "
+                    + FleetChanges.duration(timeLeft) + ".");
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, e.getCause().getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            nodes.forget(node, asked.id());
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The read was interrupted.");
+        }
+        Map<String, Object> reply = new java.util.LinkedHashMap<>();
+        reply.put("result", answer.result());
+        if (answer.code() != null) {
+            reply.put("code", answer.code());
+            reply.put("message", answer.message());
+        }
+        return Json.write(reply);
+    }
+
+    /** The fleet named {@code name}, for a read: nodes are read whether its settings are available or not (#8). */
+    private Loaded readableFleet(String name) {
+        refuseIfStopped();
+        if (mode != Mode.SERVING) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The hub is in maintenance, so no node is "
+                    + "connected. 'logctl hub status' says why.");
+        }
+        return loaded(name);
+    }
+
     /** The fleet's settings now: those of its stored form that haven't ended. */
     private static List<Setting> settingsOf(Storage.Fleet fleet, long nowMillis) {
         List<Setting> settings = new ArrayList<>();

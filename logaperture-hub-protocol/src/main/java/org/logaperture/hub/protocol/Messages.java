@@ -32,6 +32,8 @@ import java.util.Objects;
  *   <li>{@link Poll} ({@link Protocol#POLL_PATH}): the node's heartbeat and status; answered, once the hub has
  *       something or the hold ends, by {@link PollReply}.
  *   <li>{@link Leave} ({@link Protocol#LEAVE_PATH}): the goodbye on a clean stop.
+ *   <li>{@link Read} (hub to node, in a {@link PollReply}): a read {@code logctl} asked for; the node sends an
+ *       {@link Answer} ({@link Protocol#ANSWER_PATH}).
  * </ul>
  */
 public final class Messages {
@@ -306,8 +308,16 @@ public final class Messages {
         }
     }
 
-    /** The answer to a poll: a new snapshot, or nothing new by the end of the hold ({@code snapshot} null). */
-    public record PollReply(String fleet, String node, String session, String request, Snapshot snapshot) {
+    /**
+     * The answer to a poll: a new snapshot, or nothing new by the end of the hold ({@code snapshot} null), and any
+     * reads for the node to run (only to a node that declared {@link Protocol#CAPABILITY_READS}).
+     *
+     * <p>Reading it takes each read on its own: one this node can't take (a newer hub's argument type or time limit,
+     * C16) is in {@code unreadable}, for the node to refuse, and never fails the poll and its snapshot.
+     * {@code unreadable} is only ever read, never written.
+     */
+    public record PollReply(String fleet, String node, String session, String request, Snapshot snapshot,
+            List<Read> reads, List<Unreadable> unreadable) {
 
         public static final String TYPE = "poll-reply";
 
@@ -316,19 +326,165 @@ public final class Messages {
             requireId(node, "node");
             requireId(session, "session");
             requireId(request, "request");
+            reads = reads == null ? List.of() : List.copyOf(reads);
+            unreadable = unreadable == null ? List.of() : List.copyOf(unreadable);
+        }
+
+        public PollReply(String fleet, String node, String session, String request, Snapshot snapshot,
+                List<Read> reads) {
+            this(fleet, node, session, request, snapshot, reads, List.of());
+        }
+
+        public PollReply(String fleet, String node, String session, String request, Snapshot snapshot) {
+            this(fleet, node, session, request, snapshot, List.of(), List.of());
         }
 
         public Map<String, Object> toJson() {
             Map<String, Object> json = envelope(TYPE, fleet, node, session, request);
             json.put("snapshot", snapshot == null ? null : snapshot.toJson());
+            if (!reads.isEmpty()) {
+                List<Object> list = new ArrayList<>();
+                for (Read read : reads) {
+                    list.add(read.toJson());
+                }
+                json.put("reads", list);
+            }
             return json;
         }
 
         public static PollReply read(Map<String, Object> json) {
             expect(json, TYPE);
             Map<String, Object> snapshot = Json.objectOrNull(json, "snapshot");
+            List<Read> reads = new ArrayList<>();
+            List<Unreadable> unreadable = new ArrayList<>();
+            Object items = json.get("reads");
+            if (items instanceof List<?> list) {
+                for (Object item : list) {
+                    if (!(item instanceof Map<?, ?>)) {
+                        continue; // nothing to answer to
+                    }
+                    Map<String, Object> read = Json.asObject(item, "a read");
+                    try {
+                        reads.add(Read.read(read));
+                    } catch (JsonException e) {
+                        Object request = read.get("request");
+                        if (request instanceof String id && isId(id)) {
+                            unreadable.add(new Unreadable(id, e.getMessage()));
+                        }
+                    }
+                }
+            }
             return new PollReply(Json.string(json, "fleet"), Json.string(json, "node"), Json.string(json, "session"),
-                    Json.string(json, "request"), snapshot == null ? null : Snapshot.read(snapshot));
+                    Json.string(json, "request"), snapshot == null ? null : Snapshot.read(snapshot), reads,
+                    unreadable);
+        }
+    }
+
+    /** A read in a poll reply that this node can't take, and why: the node refuses it in its {@link Answer}. */
+    public record Unreadable(String request, String problem) {
+    }
+
+    /**
+     * A read {@code logctl} asked of one node: an agent operation and its arguments (strings, numbers, booleans or
+     * null). The operation isn't checked here, so a node can refuse one it doesn't know in its {@link Answer} rather
+     * than fail the whole poll; it runs only {@link Protocol#READ_OPERATIONS}.
+     *
+     * @param timeLeftMillis how long the hub waits for the answer, counted from receipt (Q4). A {@code signature}
+     *                       member is reserved (S2).
+     */
+    public record Read(String request, String operation, List<Object> args, long timeLeftMillis) {
+
+        public Read {
+            requireId(request, "request");
+            Protocol.text(operation, "the operation", 64);
+            args = args == null ? List.of() : java.util.Collections.unmodifiableList(new ArrayList<>(args));
+            if (args.size() > 16) {
+                throw new JsonException("a read has at most 16 arguments");
+            }
+            for (Object arg : args) {
+                if (!(arg == null || arg instanceof String || arg instanceof Long || arg instanceof Boolean)) {
+                    throw new JsonException("a read's arguments are strings, numbers, booleans or null");
+                }
+            }
+            if (timeLeftMillis <= 0 || timeLeftMillis > Protocol.MAX_READ_MILLIS) {
+                throw new JsonException("a read's timeLeftMillis must be from 1 to " + Protocol.MAX_READ_MILLIS);
+            }
+        }
+
+        public Map<String, Object> toJson() {
+            Map<String, Object> json = new LinkedHashMap<>();
+            json.put("request", request);
+            json.put("operation", operation);
+            json.put("args", new ArrayList<>(args));
+            json.put("timeLeftMillis", timeLeftMillis);
+            return json;
+        }
+
+        public static Read read(Map<String, Object> json) {
+            return new Read(Json.string(json, "request"), Json.string(json, "operation"),
+                    Json.listOrEmpty(json, "args"), Json.number(json, "timeLeftMillis"));
+        }
+    }
+
+    /**
+     * What a node's read gave: {@code result}, any JSON value, or, when {@code code} is set, why there is none.
+     *
+     * @param to      the {@link Read}'s request id
+     * @param code    {@link #REFUSED} (an operation this node doesn't run), {@link #INVALID} (the operation refused an
+     *                argument), {@link #DENIED} (the JVM's policy doesn't allow it; {@code message} names the
+     *                capability), {@link #FAILED} (the operation threw otherwise) or {@link #TOO_LARGE}; {@code null}
+     *                when it worked
+     * @param message for people, when {@code code} is set
+     */
+    public record Answer(String fleet, String node, String session, String request, String to, Object result,
+            String code, String message) {
+
+        public static final String TYPE = "answer";
+
+        public static final String REFUSED = "refused";
+        public static final String FAILED = "failed";
+        public static final String TOO_LARGE = "too-large";
+        public static final String INVALID = "invalid";
+        public static final String DENIED = "denied";
+
+        public Answer {
+            requireName(fleet);
+            requireId(node, "node");
+            requireId(session, "session");
+            requireId(request, "request");
+            requireId(to, "read");
+            if (code != null) {
+                Protocol.text(code, "the answer code", 64);
+                message = message == null || message.isEmpty() ? code : message;
+                message = Protocol.cut(message, Protocol.MAX_TEXT_CHARS);
+                result = null;
+            }
+        }
+
+        public static Answer of(String fleet, String node, String session, String request, String to,
+                Object result) {
+            return new Answer(fleet, node, session, request, to, result, null, null);
+        }
+
+        public static Answer refused(String fleet, String node, String session, String request, String to,
+                String code, String message) {
+            return new Answer(fleet, node, session, request, to, null, code, message);
+        }
+
+        public Map<String, Object> toJson() {
+            Map<String, Object> json = envelope(TYPE, fleet, node, session, request);
+            json.put("to", to);
+            json.put("result", result);
+            Setting.putIfPresent(json, "code", code);
+            Setting.putIfPresent(json, "message", code == null ? null : message);
+            return json;
+        }
+
+        public static Answer read(Map<String, Object> json) {
+            expect(json, TYPE);
+            return new Answer(Json.string(json, "fleet"), Json.string(json, "node"), Json.string(json, "session"),
+                    Json.string(json, "request"), Json.string(json, "to"), json.get("result"),
+                    Json.stringOr(json, "code", null), Json.stringOr(json, "message", null));
         }
     }
 
@@ -430,6 +586,15 @@ public final class Messages {
         String problem = Names.problem(name, "fleet");
         if (problem != null) {
             throw new JsonException(problem);
+        }
+    }
+
+    private static boolean isId(String id) {
+        try {
+            requireId(id, "read");
+            return true;
+        } catch (JsonException e) {
+            return false;
         }
     }
 

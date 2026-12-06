@@ -62,4 +62,26 @@ public interface HubControlMXBean {
      * @throws HubRefusedException {@code NOT_APPLICABLE} when there is no such fleet
      */
     HubResultsData results(String fleet, long revision);
+
+    /**
+     * The nodes connected to {@code fleet} now, by name then id (slice 4). Works in a fleet that is unavailable (#8):
+     * its nodes are still there to read.
+     *
+     * @throws HubRefusedException {@code NOT_APPLICABLE} when there is no such fleet; {@code UNAVAILABLE} when the hub
+     *                             isn't answering nodes
+     */
+    java.util.List<HubNodeData> nodes(String fleet);
+
+    /**
+     * Asks node {@code node} of {@code fleet} for a read and waits for its answer (slice 4).
+     *
+     * @param read one JSON object: {@code operation} (one of {@code Protocol.READ_OPERATIONS}), {@code args} and
+     *             {@code timeLeftMillis}
+     * @return the node's answer, one JSON object: {@code result}, or {@code code} and {@code message} when the node
+     *     didn't run it ({@code refused}, {@code failed}, {@code too-large})
+     * @throws HubRefusedException {@code NOT_APPLICABLE} when there is no such fleet or the read can't be read;
+     *                             {@code UNAVAILABLE} when the node isn't connected, is too old for reads, left or
+     *                             didn't answer in time, or the hub isn't answering nodes
+     */
+    String read(String fleet, String node, String read);
 }

@@ -60,7 +60,7 @@ On a terminal, `list`, `set`, `reset`, `add rule` and `alter rule` ask for anyth
 | [`attach`](#attach) | Load the agent into a JVM that is already running. |
 | [`target`](#target) | Run a command on every instance of a cluster. |
 | [`hub`](#hub) | Look after the LogAperture Hub on this host. |
-| [`fleet`](#fleet) | Change the settings of a fleet of managed nodes. |
+| [`fleet`](#fleet) | Change or read the settings of a fleet of managed nodes. |
 | [`env`](#env) | Print facts for a bug report. |
 | [`export vendor-defaults`](#export-vendor-defaults) | Write a vendor defaults file from the current settings. |
 
@@ -622,10 +622,11 @@ logctl hub serve --hub prod-hub
 
 ## fleet {#fleet}
 
-Change the settings of a fleet of managed nodes.
+Change or read the settings of a fleet of managed nodes.
 
 ```text
 logctl --fleet <name> <change> [--wait <duration>] [--hub <name>]
+logctl --fleet <name> <read> [--node <name or id>] [--hub <name>]
 logctl list fleets
 ```
 
@@ -633,11 +634,13 @@ Run on the hub's host, as the hub's account, like `logctl hub`. The hub saves th
 
 The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset loggers`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule <id>` and `reset rules`, with the options they take on one JVM. A logger is named exactly: no patterns. A tier is `for <duration>` or `sticky`, never `session`; without one it is `for 4h`. A reset leaves `sticky` settings unless `--include-sticky` is given.
 
+The reads: `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top` and `env`, with the options they take on one JVM. A read runs on every connected node, or the one `--node` names, and shows one section per node; `doctor` adds the `hub.*` checks of each node's link to the hub. With `--json` it gives one document: the fleet, and each node's own `--json` output under `instances`.
+
 Without `--fleet`, on a terminal, `logctl` lists the fleets and asks; otherwise it is exit 2. A name the hub doesn't know is exit 2, naming fleets with similar names. `list fleets` warns about fleets whose names look alike: a node with a mistyped fleet in its `--hub` address makes a fleet of its own.
 
 The hub and every node audit the change with a request id and the operator: `SUDO_USER` when run through `sudo`, otherwise your account. Put a name in `--reason` where that is a shared account, as in `kubectl exec`.
 
-Exit codes: 0 when every connected node applied the change, 8 when some didn't (the change is still saved), 9 when the hub is in maintenance or the fleet is unavailable (nothing changed), 10 when the hub may have saved it but couldn't confirm it.
+Exit codes: 0 when every connected node applied the change, 8 when some didn't (the change is still saved), 9 when the hub is in maintenance or the fleet is unavailable (nothing changed), 10 when the hub may have saved it but couldn't confirm it. A read is 0 when it worked on every node; when every node failed with the same exit code, that code; otherwise 8 (a node that didn't answer has no code of its own). It is 3 when no node is connected.
 
 **Options**
 
@@ -646,6 +649,9 @@ Exit codes: 0 when every connected node applied the change, 8 when some didn't (
 
 `--wait <duration>`
 :   How long to wait for the nodes. Default `10s`.
+
+`--node <name or id>`
+:   Read one node: its name, or its id when two share a name. Not for a change, which is for the whole fleet.
 
 `--hub <name>`
 :   The hub to use, when several run on this host.

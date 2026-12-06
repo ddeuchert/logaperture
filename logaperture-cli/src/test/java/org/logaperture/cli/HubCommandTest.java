@@ -41,6 +41,16 @@ class HubCommandTest {
 
     /** A hub that records calls and answers from fields a test sets. */
     private static final class FakeHub implements HubControlMXBean {
+        @Override
+        public List<org.logaperture.hub.control.HubNodeData> nodes(String fleet) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String read(String fleet, String node, String read) {
+            throw new UnsupportedOperationException();
+        }
+
         final List<String> calls = new ArrayList<>();
         String state = HubStatusData.MAINTENANCE;
         RuntimeException setupFailure;

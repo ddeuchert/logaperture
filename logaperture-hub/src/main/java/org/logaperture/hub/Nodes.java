@@ -15,15 +15,18 @@
  */
 package org.logaperture.hub;
 
+import org.logaperture.hub.control.HubNodeData;
 import org.logaperture.hub.control.HubNodeResultData;
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.JsonException;
 import org.logaperture.hub.protocol.Messages;
+import org.logaperture.hub.protocol.Messages.Answer;
 import org.logaperture.hub.protocol.Messages.Join;
 import org.logaperture.hub.protocol.Messages.Joined;
 import org.logaperture.hub.protocol.Messages.Leave;
 import org.logaperture.hub.protocol.Messages.Poll;
 import org.logaperture.hub.protocol.Messages.PollReply;
+import org.logaperture.hub.protocol.Messages.Read;
 import org.logaperture.hub.protocol.Messages.Refusal;
 import org.logaperture.hub.protocol.Messages.Snapshot;
 import org.logaperture.hub.protocol.Messages.Status;
@@ -39,6 +42,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.LongSupplier;
 
 /**
@@ -48,6 +52,9 @@ import java.util.function.LongSupplier;
  * answers those that are due and drops nodes that stopped polling. Replies are written only after this class's lock
  * is released, and fleets are created on disk before it is taken, so neither a slow client nor slow storage holds up
  * another node.
+ *
+ * <p>A read (slice 4) is queued on the node's session and goes out with its next poll reply, at once when a poll is
+ * held; the node's {@link Answer} completes it. A read whose node disconnects fails then.
  */
 final class Nodes {
 
@@ -140,6 +147,8 @@ final class Nodes {
         long sentRevision = -1;
         Status status = Status.none();
         Waiting waiting;
+        final List<Queued> queued = new ArrayList<>();
+        final Map<String, CompletableFuture<Answer>> asked = new HashMap<>();
 
         Session(String id, byte[] secret, String fleetKey, String fleetName, Join join, String peer, byte[] token,
                 long now) {
@@ -160,6 +169,17 @@ final class Nodes {
 
     private record Waiting(Responder out, String request, long until) {
     }
+
+    /** A read waiting for the node's next poll, and when the hub stops waiting for its answer. */
+    private record Queued(Read read, long deadline) {
+    }
+
+    /** A read on its way to a node: its request id, and its answer once it comes. */
+    record Asked(String id, CompletableFuture<Answer> answer) {
+    }
+
+    /** At most this many reads wait for one node at once. */
+    static final int MAX_READS_PER_NODE = 64;
 
     /** A reply to send once the lock is released. */
     private record Pending(Responder out, Reply reply) {
@@ -315,11 +335,15 @@ final class Nodes {
                 session.lastSeen = nanoTime.getAsLong();
                 session.status = poll.status();
                 if (session.waiting != null) {
-                    pending.add(new Pending(session.waiting.out, idle(session, session.waiting.request)));
+                    // the node gave up on that poll and may not read its reply, so it carries no reads
+                    pending.add(new Pending(session.waiting.out, new Reply(200, new PollReply(session.join.fleet(),
+                            session.join.node(), session.id, session.waiting.request, null).toJson(), null)));
                     session.waiting = null;
                 }
                 if (fleet != null && fleet.available() && session.sentRevision != fleet.revision()) {
                     now = snapshotReply(session, fleet, request);
+                } else if (!session.queued.isEmpty()) {
+                    now = idle(session, request);
                 } else {
                     session.waiting = new Waiting(out, request,
                             nanoTime.getAsLong() + config.nodes().pollHold().toNanos());
@@ -372,7 +396,108 @@ final class Nodes {
         out.send(reply);
     }
 
+    // ---- answer
+
+    /** A node's answer to a read. A late one, for a read that has given up, is thanked and dropped. */
+    void answer(String peer, String token, String secret, Map<String, Object> body, Responder out) {
+        String request = request(body);
+        Answer answer;
+        try {
+            answer = Answer.read(body);
+        } catch (JsonException e) {
+            refuse(out, peer, 400, Refusal.BAD_MESSAGE, "The answer can't be read: " + e.getMessage(), request);
+            return;
+        }
+        if (tokens.accept(token) == null) {
+            refuse(out, peer, 401, Refusal.BAD_TOKEN, "The join token isn't one hub " + hubName + " accepts.",
+                    request);
+            return;
+        }
+        Reply reply;
+        CompletableFuture<Answer> waiting = null;
+        synchronized (this) {
+            Session session = sessions.get(answer.session());
+            Reply refusal = checkSession(session, secret, answer.fleet(), answer.node(), request);
+            if (refusal != null) {
+                reply = refusal;
+            } else {
+                session.lastSeen = nanoTime.getAsLong();
+                waiting = session.asked.remove(answer.to());
+                Map<String, Object> thanks = new LinkedHashMap<>();
+                thanks.put("protocol", (long) Protocol.VERSION);
+                thanks.put("type", "answered");
+                thanks.put("request", request);
+                reply = new Reply(200, thanks, null);
+            }
+        }
+        if (waiting != null) {
+            waiting.complete(answer);
+        }
+        out.send(reply);
+    }
+
     // ---- the hub's side
+
+    /** The nodes connected to the fleet with this key, by name then id (slice 4's reads). */
+    synchronized List<HubNodeData> nodes(String fleetKey) {
+        List<HubNodeData> nodes = new ArrayList<>();
+        for (Session session : sessions.values()) {
+            if (session.fleetKey.equals(fleetKey)) {
+                nodes.add(new HubNodeData(session.join.instance(), session.join.node(), session.join.agentVersion(),
+                        session.join.capabilities().contains(Protocol.CAPABILITY_READS)));
+            }
+        }
+        nodes.sort(java.util.Comparator.comparing(HubNodeData::getNode).thenComparing(HubNodeData::getId));
+        return nodes;
+    }
+
+    /**
+     * Asks node {@code nodeId} of the fleet for a read: sent at once if the node has a poll held, else with its next
+     * poll reply. The caller waits for the answer, then calls {@link #forget} if it gave up.
+     *
+     * @throws Refused when the node isn't connected to that fleet, is too old for reads, or has too many waiting
+     */
+    Asked ask(String fleetKey, String nodeId, String operation, List<Object> args, long timeLeftMillis)
+            throws Refused {
+        Pending pending = null;
+        Asked asked;
+        synchronized (this) {
+            Session session = byNode.get(nodeId);
+            if (session == null || !session.fleetKey.equals(fleetKey)) {
+                throw new Refused(404, Refusal.SESSION_ENDED, "Node " + nodeId + " isn't connected to this fleet.");
+            }
+            if (!session.join.capabilities().contains(Protocol.CAPABILITY_READS)) {
+                throw new Refused(409, Refusal.PROTOCOL, "Node " + session.join.instance() + " runs LogAperture "
+                        + session.join.agentVersion() + ", which doesn't answer reads through the hub.");
+            }
+            if (session.asked.size() >= MAX_READS_PER_NODE) {
+                throw new Refused(429, Refusal.LIMIT, "Node " + session.join.instance() + " has "
+                        + MAX_READS_PER_NODE + " reads waiting already.");
+            }
+            Read read = new Read(newId(), operation, args, timeLeftMillis);
+            asked = new Asked(read.request(), new CompletableFuture<>());
+            session.asked.put(read.request(), asked.answer());
+            session.queued.add(new Queued(read, nanoTime.getAsLong()
+                    + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeLeftMillis)));
+            if (session.waiting != null) {
+                pending = new Pending(session.waiting.out, idle(session, session.waiting.request));
+                session.waiting = null;
+            }
+        }
+        if (pending != null) {
+            send(List.of(pending));
+        }
+        return asked;
+    }
+
+    /** Forgets a read that gave up waiting, so a late answer finds nothing and the node isn't sent it. */
+    synchronized void forget(String nodeId, String readId) {
+        Session session = byNode.get(nodeId);
+        if (session != null) {
+            session.asked.remove(readId);
+            session.queued.removeIf(queued -> queued.read().request().equals(readId));
+        }
+    }
 
     /** Sends the fleet's new snapshot to every node of it that is waiting (slice 3's changes call this). */
     void fleetChanged(String fleetKey) {
@@ -534,8 +659,29 @@ final class Nodes {
 
     private Reply snapshotReply(Session session, FleetView fleet, String request) {
         Snapshot snapshot = nextSnapshot(session, fleet);
-        return new Reply(200, new PollReply(session.join.fleet(), session.join.node(), session.id, request, snapshot)
-                .toJson(), null);
+        return new Reply(200, new PollReply(session.join.fleet(), session.join.node(), session.id, request, snapshot,
+                takeReads(session)).toJson(), null);
+    }
+
+    /**
+     * The reads queued for the node, which this reply carries, each with the time the hub still waits for it (Q4).
+     * One the hub has stopped waiting for is dropped.
+     */
+    private List<Read> takeReads(Session session) {
+        long now = nanoTime.getAsLong();
+        List<Read> reads = new ArrayList<>();
+        for (Queued queued : session.queued) {
+            long left = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(queued.deadline() - now);
+            Read read = queued.read();
+            if (left <= 0) {
+                session.asked.remove(read.request());
+            } else {
+                reads.add(new Read(read.request(), read.operation(), read.args(), Math.min(left,
+                        read.timeLeftMillis())));
+            }
+        }
+        session.queued.clear();
+        return reads;
     }
 
     private Snapshot nextSnapshot(Session session, FleetView fleet) {
@@ -555,8 +701,8 @@ final class Nodes {
     }
 
     private Reply idle(Session session, String request) {
-        return new Reply(200, new PollReply(session.join.fleet(), session.join.node(), session.id, request, null)
-                .toJson(), null);
+        return new Reply(200, new PollReply(session.join.fleet(), session.join.node(), session.id, request, null,
+                takeReads(session)).toJson(), null);
     }
 
     private void end(Session session, List<Pending> pending, int status, String code, String why) {
@@ -568,6 +714,13 @@ final class Nodes {
     }
 
     private void remove(Session session) {
+        for (CompletableFuture<Answer> waiting : session.asked.values()) {
+            // nobody waits on these with dependent actions, so completing them under the lock runs nothing else
+            waiting.completeExceptionally(new Refused(410, Refusal.SESSION_ENDED, "Node " + session.join.instance()
+                    + " disconnected before it answered."));
+        }
+        session.asked.clear();
+        session.queued.clear();
         sessions.remove(session.id);
         byNode.remove(session.join.node(), session);
         long now = nanoTime.getAsLong();
