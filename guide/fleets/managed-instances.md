@@ -71,7 +71,7 @@ Picked up JAVA_TOOL_OPTIONS: -javaagent:/opt/logaperture/lib/logaperture-agent.j
 
 A tool that never starts logging, such as `jcmd`, `java -version` or `logctl`, doesn't join the fleet.
 Another Java program that does log joins as a second instance with the same name, until it exits.
-Reads then label each instance with its id, and `--node` asks which one you mean:
+Reads, and a change's results, then label each instance with its id, and `--node` asks which one you mean:
 
 ```
 Several nodes of fleet orders are named pod-a. Give one's id with --node: 31871b59ec0e2f5a64d9733d3f5f6ec7, 8232df6cd6f6b4421e75e67d43f7c539.
