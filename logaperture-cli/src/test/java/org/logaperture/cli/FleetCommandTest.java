@@ -344,6 +344,22 @@ class FleetCommandTest {
     }
 
     @Test
+    void aSharedNameIsShownWithItsId() {
+        // #463: on App Service the name is the worker's id, so a restarted instance and its replacement share it.
+        hub.results.add(List.of(new HubNodeResultData("ecc65c11", "81fbf60e", HubNodeResultData.APPLIED, "", true, 42),
+                new HubNodeResultData("ecc65c11", "0a2db12d", HubNodeResultData.OUT_OF_DATE, "disconnected 6s ago",
+                        false, 41),
+                node("keyword-2kq4z", HubNodeResultData.APPLIED, "", true)));
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "set", "logger", "com.acme", "DEBUG"));
+        assertTrue(out().contains("""
+                NODE                 STATE        DETAIL
+                ecc65c11 (81fbf60e)  applied
+                ecc65c11 (0a2db12d)  out of date  disconnected 6s ago
+                keyword-2kq4z        applied
+                """), "a shared name gets its id, a unique one doesn't: " + out());
+    }
+
+    @Test
     void itWaitsForTheConnectedNodes() {
         hub.results.add(List.of(node("a", HubNodeResultData.OUT_OF_DATE, "on revision 41", true)));
         hub.results.add(List.of(node("a", HubNodeResultData.APPLIED, "", true)));

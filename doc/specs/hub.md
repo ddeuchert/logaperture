@@ -148,6 +148,9 @@ leaves when it exits. Decided 2026-12-06 (David), from a local run: no code chan
    whose logging is managed, and the tools that prompted the question don't join.
 2. *Name duplicates apart (`<pod>#2`)?* No. `status` and other reads already label each node with its
    id when names repeat, and `--node <name>` refuses a repeated name and lists the ids to give instead.
+   A change's results do the same (#463). On App Service, the name is the worker's, so a restarted
+   instance shares it with its replacement. It stays in a change's results, labelled with its id, until
+   the hub forgets it, an hour after it left (slice 7, part 1).
 3. *Is `logctl` affected?* No: it never starts logging, so it loads the agent and doesn't join.
 
 The guide says to put the agent on the application's own command (on App Service, its startup command
@@ -218,6 +221,9 @@ logctl --fleet KeywordService doctor --node orders-7d9f-x2lqp
   keyword-5f8c9-zz91a       out of date  disconnected 4m ago
   3 of 4 connected nodes applied it. 1 node disconnected.
   ```
+
+  A name that two rows share, counting disconnected rows, is followed by the node id in brackets
+  (#463). This makes a restarted instance distinguishable from its replacement.
 
 - **Reads** run on every connected node, or `--node`, and print one section per node, like `--target`
   (#429 E2, the shared result shape of E13).
@@ -808,8 +814,8 @@ Nothing here changes an agreed decision.
     `logctl hub compare` and `hub restore` of a backup taken since, and `serve`, the node stayed
     without `DEBUG`.
 - **Found** (both 1.1.0):
-  - **#463:** a change's report shows only names, so two nodes with the same name can't be told apart.
-    The reads add the id.
+  - **#463:** a change's report showed only names, so two nodes with the same name couldn't be told
+    apart. The reads add the id. Fixed: a change's report now adds it too.
   - **#464:** a node that App Service restarts or redeploys sends no goodbye. App Service starts the new
     container first, then stops the old one with a 5 s grace period, which it used up before being
     killed. The hub dropped the old node 90 s later, as designed. This happened with both the agent

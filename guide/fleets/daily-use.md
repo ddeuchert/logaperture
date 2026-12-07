@@ -42,6 +42,9 @@ The hub saves the change as the fleet's next **revision**, then sends it to ever
 - `out of date`: the instance didn't confirm in time, or is disconnected. It takes the change when it
   next connects.
 
+When two rows share a name, each shows its instance's id after the name, so they can be told apart. A
+restarted instance can show as disconnected next to its replacement for up to an hour after it left.
+
 A `sticky` setting stays until it is reset, also in instances that start later:
 
 ```

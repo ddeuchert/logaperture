@@ -34,6 +34,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -799,6 +800,13 @@ final class FleetCommand {
         int applied = 0;
         int disconnected = 0;
         List<List<String>> rows = new ArrayList<>();
+        // A name shared by two rows (a restarted instance next to its replacement, say) is shown with its id,
+        // so the rows can be told apart (#463). Unlike the reads (FleetReads), which count connected nodes
+        // only, this counts every row shown, disconnected ones included: that is the case it is for.
+        Map<String, Integer> names = new HashMap<>();
+        for (HubNodeResultData node : results.getNodes()) {
+            names.merge(node.getNode(), 1, Integer::sum);
+        }
         for (HubNodeResultData node : results.getNodes()) {
             if (node.isConnected()) {
                 connected++;
@@ -808,7 +816,9 @@ final class FleetCommand {
             } else {
                 disconnected++;
             }
-            rows.add(List.of(node.getNode(), node.getState().replace('-', ' '), node.getDetail()));
+            String label = names.get(node.getNode()) > 1 ? node.getNode() + " (" + node.getId() + ")"
+                    : node.getNode();
+            rows.add(List.of(label, node.getState().replace('-', ' '), node.getDetail()));
         }
         if (!rows.isEmpty()) {
             sb.append(Format.table(List.of("NODE", "STATE", "DETAIL"), rows).stripTrailing()).append('\n');
