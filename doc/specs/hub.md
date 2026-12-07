@@ -173,7 +173,10 @@ or `JAVA_OPTS`, which the JVM itself doesn't read), never in `JAVA_TOOL_OPTIONS`
   connection and reconnects with backoff and jitter (250 ms doubling to 30 s; a refused token or key
   waits longer but never stops, Q6).
 - **Goodbye:** on a clean stop the node sends a goodbye with a 500 ms limit, so a planned stop and a
-  lost node look different (Q8, C9).
+  lost node look different (Q8, C9). A JVM that never gets a stop signal can't say it. App Service's
+  built-in Java stack is one case: it runs the application under its own `/bin/init_container.sh` as
+  PID 1, which passes no signal on, so its instances are dropped after about 90 s instead (#464,
+  slice 7 part 1).
 - **Status:** after each snapshot, the node reports the snapshot's session sequence, its revision, and
   per setting `applied`, `failed` (with a code), `waiting` or `unsupported`, plus its effective levels
   for the named loggers (Q8's effective vs offered). A failed setting is retried at the agent's next
@@ -819,7 +822,15 @@ Nothing here changes an agreed decision.
   - **#464:** a node that App Service restarts or redeploys sends no goodbye. App Service starts the new
     container first, then stops the old one with a 5 s grace period, which it used up before being
     killed. The hub dropped the old node 90 s later, as designed. This happened with both the agent
-    and the extension. The likeliest cause is that the SIGTERM doesn't reach the JVM.
+    and the extension.
+    - **The cause, confirmed on a B1 app on 2026-12-07:** PID 1 in the container is App Service's
+      `/bin/bash /bin/init_container.sh`, with the JVM as its child (the startup script `exec`s Java).
+      App Service signals PID 1 only, and bash as PID 1 neither passes the signal on nor acts on it.
+      A shutdown hook added to the test app never ran in the stopped JVM, for the agent and the
+      extension alike.
+    - **No product change:** neither the node nor its startup script can receive the signal. The
+      guide says what to expect. A custom container whose image runs Java as PID 1 is expected to
+      get the goodbye, but that wasn't tested.
 - The first run of the VM tests failed after the full-disk test, because of two bugs in the test kit,
   not the hub. The kit left its second hub running, so `logctl` asked which hub was meant. Once those
   were fixed, the rerun passed everything.
