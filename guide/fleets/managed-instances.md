@@ -91,6 +91,11 @@ Change a fleet's logging on its hub's host with logctl --fleet.
 
 - **It keeps no state file.** A restarted instance starts at its configured levels, then takes the
   fleet's settings, `sticky` ones included, as soon as it connects.
+- **It says goodbye when it stops**, so the hub knows at once that it has gone. That needs the JVM to
+  get the stop signal. On App Service's built-in Java stack it doesn't: App Service runs the application
+  under its own start script, which passes no signal on. There, a restarted or redeployed instance is
+  dropped about 90 s after it stops. Until the hub forgets it, an hour after it left, a change's results
+  list it as disconnected, next to its replacement, with its id.
 - **It connects out; it never listens.** If the hub can't be reached, it keeps the settings it has
   until they expire, retries, and says so once on standard error. The application never waits for
   the hub.
