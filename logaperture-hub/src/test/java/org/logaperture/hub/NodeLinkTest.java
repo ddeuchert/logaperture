@@ -192,6 +192,26 @@ class NodeLinkTest {
         assertEquals(1, hub.status().getFleets().size(), "the fleet was created by the join");
     }
 
+    /**
+     * C9: a stop says goodbye wherever it lands in a held poll, and reports nothing more. Issue #461 was a race here:
+     * the stop's cancel could fail the poll on the link thread as an ordinary error, which cleared the session before
+     * the stop read it. That window, seen once in CI on JDK 17, is too narrow to hit from a test (400 stops didn't),
+     * so this guards the promise rather than reproducing the race.
+     */
+    @Test
+    void aStopDuringAHeldPollAlwaysSaysGoodbye() throws Exception {
+        for (int i = 0; i < 40; i++) {
+            List<String> reports = new CopyOnWriteArrayList<>();
+            HubLink link = link("Orders", List.of(pin()), new RecordingEngine(), reports);
+            await(() -> hub.nodes().connected("orders") == 1 && !reports.isEmpty(), reports);
+            Thread.sleep(i % 8 * 15);
+            link.stop();
+            links.remove(link);
+            assertEquals(0, hub.nodes().connected("orders"), "stop " + i + ": the goodbye ends the session (C9)");
+            assertEquals(1, reports.size(), "stop " + i + ": a stop reports nothing more: " + reports);
+        }
+    }
+
     @Test
     void aWrongPinIsRefusedBeforeTheTokenIsSent() throws Exception {
         List<String> reports = new CopyOnWriteArrayList<>();

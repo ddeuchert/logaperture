@@ -168,13 +168,15 @@ public final class HubLink {
         // C9: one 500 ms limit for the whole stop, goodbye included, so a stop never waits on the network for longer.
         long deadline = System.nanoTime() + GOODBYE_LIMIT.toNanos();
         stopped = true;
+        // Read before the cancel below: the cancelled poll can fail on the link thread as an ordinary error, and the
+        // goodbye must not depend on which side gets there first (#461). run() also keeps the session once stopped.
+        String open = session;
+        String token = lastToken;
         thread.interrupt();
         CompletableFuture<?> waiting = inFlight;
         if (waiting != null) {
             waiting.cancel(true);
         }
-        String open = session;
-        String token = lastToken;
         if (open != null && token != null) {
             Leave leave = new Leave(settings.fleet(), nodeId, open, newId());
             try {
@@ -240,20 +242,26 @@ public final class HubLink {
                 backoff = FIRST_BACKOFF; // the session ended after it was established: join again soon
                 wait = FIRST_BACKOFF;
             } catch (Retry e) {
+                if (stopped) {
+                    return; // the stop's own cancel failed the request: nothing to report, and stop() says goodbye
+                }
                 state("not connected to hub " + settings.address() + ": " + e.getMessage());
                 wait = e.wait != null ? e.wait : backoff;
                 backoff = backoff.multipliedBy(2).compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : backoff.multipliedBy(2);
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException e) {
+                if (stopped) {
+                    return;
+                }
                 state("not connected to hub " + settings.address() + ": " + e);
                 wait = backoff;
                 backoff = MAX_BACKOFF;
             }
-            session = null;
             if (stopped) {
-                return;
+                return; // keep the session: stop() may not have read it yet (#461)
             }
+            session = null;
             try {
                 sleepWithRetries(jitter(wait));
             } catch (InterruptedException e) {
