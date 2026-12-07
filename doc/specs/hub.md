@@ -765,6 +765,63 @@ decision.
   registry name written for AKS; the Linux page gains what a service manager should do and the unit; the
   Download page lists `examples/hub/`.
 
+### Slice 7, part 1: on an App Service Environment (2026-12-07)
+
+Run with the release zip built from `5e859301`, in West US 3: an ASE v3 with one Linux `I1v2` worker
+carrying two Quarkus apps, and the hub on a Linux VM (`D2s_v4`) in the same virtual network, set up as
+the guide's Linux page says. Its storage was a separate 4 GB Azure disk at
+`/var/lib/logaperture-hub/disk`, the release's `systemd` unit was used unchanged, the port was 8443, and
+the apps got two pins (the hub's key and a spare) and a join-token file. `KeywordService` ran the agent
+on the application's own command, and `SMTPService` the extension. Each instance's name was App Service's
+`WEBSITE_INSTANCE_ID`, which names the worker, so both apps showed under the same name, in different
+fleets. The storage-check timings were test values: every 1 s, a 5 s limit, a recheck every 2 s.
+Nothing here changes an agreed decision.
+
+- **A1, A2.** Both apps reached the hub over HTTPS and saw the hub's own key, so nothing in the ASE's
+  network ends TLS. Both joined their fleets; a sticky `DEBUG` on `KeywordService` reached only that
+  fleet, and a reset with `--include-sticky` removed it.
+- **A3.** 35 minutes with Always On on and 35 with it off, with no requests to the apps: no node
+  disconnected either way. A held long poll keeps an idle app's node connected on an ASE.
+- **A8.** On the Azure disk, a save (write, `fsync`, rename, folder `fsync`) 300 times: median 12.4 ms,
+  99th percentile 26.7 ms. An in-place write every 200 ms for a minute: slowest 12.3 ms. Slowest single
+  write: 31.7 ms, in line with the 2026-12-02 rehearsal behind C10. On a full 64 MB ext4 image (a
+  second hub, with a node joined to it), the hub kept serving and an in-place overwrite worked. A new
+  file failed, so a change exited 9 with "couldn't be saved … No space left on device", and the hub
+  kept serving. The same change worked once space was freed.
+- **Q7.5, a frozen disk** (`fsfreeze`, 30 s). The hub stopped answering nodes 5.4 s after the freeze,
+  against a 5 s limit. With the storage still hung, it exited 3 at 30 s and `systemd` restarted it, as
+  the unit intends. It served again 7.1 s after the thaw, with no command. The node kept `DEBUG`
+  throughout, joined again, and a reset worked afterwards.
+- **Q7.10, a detached disk.** The Azure disk was detached while mounted, without unmounting, as a lost
+  disk would be. The hub stopped answering nodes (`storage-failed`), exited 3 and was restarted. The
+  node kept `DEBUG` through the outage. Once the disk was attached and mounted again, the hub served
+  again by itself 0.7 s later, and the nodes joined again with `DEBUG` kept.
+- **A12, on the VM.**
+  - **Missing fleet list:** the hub stayed up in maintenance without restarts, with `/live` 200 and
+    `/ready` 503. `logctl hub status` showed `list-missing`. After `rebuild-list`, it waited for
+    `serve`.
+  - **Empty storage folder:** it showed `not-set-up` and didn't set up storage by itself. It served
+    0.3 s after the right files came back.
+  - **`--maintenance`:** it showed `requested` and waited for `serve`.
+  - **Snapshot:** a disk made from an older snapshot, taken while `KeywordService` had `DEBUG`, was
+    started with `--maintenance`. The node didn't follow the old `DEBUG` before `serve`. After
+    `logctl hub compare` and `hub restore` of a backup taken since, and `serve`, the node stayed
+    without `DEBUG`.
+- **Found** (both 1.1.0):
+  - **#463:** a change's report shows only names, so two nodes with the same name can't be told apart.
+    The reads add the id.
+  - **#464:** a node that App Service restarts or redeploys sends no goodbye. App Service starts the new
+    container first, then stops the old one with a 5 s grace period, which it used up before being
+    killed. The hub dropped the old node 90 s later, as designed. This happened with both the agent
+    and the extension. The likeliest cause is that the SIGTERM doesn't reach the JVM.
+- The first run of the VM tests failed after the full-disk test, because of two bugs in the test kit,
+  not the hub. The kit left its second hub running, so `logctl` asked which hub was meant. Once those
+  were fixed, the rerun passed everything.
+- **Still to do for slice 7:**
+  - On AKS: A1–A3 from a pod, A4–A7, A11, and A12 with the AKS manifests.
+  - The guide's examples captured on Azure.
+  - The ASE was deleted after this run.
+
 ## Testing
 
 - **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);
@@ -785,7 +842,8 @@ decision.
 - **On Azure, before 1.1.0 ships** (from the spike; tracked with #444): A1–A3 and questions 1–3 from an
   App Service Environment and from AKS (outbound HTTPS, the hub's own key seen through the network, 30
   minutes of polling with quiet periods and Always On both ways); A4–A7 and A11–A12 on AKS; A8 is done
-  on the VM (2026-12-02); A9 and A10 by review.
+  on the VM (2026-12-02); A9 and A10 by review. Done from the ASE, with A8, Q7.5, Q7.10 and A12 on the
+  hub's VM: "Slice 7, part 1" above (2026-12-07). AKS is still to do.
 
 ## Not settled by this spec
 
