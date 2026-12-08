@@ -13,6 +13,8 @@ Depends on: [#259](https://github.com/ddeuchert/logaperture/issues/259) (per-ins
 shared `/home`), which ships first or with this feature (E11). Merged 2026-12-04 (PR #443) for 1.1.0.
 Builds on: [`instance-identity.md`](instance-identity.md) (#260, the name each row shows),
 [`cli-transport.md`](cli-transport.md) (discovery, output and exit codes).
+Needs, on App Service's built-in Java stack: [`attach-on-shared-storage.md`](attach-on-shared-storage.md)
+(#468), since the application runs from the `/home` share, where a plain attach fails.
 Related: the State Configuration Service spike
 ([`doc/spikes/state-configuration-service.md`](../spikes/state-configuration-service.md), #428).
 

@@ -69,6 +69,7 @@ final class HubDiscovery {
     private static Found probe(long pid) {
         VirtualMachine vm = null;
         try {
+            SharedStorageAttach.beforeAttach(pid);
             vm = VirtualMachine.attach(Long.toString(pid));
             Properties properties = vm.getSystemProperties();
             String version = properties.getProperty(HubControl.VERSION_PROPERTY);

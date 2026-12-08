@@ -29,6 +29,15 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   naming it. The file is left as it was: re-apply any `sticky` changes, then delete it. Nothing changes off App Service (issue #259;
   `doc/specs/instance-keyed-state.md`).
 
+### Fixed
+
+- **`logctl` reaches the application on Azure App Service's built-in Java stack.** That stack runs the
+  application from `/home/site/wwwroot`, on a network share where the JVM ignores the attach request that
+  `logctl` and `jcmd` use. So `logctl` in the SSH console, `--target appservice:` and `logctl attach` all
+  reported "could not be inspected". On such a share, `logctl` now starts the JVM's attach listener itself,
+  once per JVM, with no change to the application. When it can't, it says to start the application with
+  `-XX:+StartAttachListener` (issue #468; `doc/specs/attach-on-shared-storage.md`).
+
 ## [1.1.0-alpha.1] — 2026-11-30
 
 The first build of 1.1.0 to try. It adds Log4j 2 (2.20 and later: a plain JVM, a Spring Boot fat jar,

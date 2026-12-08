@@ -98,6 +98,9 @@ container, run `logctl` inside the container, or pass `--agent-jar` with a path 
   by default, which would need `-XX:+EnableDynamicAgentLoading` when the JVM starts.
 - **Same machine, same user.** As for every `logctl` command. On Windows, an Administrator prompt can also
   reach a service running as another account; see [Use logctl with a Windows service](windows-service.md).
+- **On Azure App Service**, from the SSH console: the built-in Java stack runs the application from a
+  network share, where the JVM ignores the usual attach request. `logctl` works around it. If it still
+  can't attach, it says so: start the application with `-XX:+StartAttachListener`.
 - **Logging that happened before the attach** is not seen. A `sticky` change from an earlier run is
   applied once LogAperture starts.
 - **Tested on Linux and Windows.** On Windows, `attach` was checked from an elevated prompt against a

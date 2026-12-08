@@ -33,6 +33,9 @@ What it needs:
 
 - **Linux App Service**, with SSH: the built-in Java stack has it; a custom container needs
   [Microsoft's SSH setup](https://learn.microsoft.com/azure/app-service/configure-custom-container#enable-ssh).
+  The built-in Java stack runs the application from `/home/site/wwwroot`, on a network share where the JVM
+  ignores the usual attach request. `logctl` handles that itself, the first time it reaches each JVM. If
+  `logctl` still can't attach, start the application with `-XX:+StartAttachListener`.
 - **`az`, signed in**, with rights to the app.
 - **OpenSSH 8.4 or later** on the machine you run `logctl` on. `logctl` gives `ssh` App Service's fixed
   SSH password through `SSH_ASKPASS`, never on a command line, and that needs 8.4; with an older one,
