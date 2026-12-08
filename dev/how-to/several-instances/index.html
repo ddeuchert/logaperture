@@ -2572,7 +2572,10 @@ instance's SSH server with <code>az webapp create-remote-connection</code>, runs
 <p>What it needs:</p>
 <ul>
 <li><strong>Linux App Service</strong>, with SSH: the built-in Java stack has it; a custom container needs
-  <a href="https://learn.microsoft.com/azure/app-service/configure-custom-container#enable-ssh">Microsoft's SSH setup</a>.</li>
+  <a href="https://learn.microsoft.com/azure/app-service/configure-custom-container#enable-ssh">Microsoft's SSH setup</a>.
+  The built-in Java stack runs the application from <code>/home/site/wwwroot</code>, on a network share where the JVM
+  ignores the usual attach request. <code>logctl</code> handles that itself, the first time it reaches each JVM. If
+  <code>logctl</code> still can't attach, start the application with <code>-XX:+StartAttachListener</code>.</li>
 <li><strong><code>az</code>, signed in</strong>, with rights to the app.</li>
 <li><strong>OpenSSH 8.4 or later</strong> on the machine you run <code>logctl</code> on. <code>logctl</code> gives <code>ssh</code> App Service's fixed
   SSH password through <code>SSH_ASKPASS</code>, never on a command line, and that needs 8.4; with an older one,
