@@ -2,9 +2,9 @@
 
 Status: **signed off 2026-12-02, decisions K1 to K7 all agreed.** Implemented. Facts F1 to F4 were
 meant to be checked on Azure first, but Azure was refusing to create the test's App Service plan
-("throttled"), so they are **deferred** to [#444](https://github.com/ddeuchert/logaperture/issues/444),
-which must be done before 1.1.0 ships. The change merged without them (decided 2026-12-04). If F3
-reopens K1, the fix lands before the release.
+("throttled"), so they were deferred to [#444](https://github.com/ddeuchert/logaperture/issues/444), and
+the change merged without them (decided 2026-12-04). **Checked on 2026-12-07** (see "Facts checked on
+Azure"): K1 stands, and the guide now says to set `logaperture.home` on App Service.
 Issue: [#259](https://github.com/ddeuchert/logaperture/issues/259). Release `1.1.0` (moved from 1.2.0 on
 2026-12-02: it lands on `develop`, the 1.1.0 line).
 
@@ -97,8 +97,9 @@ person browsing the shared `instances/` directory can tell the files apart:
 /home/.logaperture/instances/b81e44f2c0a9d317-wwwroot-8b21f03c.state.yaml
 ```
 
-(The `/home/.logaperture` location assumes the JVM's `user.home` is `/home` on App Service, which F1
-checks. Wherever it is, the rule is the same.)
+(The `/home/.logaperture` location is `logaperture.home` set to `/home/.logaperture`. F1 found that
+`user.home` is `/root` on the built-in Java stack, which isn't kept, so the guide says to set it.
+Wherever it is, the rule is the same.)
 
 The instance name applies whatever `logaperture.home` is. Off `/home` it costs nothing: each
 instance's directory is its own, and the file name just changes once (K5).
@@ -143,10 +144,10 @@ one `logctl --target … set logger … sticky` (#429).
 | K6 | Files left by instances that no longer exist | (a) Leave them. They are small, and the guide says they can be deleted. (b) Delete files not written for N days. | **(a).** An instance whose `sticky` change was made long ago doesn't write its file again, so an age can't tell a live instance from a gone one, and deleting the wrong file loses a live instance's changes. **Agreed 2026-12-02: (a).** |
 | K7 | Whether this needs an opt-in | (a) On by default on App Service. (b) Off unless a property turns it on. | **(a).** The shared file is wrong for any app with more than one instance, and an app with one instance only sees its file renamed (K5). **Agreed 2026-12-02: (a).** |
 
-## Facts to check on Azure
+## Facts checked on Azure
 
-The Azure test kit from the #428 spike can check these with 2 instances. Deferred to
-[#444](https://github.com/ddeuchert/logaperture/issues/444), before 1.1.0 ships:
+The Azure test kit from the #428 spike checked these with 2 instances, under
+[#444](https://github.com/ddeuchert/logaperture/issues/444). The questions came first:
 
 - **F1.** Where the agent keeps state by default on App Service: what `user.home` is for the built-in
   Java stack (and so whether the state is on the shared `/home` without any setting), and for a custom
@@ -160,6 +161,28 @@ The Azure test kit from the #428 spike can check these with 2 instances. Deferre
 
 If F3 shows the name changes on every restart, a per-instance file would never be read back, and K1
 needs another look.
+
+**What the check found** (2026-12-07): a B1 plan with 2 instances in West US 3, App Service's built-in
+Java 21 stack, LogAperture built from `457c359f`.
+
+- **F1.** The application runs as `root`, so `user.home` is `/root`. `/root` isn't on `/home`, which is
+  a CIFS network share, so it doesn't survive a restart. **By default the agent's state isn't on the
+  shared `/home` at all, so `sticky` changes are lost at every restart.** They are kept only once
+  `logaperture.home` is set under `/home`, and the guide now says to set it. The application's working
+  directory is `/home/site/wwwroot`. A custom container wasn't checked.
+- **F2.** The lock doesn't work across instances. A JVM on each instance got the lock on the same
+  `/home` file at once, though on one instance it stops a second JVM. That is the "last writer wins"
+  case under Why, which one file per instance (K1) avoids.
+- **F3.** `WEBSITE_INSTANCE_ID` stayed the same across an app restart on the same workers. A
+  replacement on a new worker wasn't forced, so a new name for it is still assumed (K4).
+- **F4.** `WEBSITE_INSTANCE_ID` is the name `az webapp list-instances` reports.
+- **With `logaperture.home=/home/.logaperture`**, through `logctl --target` (#429):
+  - each instance used its own file, for example `instances/70886fe390df4949-wwwroot-f4a024b9.state.yaml`;
+  - a `sticky` change on every instance, plus a different one on each with `--instance`, were all back
+    after an app restart, each only on its own instance.
+- **Found on the way:** `logctl` couldn't attach to the application's JVM until the application was
+  started with `-XX:+StartAttachListener` (#468). The JVM's working directory is on the CIFS share,
+  where HotSpot ignores the attach trigger file.
 
 ## Testing
 
