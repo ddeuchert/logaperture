@@ -2490,7 +2490,10 @@ its state under the system temp directory instead and says so in the application
 system may clear it, so set this option to make it last. A directory you set is always used as
 given.</p>
 <p>On Azure App Service, only <code>/home</code> survives a restart, and it is shared by every instance of an
-app. Each instance still keeps its own state there: the state file's name includes the instance id
+app. On the built-in Java stack the application runs as <code>root</code>, whose home, <code>/root</code>, is not under
+<code>/home</code>. So set this option to a folder under <code>/home</code>, for example
+<code>-Dlogaperture.home=/home/.logaperture</code>, or <code>sticky</code> changes are lost at every restart. Each
+instance still keeps its own state there: the state file's name includes the instance id
 (<code>WEBSITE_INSTANCE_ID</code>), for example <code>3f9a0c1d7e2b4a65-wwwroot-5c9d1ea0.state.yaml</code>. An instance
 that is replaced starts with no saved changes, like a new server. Files left by instances that no
 longer exist can be deleted. So can the one state file every instance shared before 1.1.0, once its
