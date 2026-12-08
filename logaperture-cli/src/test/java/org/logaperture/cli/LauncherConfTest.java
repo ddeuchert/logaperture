@@ -65,8 +65,12 @@ class LauncherConfTest {
     }
 
     private Result run(Path workDir, Map<String, String> env, String... args) throws Exception {
+        return run(bin.resolve("logctl"), workDir, env, args);
+    }
+
+    private Result run(Path launcher, Path workDir, Map<String, String> env, String... args) throws Exception {
         String[] cmd = new String[args.length + 1];
-        cmd[0] = bin.resolve("logctl").toString();
+        cmd[0] = launcher.toString();
         System.arraycopy(args, 0, cmd, 1, args.length);
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(workDir.toFile());
         pb.environment().clear();
@@ -173,5 +177,50 @@ class LauncherConfTest {
         Files.writeString(bin.resolve("logctl.conf"), "JAVA_TOOL_OPTIONS=-Dset.in.conf=1\n");
         Result r = run(root, Map.of());
         assertTrue(r.out().contains("tool=-Dset.in.conf=1\n"), r.out());
+    }
+
+    // #445: a logctl linked onto the PATH finds the installation it belongs to.
+
+    @Test
+    void aSymlinkedLauncherFindsTheJarAndConfBesideTheRealScript() throws Exception {
+        Files.writeString(bin.resolve("logctl.conf"), "JAVA_OPTS=\"-Dfrom=$here\"\n");
+        Path usrLocalBin = Files.createDirectories(root.resolve("usr/local/bin"));
+        Files.createSymbolicLink(usrLocalBin.resolve("logctl"), bin.resolve("logctl"));
+        Result r = run(usrLocalBin.resolve("logctl"), root, Map.of(), "status");
+        assertEquals(0, r.exit(), r.err());
+        assertTrue(r.out().contains("-Dfrom=" + bin.toRealPath()), r.out());
+        assertTrue(r.out().contains("lib/logaperture-cli.jar status"), r.out());
+    }
+
+    @Test
+    void aChainOfLinksWithRelativeTargetsIsFollowed() throws Exception {
+        Files.writeString(bin.resolve("logctl.conf"), "JAVA_OPTS=\"-Dfrom=$here\"\n");
+        Path first = Files.createDirectories(root.resolve("links/a"));
+        Path second = Files.createDirectories(root.resolve("links/b"));
+        Files.createSymbolicLink(second.resolve("logctl"), Path.of("../../dist/bin/logctl"));
+        Files.createSymbolicLink(first.resolve("lc"), Path.of("../b/logctl"));
+        Result r = run(first.resolve("lc"), root, Map.of(), "status");
+        assertEquals(0, r.exit(), r.err());
+        assertTrue(r.out().contains("-Dfrom=" + bin.toRealPath()), "logctl.conf beside the real script: " + r.out());
+        assertTrue(r.out().contains("lib/logaperture-cli.jar status"), r.out());
+    }
+
+    @Test
+    void aRelativeLinkInAFolderThatIsItselfALinkIsFollowed() throws Exception {
+        // home -> real/inner, and home/logctl -> ../../dist/bin/logctl: the ".." must be taken physically.
+        Path inner = Files.createDirectories(root.resolve("real/inner"));
+        Files.createSymbolicLink(root.resolve("home"), inner);
+        Files.createSymbolicLink(inner.resolve("logctl"), Path.of("../../dist/bin/logctl"));
+        Result r = run(root.resolve("home/logctl"), root, Map.of(), "status");
+        assertEquals(0, r.exit(), r.err());
+        assertTrue(r.out().contains("lib/logaperture-cli.jar status"), r.out());
+    }
+
+    @Test
+    void aCdpathInTheCallersEnvironmentDoesNotMislead() throws Exception {
+        // Run as "sh bin/logctl" from the release folder: a plain cd would follow CDPATH to /bin.
+        Result r = run(Path.of("/bin/sh"), root.resolve("dist"), Map.of("CDPATH", "/"), "bin/logctl", "status");
+        assertEquals(0, r.exit(), r.err());
+        assertTrue(r.out().contains("lib/logaperture-cli.jar status"), r.out());
     }
 }
