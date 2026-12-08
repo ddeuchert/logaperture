@@ -3321,6 +3321,10 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
   reported "could not be inspected". On such a share, <code>logctl</code> now starts the JVM's attach listener itself,
   once per JVM, with no change to the application. When it can't, it says to start the application with
   <code>-XX:+StartAttachListener</code> (issue #468; <code>doc/specs/attach-on-shared-storage.md</code>).</li>
+<li><strong><code>logctl</code> works through a symbolic link.</strong> Linked onto the <code>PATH</code> (<code>ln -s
+  /opt/logaperture/bin/logctl /usr/local/bin/logctl</code>), it looked for its jar beside the link and failed
+  with "logaperture-cli.jar not found". It now follows the link, so it finds the jar and its
+  <code>logctl.conf</code> in the release's own folders. Linux and macOS (issue #445; <code>doc/specs/launcher-conf.md</code>).</li>
 </ul>
 <h2 id="110-alpha1-2026-11-30"><a href="https://github.com/ddeuchert/logaperture/releases/tag/v1.1.0-alpha.1">1.1.0-alpha.1</a> — 2026-11-30<a class="headerlink" href="#110-alpha1-2026-11-30" title="Permanent link">&para;</a></h2>
 <p>The first build of 1.1.0 to try. It adds Log4j 2 (2.20 and later: a plain JVM, a Spring Boot fat jar,

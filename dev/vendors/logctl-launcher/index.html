@@ -2492,6 +2492,10 @@ before it reads any variable. If it doesn't, the launcher uses the caller's envi
 clear one (<code>unset NAME</code> in <code>sh</code>, <code>set "NAME="</code> in batch), or compute a value. The launcher's own
 directory is available to it as <code>$here</code> (<code>sh</code>) or <code>%~dp0</code> (batch, with a trailing backslash), so a
 relative location means the same thing wherever <code>logctl</code> is run from.</p>
+<p>On Linux and macOS, a <code>logctl</code> linked onto the <code>PATH</code> (for example with
+<code>ln -s /opt/logaperture/bin/logctl /usr/local/bin/logctl</code>) still uses the conf file and <code>$here</code> of
+the real <code>bin/</code> directory, not the link's. On Windows, run <code>logctl.cmd</code> from the release's own <code>bin\</code>,
+or add that folder to <code>PATH</code>.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Linux and macOS</label><label for="__tabbed_1_2">Windows</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
