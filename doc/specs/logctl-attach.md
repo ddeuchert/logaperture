@@ -13,6 +13,8 @@ class that is loaded), [`cli-transport.md`](cli-transport.md) (the deferral of
 `VirtualMachine.loadAgent`), [`doctor-agent-order.md`](doctor-agent-order.md),
 [`pick-jvm.md`](pick-jvm.md), [`persistence.md`](persistence.md). Tracking issue:
 [#273](https://github.com/ddeuchert/logaperture/issues/273).
+Amended by: [`attach-on-shared-storage.md`](attach-on-shared-storage.md) (#468: attaching when the JVM's
+working directory is on a network share, as on Azure App Service).
 
 ## Functional summary
 

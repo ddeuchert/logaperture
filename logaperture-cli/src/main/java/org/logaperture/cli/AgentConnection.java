@@ -65,6 +65,7 @@ final class AgentConnection implements ControlPlane {
     static AgentConnection open(long pid) {
         VirtualMachine vm;
         try {
+            SharedStorageAttach.beforeAttach(pid);
             vm = VirtualMachine.attach(Long.toString(pid));
         } catch (Exception e) {
             throw attachFailure(pid, e, HostProcesses.system());
@@ -123,6 +124,11 @@ final class AgentConnection implements ControlPlane {
 
     /** The refusal for a process known to exist; a caller that already asked {@link HostProcesses#exists} uses this. */
     static CliError attachDenied(long pid, Exception cause, boolean windows) {
+        return attachDenied(pid, cause, windows, windows ? "" : SharedStorageAttach.hint(pid));
+    }
+
+    /** @param share the line naming a network share (#468, G5), or {@code ""}; a seam for the test */
+    static CliError attachDenied(long pid, Exception cause, boolean windows, String share) {
         String owner = windows
                 ? "open the command prompt as Administrator, or run as the account that owns that process"
                 : "run as the user that owns that process, or as root";
@@ -135,7 +141,7 @@ final class AgentConnection implements ControlPlane {
             return new CliError(CliError.ATTACH_DENIED, "Can't attach to PID " + pid
                     + " — " + owner + ". If you already are, "
                     + "that JVM has the attach mechanism disabled (-XX:+DisableAttachMechanism) "
-                    + "or is not a HotSpot JVM.");
+                    + "or is not a HotSpot JVM." + (share.isEmpty() ? "" : "\n" + share));
         }
         return new CliError(CliError.ATTACH_DENIED,
                 "Can't attach to PID " + pid + " — " + owner + ".");

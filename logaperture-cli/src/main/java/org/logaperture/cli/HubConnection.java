@@ -56,6 +56,7 @@ final class HubConnection implements AutoCloseable {
     static HubConnection open(long pid) {
         VirtualMachine vm;
         try {
+            SharedStorageAttach.beforeAttach(pid);
             vm = VirtualMachine.attach(Long.toString(pid));
         } catch (Exception e) {
             throw AgentConnection.attachFailure(pid, e, HostProcesses.system());

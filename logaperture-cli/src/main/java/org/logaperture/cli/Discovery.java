@@ -103,6 +103,9 @@ final class Discovery {
             if (found.uninspectable() > 0) {
                 message += "\n(" + found.uninspectable() + " running JVM(s) could not be inspected — if one of them "
                         + "is yours, name it with --pid <n>.)";
+                if (found.onShare()) {
+                    message += "\n(One of them runs from a " + SharedStorageAttach.SHARE_REASON + ")"; // #468, G5
+                }
             }
             if (host.windows()) {
                 message += "\n(If the JVM runs LogAperture as another account, such as a Windows service, but is not "
@@ -148,6 +151,7 @@ final class Discovery {
         List<Long> waiting = new ArrayList<>();
         Map<Long, String> managed = new LinkedHashMap<>();
         int uninspectable = 0;
+        List<Long> failed = new ArrayList<>();
         for (Map.Entry<Long, String> target : targets.entrySet()) {
             Probe probe = jvms.probe(target.getKey(), target.getValue());
             if (probe.candidate() != null) {
@@ -158,17 +162,23 @@ final class Discovery {
                 waiting.add(target.getKey());
             } else if (probe.failed()) {
                 uninspectable++;
+                failed.add(target.getKey());
             }
         }
         waiting.sort(null);
-        return new Found(candidates, waiting, uninspectable, managed);
+        return new Found(candidates, waiting, uninspectable, managed, jvms.anyOnShare(failed));
     }
 
     /**
      * What {@link #find} saw: the candidates, the PIDs of the JVMs not yet to be connected to, and the count of JVMs
      * it could not look into.
      */
-    record Found(List<Candidate> candidates, List<Long> waiting, int uninspectable, Map<Long, String> managed) {
+    record Found(List<Candidate> candidates, List<Long> waiting, int uninspectable, Map<Long, String> managed,
+            boolean onShare) {
+
+        Found(List<Candidate> candidates, List<Long> waiting, int uninspectable, Map<Long, String> managed) {
+            this(candidates, waiting, uninspectable, managed, false);
+        }
 
         Found(List<Candidate> candidates, List<Long> waiting, int uninspectable) {
             this(candidates, waiting, uninspectable, Map.of());
@@ -185,6 +195,11 @@ final class Discovery {
 
         /** @param displayName the list's name for the JVM, or {@code null} to ask the JVM itself */
         Probe probe(long pid, String displayName);
+
+        /** Whether any of these JVMs runs from a network share (#468, G5). */
+        default boolean anyOnShare(List<Long> pids) {
+            return SharedStorageAttach.anyOnShare(pids);
+        }
     }
 
     /** An attach that has not answered by now is given up on, so one wedged JVM cannot stall discovery. */
@@ -270,6 +285,7 @@ final class Discovery {
     private static Probe probe(long pid, String displayName) {
         VirtualMachine vm = null;
         try {
+            SharedStorageAttach.beforeAttach(pid);
             vm = VirtualMachine.attach(Long.toString(pid));
             Properties properties = vm.getSystemProperties();
             String version = properties.getProperty(MARKER_PROPERTY);

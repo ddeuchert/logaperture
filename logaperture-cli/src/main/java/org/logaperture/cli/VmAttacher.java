@@ -60,6 +60,7 @@ final class VmAttacher implements JvmAttacher {
                 }
                 VirtualMachine vm = null;
                 try {
+                    SharedStorageAttach.beforeAttach(pid);
                     vm = VirtualMachine.attach(descriptor);
                     targets.add(targetOf(pid, descriptor.displayName(), vm.getSystemProperties()));
                 } catch (Exception cannotInspect) {
@@ -84,6 +85,7 @@ final class VmAttacher implements JvmAttacher {
     private static Target probe(long pid) throws Exception {
         VirtualMachine vm = null;
         try {
+            SharedStorageAttach.beforeAttach(pid);
             vm = VirtualMachine.attach(Long.toString(pid));
             return targetOf(pid, "", vm.getSystemProperties());
         } finally {
@@ -126,6 +128,7 @@ final class VmAttacher implements JvmAttacher {
     public Target inspect(long pid) {
         VirtualMachine vm = null;
         try {
+            SharedStorageAttach.beforeAttach(pid);
             vm = VirtualMachine.attach(Long.toString(pid));
             String name = ProcessHandle.of(pid).flatMap(p -> p.info().command()).orElse("");
             return targetOf(pid, name, vm.getSystemProperties());
@@ -142,6 +145,7 @@ final class VmAttacher implements JvmAttacher {
     public Loaded load(long pid, Path agentJar, String agentArgs, Duration wait) {
         VirtualMachine vm = null;
         try {
+            SharedStorageAttach.beforeAttach(pid);
             vm = VirtualMachine.attach(Long.toString(pid));
             vm.loadAgent(agentJar.toString(), agentArgs);
             VirtualMachine attached = vm;
