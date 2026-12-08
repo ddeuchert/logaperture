@@ -47,6 +47,19 @@ If the file exists it is read **first**, before the launcher reads any variable.
 exist, nothing changes: the launcher uses the ambient environment. There is no search path and no
 override variable; the file is found beside the launcher or not at all.
 
+"The launcher's own directory" is that of the script itself: `bin/logctl` follows symbolic links
+before taking its directory, so a `logctl` linked onto the `PATH` (`ln -s /opt/logaperture/bin/logctl
+/usr/local/bin/logctl`) reads `/opt/logaperture/bin/logctl.conf` and finds the jar in
+`/opt/logaperture/lib`, and `$here` is `/opt/logaperture/bin`. A chain of links, and a link with a
+relative target, are followed too. It uses plain `readlink` in a loop, since `readlink -f` is
+missing on macOS before 12.3 ([#445](https://github.com/ddeuchert/logaperture/issues/445)).
+`$here` is the folder's physical path (`cd -P`, `pwd -P`, with `CDPATH` ignored), so a `..` in a
+link's target is taken as the file system takes it even when a folder on the way is itself a link. A
+link `readlink` can't read, or a folder that can't be entered, stops `logctl` with exit 1 and a
+message saying so, not a misleading "jar not found".
+`bin/logctl.cmd` is unchanged: how `%~dp0` behaves for a `.cmd` reached through an `mklink` link is
+not checked yet, so the guide tells Windows users to put the release's `bin\` on `PATH` instead.
+
 ### L2. What the file can do
 
 The file runs inside the launcher's own process, so it may set, override or clear any variable,
@@ -126,7 +139,10 @@ to the JVM ahead of `-jar`. It is empty if unset. Set it in the file to pass fla
   another working directory; a missing `$JAVA_HOME/bin/java` exits 1 with the message and does not
   run the `PATH` `java`; the file can clear `JAVA_OPTS`; `JAVA_OPTS` reaches the JVM before `-jar`;
   `LOGCTL_JAR_HOME` selects the jar over `../lib`, a file-set one overrides the ambient one, and
-  one pointing at a directory without the jar exits 1 with the message.
+  one pointing at a directory without the jar exits 1 with the message; a `logctl` reached through a
+  symbolic link, a chain of them, or one with a relative target finds the jar and `logctl.conf`
+  beside the real script, also when the link's own folder is a link; a `CDPATH` in the caller's
+  environment changes nothing (#445).
 - The `.cmd` cases run only on Windows (skipped elsewhere); the sh cases run on Linux and macOS.
   The Windows case is also checked by hand on a real Windows machine before merge.
 

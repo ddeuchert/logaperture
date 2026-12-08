@@ -37,6 +37,10 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   reported "could not be inspected". On such a share, `logctl` now starts the JVM's attach listener itself,
   once per JVM, with no change to the application. When it can't, it says to start the application with
   `-XX:+StartAttachListener` (issue #468; `doc/specs/attach-on-shared-storage.md`).
+- **`logctl` works through a symbolic link.** Linked onto the `PATH` (`ln -s
+  /opt/logaperture/bin/logctl /usr/local/bin/logctl`), it looked for its jar beside the link and failed
+  with "logaperture-cli.jar not found". It now follows the link, so it finds the jar and its
+  `logctl.conf` in the release's own folders. Linux and macOS (issue #445; `doc/specs/launcher-conf.md`).
 
 ## [1.1.0-alpha.1] — 2026-11-30
 

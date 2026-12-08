@@ -21,6 +21,11 @@ clear one (`unset NAME` in `sh`, `set "NAME="` in batch), or compute a value. Th
 directory is available to it as `$here` (`sh`) or `%~dp0` (batch, with a trailing backslash), so a
 relative location means the same thing wherever `logctl` is run from.
 
+On Linux and macOS, a `logctl` linked onto the `PATH` (for example with
+`ln -s /opt/logaperture/bin/logctl /usr/local/bin/logctl`) still uses the conf file and `$here` of
+the real `bin/` directory, not the link's. On Windows, run `logctl.cmd` from the release's own `bin\`,
+or add that folder to `PATH`.
+
 === "Linux and macOS"
 
     ```sh
