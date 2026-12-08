@@ -64,7 +64,10 @@ argument is skipped with a warning in the log; the agent still starts.
     given.
 
     On Azure App Service, only `/home` survives a restart, and it is shared by every instance of an
-    app. Each instance still keeps its own state there: the state file's name includes the instance id
+    app. On the built-in Java stack the application runs as `root`, whose home, `/root`, is not under
+    `/home`. So set this option to a folder under `/home`, for example
+    `-Dlogaperture.home=/home/.logaperture`, or `sticky` changes are lost at every restart. Each
+    instance still keeps its own state there: the state file's name includes the instance id
     (`WEBSITE_INSTANCE_ID`), for example `3f9a0c1d7e2b4a65-wwwroot-5c9d1ea0.state.yaml`. An instance
     that is replaced starts with no saved changes, like a new server. Files left by instances that no
     longer exist can be deleted. So can the one state file every instance shared before 1.1.0, once its
