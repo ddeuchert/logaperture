@@ -642,7 +642,11 @@ final class Nodes {
         List<String> problems = new ArrayList<>();
         boolean allApplied = true;
         for (Messages.SettingResult result : status.results()) {
-            if (result.result() != Messages.Result.APPLIED) {
+            if (result.result() == Messages.Result.APPLIED) {
+                if (result.message() != null) { // applied, with a note (#478: the handlers didn't follow)
+                    problems.add(describe.apply(result.id()) + ": " + result.message());
+                }
+            } else {
                 allApplied = false;
                 problems.add(describe.apply(result.id()) + ": " + result.result().name().toLowerCase(
                         java.util.Locale.ROOT) + (result.code() == null ? "" : " (" + result.code() + ")")

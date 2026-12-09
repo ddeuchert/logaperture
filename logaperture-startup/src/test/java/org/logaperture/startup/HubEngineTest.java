@@ -20,6 +20,7 @@ import org.logaperture.core.Capability;
 import org.logaperture.core.CapabilityDeniedException;
 import org.logaperture.hub.client.NodeEngine;
 import org.logaperture.hub.protocol.Messages.Answer;
+import org.logaperture.hub.protocol.Messages.Result;
 
 import javax.management.MBeanException;
 import javax.management.RuntimeMBeanException;
@@ -40,5 +41,17 @@ class HubEngineTest {
         assertEquals(Answer.DENIED, denied.code());
         assertEquals("VIEW", denied.message());
         assertEquals(Answer.FAILED, HubEngine.failure(new IllegalStateException("no context")).code());
+    }
+
+    /** #478: a level the default handlers couldn't follow is applied, with the reason, as on one JVM (H7, H13). */
+    @Test
+    void aLevelTheHandlersCouldntFollowIsAppliedWithTheReason() {
+        NodeEngine.Outcome off = HubEngine.followDenied("-Dlogaperture.followHandlers=false");
+        assertEquals(Result.APPLIED, off.result());
+        assertEquals("handlers-not-following", off.code());
+        assertEquals("the default handlers didn't follow: following is turned off on this node "
+                + "(-Dlogaperture.followHandlers=false).", off.message());
+        assertEquals("the default handlers didn't follow: the node's policy doesn't grant handler.lower.",
+                HubEngine.followDenied("HANDLER_LOWER").message());
     }
 }

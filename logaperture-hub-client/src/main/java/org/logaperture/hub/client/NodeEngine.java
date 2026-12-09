@@ -59,6 +59,14 @@ public interface NodeEngine {
             return new Outcome(Result.APPLIED, null, null);
         }
 
+        /**
+         * Applied, with something the operator should know about it, which the hub shows in the node's row; the
+         * setting still counts as applied (doc/specs/hub.md, "Settings on a managed node").
+         */
+        public static Outcome appliedWithNote(String code, String message) {
+            return new Outcome(Result.APPLIED, code, message);
+        }
+
         public static Outcome failed(String code, String message) {
             return new Outcome(Result.FAILED, code, message);
         }

@@ -504,6 +504,20 @@ class NodesTest {
     }
 
     @Test
+    void anAppliedSettingWithANoteStaysAppliedAndShowsIt() {
+        build();
+        setFleet("KeywordService", 4, level("s1", "com.acme", "DEBUG", null));
+        Session a = joinOk("KeywordService", "n-a");
+        poll(a, "KeywordService", "n-a", reported(4, new SettingResult("s1", Result.APPLIED,
+                "handlers-not-following", "the default handlers didn't follow: the node's policy doesn't grant "
+                        + "handler.lower.")));
+        HubNodeResultData row = nodes.results("keywordservice", 4, id -> "level on com.acme").get(0);
+        assertEquals(HubNodeResultData.APPLIED, row.getState(), "#478: still applied");
+        assertEquals("level on com.acme: the default handlers didn't follow: the node's policy doesn't grant "
+                + "handler.lower.", row.getDetail());
+    }
+
+    @Test
     void aNodeThatLeftIsNamedForAnHour() {
         setFleet("KeywordService", 4);
         Session a = joinOk("KeywordService", "n-a");
