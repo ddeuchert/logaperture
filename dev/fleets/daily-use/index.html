@@ -2473,7 +2473,10 @@ orders  0         0         2      available
 <h2 id="change-a-fleet">Change a fleet<a class="headerlink" href="#change-a-fleet" title="Permanent link">&para;</a></h2>
 <p>The changes are the ones you make on one JVM: <code>set logger</code>, <code>reset logger</code>, <code>reset loggers</code>,
 <code>add rule drop|trim</code>, <code>alter rule</code>, <code>reset rule</code> and <code>reset rules</code>. A tier is <code>for &lt;duration&gt;</code> or
-<code>sticky</code>; without one it is <code>for 4h</code>. <code>session</code> doesn't exist for a fleet.</p>
+<code>sticky</code>; without one it is <code>for 4h</code>. <code>session</code> doesn't exist for a fleet. As on one JVM, <code>set logger</code>
+lets the records through the default handlers too, such as a console that would drop them, until the
+setting ends (<a href="../../how-to/raise-a-level/">Raise a level</a>); <code>--keep-handlers</code> isn't available for a fleet.
+Where an instance's handlers can't follow, its row is still <code>applied</code>, and its detail says why.</p>
 <div class="highlight"><pre><span></span><code>Fleet orders, revision 1 (saved).
   com.acme.orders.Payments → DEBUG (for 30m)
 NODE      STATE    DETAIL
