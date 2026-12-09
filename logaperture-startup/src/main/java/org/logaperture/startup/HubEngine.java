@@ -22,6 +22,7 @@ import org.logaperture.api.PersistenceTier;
 import org.logaperture.api.RuleAttachOptions;
 import org.logaperture.api.SampleFullPolicy;
 import org.logaperture.api.SetLevelOptions;
+import org.logaperture.api.SetLevelResult;
 import org.logaperture.core.AggregateLevelControl;
 import org.logaperture.core.CallOrigin;
 import org.logaperture.core.CapabilityDeniedException;
@@ -191,8 +192,15 @@ final class HubEngine implements NodeEngine {
         Duration expiresIn = tier == PersistenceTier.FOR ? timeLeft : null;
         Supplier<Outcome> applyIt = () -> {
             switch (setting.kind()) {
-                case LEVEL -> engine.setLogger(setting.logger(), Level.valueOf(setting.level()),
-                        new SetLevelOptions(setting.reason(), expiresIn, tier, true));
+                // As an operator's set logger on one JVM: the default handlers that would drop the records follow
+                // (doc/specs/default-handlers-follow.md, H9; #478), and stop when the setting is removed or expires.
+                case LEVEL -> {
+                    SetLevelResult result = engine.setLogger(setting.logger(), Level.valueOf(setting.level()),
+                            new SetLevelOptions(setting.reason(), expiresIn, tier, true).withFollowHandlers(true));
+                    if (result != null && result.followDenied() != null) {
+                        return followDenied(result.followDenied());
+                    }
+                }
                 case DROP -> {
                     if (!rulesWork(backends())) {
                         return rulesUnsupported();
@@ -268,6 +276,16 @@ final class HubEngine implements NodeEngine {
         }
         return new CompiledMatchers(match.below() == null ? null : Level.valueOf(match.below()), match.message(),
                 match.ignoreCase(), match.throwable(), match.throwableMessage(), match.anyCause());
+    }
+
+    /**
+     * The level is set, but the default handlers couldn't follow it (H7, H13): said in the node's row, as {@code set
+     * logger} says it on one JVM.
+     */
+    static Outcome followDenied(String denied) {
+        String why = denied.startsWith("-D") ? "following is turned off on this node (" + denied + ")."
+                : "the node's policy doesn't grant " + denied.toLowerCase(Locale.ROOT).replace('_', '.') + ".";
+        return Outcome.appliedWithNote("handlers-not-following", "the default handlers didn't follow: " + why);
     }
 
     private static Outcome rulesUnsupported() {

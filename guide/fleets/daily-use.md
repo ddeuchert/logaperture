@@ -23,7 +23,10 @@ orders  0         0         2      available
 
 The changes are the ones you make on one JVM: `set logger`, `reset logger`, `reset loggers`,
 `add rule drop|trim`, `alter rule`, `reset rule` and `reset rules`. A tier is `for <duration>` or
-`sticky`; without one it is `for 4h`. `session` doesn't exist for a fleet.
+`sticky`; without one it is `for 4h`. `session` doesn't exist for a fleet. As on one JVM, `set logger`
+lets the records through the default handlers too, such as a console that would drop them, until the
+setting ends ([Raise a level](../how-to/raise-a-level.md)); `--keep-handlers` isn't available for a fleet.
+Where an instance's handlers can't follow, its row is still `applied`, and its detail says why.
 
 ```
 Fleet orders, revision 1 (saved).

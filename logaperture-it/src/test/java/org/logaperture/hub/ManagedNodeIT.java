@@ -55,9 +55,6 @@ class ManagedNodeIT {
     private static final String JUL_FIXTURE = """
             public class JulFixture {
                 public static void main(String[] args) throws Exception {
-                    for (java.util.logging.Handler handler : java.util.logging.Logger.getLogger("").getHandlers()) {
-                        handler.setLevel(java.util.logging.Level.ALL);
-                    }
                     java.util.logging.Logger logger = java.util.logging.Logger.getLogger("com.acme.Fixture");
                     Fixture.run(debug -> logger.fine(debug), info -> logger.info(info));
                 }
@@ -176,6 +173,7 @@ class ManagedNodeIT {
         assertTrue(set.stdout().startsWith("Fleet Orders, revision 1 (saved).\n  com.acme → DEBUG (sticky)\n"),
                 set.stdout());
         assertTrue(set.stdout().contains("1 of 1 connected node applied it."), set.stdout());
+        // On JUL the root ConsoleHandler stays at INFO, so DEBUG shows only if it follows the change (#478).
         await(() -> output().contains("com.acme.Fixture detail"), "DEBUG reaches the application's output");
 
         Ran drop = logctl("--pid", self, "--fleet", "Orders", "--json", "add", "rule", "drop", "com.acme",
@@ -236,9 +234,19 @@ class ManagedNodeIT {
         assertEquals(2, unknown.exitCode());
         assertTrue(unknown.stderr().contains("Did you mean Orders?"), unknown.stderr());
 
+        String noHandlerChange = "No handlers have an active override or vendor default.";
+        if (backend.equals("jul")) { // the root ConsoleHandler follows the fleet's level (#478)
+            Ran handlers = logctl("--pid", self, "--fleet", "Orders", "list", "handlers");
+            assertFalse(handlers.stdout().contains(noHandlerChange), handlers.stdout());
+        }
+
         Ran reset = logctl("--pid", self, "--fleet", "Orders", "reset", "logger", "com.acme", "--include-sticky");
         assertEquals(0, reset.exitCode(), reset.stdout() + reset.stderr());
         awaitStatus(3);
+        if (backend.equals("jul")) { // and stops following when the setting goes (#478)
+            Ran handlers = logctl("--pid", self, "--fleet", "Orders", "list", "handlers");
+            assertTrue(handlers.stdout().contains(noHandlerChange), handlers.stdout());
+        }
         int from = output().length();
         await(() -> output().substring(from).contains("com.acme.Fixture noise"), "the drop rule is gone");
         int after = output().length();

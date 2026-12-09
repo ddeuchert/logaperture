@@ -192,6 +192,12 @@ or `JAVA_OPTS`, which the JVM itself doesn't read), never in `JAVA_TOOL_OPTIONS`
 - Applying a snapshot replaces the node's fleet settings: missing settings are removed, unchanged ones
   left alone (whole-setting comparison, #4), new ones added.
 - The node's state store is `StateStore.noOp()` from the start (S6.2, #15).
+- A level setting makes the default handlers that would drop its records follow it, as `set logger` does on
+  one JVM ([`default-handlers-follow.md`](default-handlers-follow.md), H9), and they stop following when the
+  setting is removed or expires. `-Dlogaperture.followHandlers=false` on the node turns this off (H13). When
+  the handlers can't follow (H7, H13), the setting is still applied, and the node's row says why, as `set logger`
+  says it on one JVM. Missing until [#478](https://github.com/ddeuchert/logaperture/issues/478): the console
+  stayed at its own level.
 
 ### `logctl` on the hub host
 
