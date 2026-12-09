@@ -1,6 +1,7 @@
 # LogAperture Hub: manage a fleet's logging settings centrally
 
-Status: **signed off 2026-12-04.** C1 and C19 were agreed first, then C2–C18 and C20 as recommended. Everything
+Status: **implemented, final review done 2026-12-09.** Signed off 2026-12-04: C1 and C19 were agreed first, then C2–C18 and C20 as recommended. Built in slices 1–6b (#450–#455, #458) and checked on
+Azure in slice 7 (#465, #472); fixes found on the way are listed under each slice. Everything
 under "Agreed in the spike" was agreed in [#428](https://github.com/ddeuchert/logaperture/issues/428) and is
 restated here as requirements, not reopened.
 Issue: [#448](https://github.com/ddeuchert/logaperture/issues/448). Release `1.1.0` (prioritized on
@@ -310,7 +311,7 @@ All agreed on 2026-12-04: C1 and C19 first, then the rest as recommended. The la
 | C1 | **The name. AGREED (2026-12-04): Hub.** It appears in options, properties, commands, the program, the module, the protocol and the guide, and is hard to change later. | (a) **Hub**: "LogAperture Hub", `--hub=`, `quarkus.logaperture.hub.*`, `logctl hub …`, `bin/logaperture-hub`, `source=hub`. (b) **Fleet service**: `--fleet-service=`, `logctl fleet-service …`. (c) **Control server**: `--control-server=`. (d) Keep **State Configuration Service** / `--scs`. | **(a) Hub.** Short to type and say, reads well in every place it appears (`--hub=https://…`, `logctl hub status`), and says what it is: where the nodes connect. "Fleet" stays the word for a group of nodes. (d) is accurate but an acronym users must learn. |
 | C2 | **Transport.** | (a) HTTPS long-poll only, WebSocket later if the Azure checks need it. (b) WebSocket only. (c) Both from the start. | **(a).** The hub stays on the JDK's `jdk.httpserver` with no dependency, a revoked token takes effect at the next request, and each request finishes inside platform idle limits (spike Q3). Messages are independent of the transport, so WebSocket can be added. |
 | C3 | **Message encoding.** | (a) JSON, with a small strict reader and writer in the shared protocol module (depth, size and number limits; no reflection; only the fixed message types). (b) A line-based key/value format. (c) Protobuf with a hand-written codec. | **(a).** Readable in logs and tests, enough for the open types the MXBean uses, and no dependency (§9.10). `logctl` already writes JSON; the reader is new code to fuzz in tests. (b) gets awkward for lists of rules. (c) costs an encoder for no interoperability (Q8). |
-| C4 | **Modules and packaging.** | (a) Three new modules: `logaperture-hub-protocol` (messages, JSON, no dependencies), `logaperture-hub-client` (the node side; used by `logaperture-startup`, shaded into the agent and the extension), `logaperture-hub` (the server program, `jdk.httpserver`). The release zip gains `bin/logaperture-hub`, `lib/logaperture-hub.jar` and `examples/hub/` (systemd unit, Dockerfile, AKS manifests). The hub jar is published to Maven Central like the others (`org.logaperture:logaperture-hub`, the shaded jar the zip ships; issue #456). (b) One module for client and server. | **(a).** Keeps server code out of every application JVM (Q9, §9.11's absence beats configuration), and the client out of `core` so an embedder gets no network code. Names follow C1. *Launcher name confirmed 2026-12-04:* `bin/logaperture-hub`, not `logctl-hub`. "ctl" names the client, and `logctl-hub` would be one hyphen from the `logctl hub …` admin commands. The rest of C4 is open. |
+| C4 | **Modules and packaging.** | (a) Three new modules: `logaperture-hub-protocol` (messages, JSON, no dependencies), `logaperture-hub-client` (the node side; used by `logaperture-startup`, shaded into the agent and the extension), `logaperture-hub` (the server program, `jdk.httpserver`). The release zip gains `bin/logaperture-hub`, `lib/logaperture-hub.jar` and `examples/hub/` (systemd unit, Dockerfile, AKS manifests). The hub jar is published to Maven Central like the others (`org.logaperture:logaperture-hub`, the shaded jar the zip ships; issue #456). (b) One module for client and server. | **(a).** Keeps server code out of every application JVM (Q9, §9.11's absence beats configuration), and the client out of `core` so an embedder gets no network code. Names follow C1. *Launcher name confirmed 2026-12-04:* `bin/logaperture-hub`, not `logctl-hub`. "ctl" names the client, and `logctl-hub` would be one hyphen from the `logctl hub …` admin commands. |
 | C5 | **How `logctl` reaches fleets.** | (a) The hub registers a new MXBean, `org.logaperture:type=Fleets`, with fleet-scoped operations that return a row per node; `logctl` detects it in discovery and uses it when `--fleet` or a `hub` command is given. (b) The hub impersonates `LevelControl` for one selected node, as the prototype did. | **(a).** Changes are for the whole fleet (#3), so the results are rows, and the selector travels with each call (spike question 4: shared selection isn't safe with several operators). A typed error code in each row keeps `logctl`'s exit codes right, which (b) lost for policy refusals. |
 | C6 | **Defaults that `logctl` and nodes need.** | `--wait` default 10 s after a change; `--hub-token-env` alongside `--hub-token-file` for App Service (whose settings arrive as environment variables). | **As listed.** 10 s covers one poll round trip on every connected node with room to spare. App Service has no secrets file mount for a token without extra setup, so the variable is needed there; the guide prefers the file elsewhere. |
 | C7 | **Results and exit codes.** | (a) Per-node rows; `--json` shares #429's document shape under `fleet`; exit `0` all applied, `8` some didn't, `9` fleet unavailable or maintenance, **new `10`** not confirmed (Q7.9). (b) Exit 0 once saved, whatever the nodes did. | **(a).** "Saved but 1 of 13 nodes failed" is what a script needs to see. A change is still saved when exit is 8; the message says so. `10` is the case the operator must check by hand. |
@@ -924,13 +925,26 @@ decision.
 - **On Azure, before 1.1.0 ships** (from the spike; tracked with #444): A1–A3 and questions 1–3 from an
   App Service Environment and from AKS (outbound HTTPS, the hub's own key seen through the network, 30
   minutes of polling with quiet periods and Always On both ways); A4–A7 and A11–A12 on AKS; A8 is done
-  on the VM (2026-12-02); A9 and A10 by review. Done from the ASE, with A8, Q7.5, Q7.10 and A12 on the
+  on the VM (2026-12-02). Done from the ASE, with A8, Q7.5, Q7.10 and A12 on the
   hub's VM: "Slice 7, part 1" above (2026-12-07). Done on AKS: "Slice 7, part 2" above (2026-12-08).
+  A9 and A10 were settled by review on 2026-12-09. **A9:** the hub refuses `cifs`, `smb*` and `nfs*`
+  storage (Q7.4), and Java reported App Service's `/home`, an Azure Files share, as `cifs` (#468), so
+  the lock on Azure Files was not run. **A10:** the AKS example has a Role whose members may exec into
+  the hub's pod, the guide says to bind only operators to it, and the security page covers who can use
+  `logctl` on the VM.
 
 ## Not settled by this spec
 
+Filed at the final review (2026-12-09):
+
+- Managed WildFly nodes (C12): [#473](https://github.com/ddeuchert/logaperture/issues/473), 1.1.0.
+- The commands not available on managed nodes (Scope, #10): [#474](https://github.com/ddeuchert/logaperture/issues/474), 1.1.0.
+- Per-fleet permissions and a verified operator identity (spike #18, C17):
+  [#475](https://github.com/ddeuchert/logaperture/issues/475), 1.2.0.
 - Everything in the spike's "Not established" list not covered by the tests above, notably real
-  proxies and idle timeouts, fleets larger than a few nodes, and several operators at once.
-- WebSocket (C2), message text (C13), per-fleet permissions and verified identity (#18, C17), a locked
-  fleet list (#16), client certificates (S2.1), signed commands (S2), moving a fleet between hubs (#18),
-  a wrong-disk check (C14, #449), managed WildFly nodes (C12).
+  proxies and idle timeouts, fleets larger than a few nodes, and several operators at once:
+  [#476](https://github.com/ddeuchert/logaperture/issues/476), 1.2.0.
+- A wrong-disk check (C14): [#449](https://github.com/ddeuchert/logaperture/issues/449), 1.x.
+
+Not filed until someone needs them: WebSocket (C2), message text (C13), a locked fleet list (spike
+#16), client certificates (S2.1), signed commands (S2), moving a fleet between hubs (spike #18).
