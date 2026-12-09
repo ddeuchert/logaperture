@@ -1554,6 +1554,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#if-the-hubs-node-is-lost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If the hub's node is lost
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#when-the-pod-keeps-restarting" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2560,6 +2571,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#if-the-hubs-node-is-lost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If the hub's node is lost
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#when-the-pod-keeps-restarting" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2642,7 +2664,7 @@ kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span cl
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span>get<span class="w"> </span>pod
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>NAME                READY   STATUS    RESTARTS   AGE
-logaperture-hub-0   0/1     Running   0          32s
+logaperture-hub-0   0/1     Running   0          31s
 </code></pre></div>
 <h2 id="4-set-up-its-storage-once">4. Set up its storage, once<a class="headerlink" href="#4-set-up-its-storage-once" title="Permanent link">&para;</a></h2>
 <p>Every <code>logctl</code> command on the hub runs in its pod. Use <code>kubectl exec -it</code> when the command asks a
@@ -2650,8 +2672,8 @@ question:</p>
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>logaperture-hub-0<span class="w"> </span>--<span class="w"> </span>logctl<span class="w"> </span>hub<span class="w"> </span>status
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: maintenance, not answering nodes
-Started 2026-12-06 18:13, listening on 0.0.0.0:8443
-Key pin: sha256/vEnGwvVOfsTGA7qXgq4qVjhSwS1QavgCSuSFCPuuhOk=
+Started 2026-12-08 06:13, listening on 0.0.0.0:8443
+Key pin: sha256/xVFcY0us4XP4N0QHK+u5qjebAEsh8dqBgO+iPmTTLQM=
 Storage: /var/lib/logaperture-hub/disk/state
 
 Why it isn't serving:
@@ -2695,37 +2717,42 @@ name <code>logaperture-hub</code> as the operator. Put your own name in <code>--
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>logaperture-hub-0<span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>logctl<span class="w"> </span>--fleet<span class="w"> </span>orders<span class="w"> </span><span class="nb">set</span><span class="w"> </span>logger<span class="w"> </span>com.acme.orders.Payments<span class="w"> </span>DEBUG<span class="w"> </span><span class="k">for</span><span class="w"> </span>10m<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"INC-7, dana"</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>Fleet orders, revision 1 (saved).
+<div class="highlight"><pre><span></span><code>Fleet orders, revision 8 (saved).
   com.acme.orders.Payments → DEBUG (for 10m)
-NODE                     STATE    DETAIL
-orders-7f5cf76ffb-fzp6n  applied
-orders-7f5cf76ffb-rt5dr  applied
+NODE                    STATE    DETAIL
+orders-998589ccd-24stn  applied
+orders-998589ccd-lb5l8  applied
 2 of 2 connected nodes applied it.
 </code></pre></div>
 <p>Kubernetes keeps its own record of who ran <code>kubectl exec</code>, in the cluster's audit log.</p>
 <h2 id="back-up-and-restore">Back up and restore<a class="headerlink" href="#back-up-and-restore" title="Permanent link">&para;</a></h2>
 <p><code>backup</code> writes inside the pod; copy the file out with <code>kubectl cp</code>, and keep it outside the cluster:</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>logaperture-hub-0<span class="w"> </span>--<span class="w"> </span>logctl<span class="w"> </span>hub<span class="w"> </span>backup<span class="w"> </span>--out<span class="w"> </span>/tmp/hub-2026-12-06.json
-kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span>cp<span class="w"> </span>logaperture-hub-0:/tmp/hub-2026-12-06.json<span class="w"> </span>hub-2026-12-06.json
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>logaperture-hub-0<span class="w"> </span>--<span class="w"> </span>logctl<span class="w"> </span>hub<span class="w"> </span>backup<span class="w"> </span>--out<span class="w"> </span>/tmp/hub-2026-12-08.json
+kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span>cp<span class="w"> </span>logaperture-hub-0:/tmp/hub-2026-12-08.json<span class="w"> </span>hub-2026-12-08.json
 </code></pre></div>
 <p>To restore, copy it back in first:</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span>cp<span class="w"> </span>hub-2026-12-06.json<span class="w"> </span>logaperture-hub-0:/tmp/hub-2026-12-06.json
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span>cp<span class="w"> </span>hub-2026-12-08.json<span class="w"> </span>logaperture-hub-0:/tmp/hub-2026-12-08.json
 kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>-it<span class="w"> </span>logaperture-hub-0<span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>logctl<span class="w"> </span>hub<span class="w"> </span>restore<span class="w"> </span>/tmp/hub-2026-12-06.json<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"back to before, dana"</span>
+<span class="w">    </span>logctl<span class="w"> </span>hub<span class="w"> </span>restore<span class="w"> </span>/tmp/hub-2026-12-08.json<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"back to before, dana"</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>Fleet orders:
-  + level DEBUG on com.acme.orders.Payments (for 5m 50s)
+  + level DEBUG on com.acme.orders.Payments (for 9m 33s)
 
 Restore this backup? [y/N]
 &gt; y
 
-Fleet orders saved as revision 3; its connected nodes take it now.
+Fleet orders saved as revision 12; its connected nodes take it now.
 Done.
 </code></pre></div>
 <p><code>/tmp</code> is the pod's own: it survives a restart of the hub's container, and is lost when the pod is
 deleted or replaced, as on an upgrade. See <a href="../backup-and-restore/">Back up and
 restore</a> and <a href="../repair/">Repair a hub</a>: every repair works the same way through
 <code>kubectl exec</code>.</p>
+<p>To restore a snapshot of the hub's Azure Disk instead, note that AKS installs the snapshot API but no
+<code>VolumeSnapshotClass</code>: create one for the <code>disk.csi.azure.com</code> driver first. Restore the snapshot as a
+new claim under the StatefulSet's claim name, <code>storage-logaperture-hub-0</code>, with the hub scaled to 0, and
+add <code>--maintenance</code> to the hub's command, so it waits for you to check the state before it answers
+instances (<a href="../repair/">Repair a hub</a>). Then <code>restore</code> a newer backup if you have one, and <code>serve</code>.</p>
 <h2 id="change-the-join-token">Change the join token<a class="headerlink" href="#change-the-join-token" title="Permanent link">&para;</a></h2>
 <p>The hub reads its secret's files again every few seconds, so a new token needs no restart. Kubernetes
 updates a mounted secret within a minute or two, and not at the same moment in every pod, so go one
@@ -2743,6 +2770,21 @@ once the hub has it.</p>
 <p>Build the new release's image, set it in the StatefulSet and apply. The pod is replaced, even when the
 hub is in maintenance; while it restarts, instances keep their settings and connect again by
 themselves. Take a backup first.</p>
+<h2 id="if-the-hubs-node-is-lost">If the hub's node is lost<a class="headerlink" href="#if-the-hubs-node-is-lost" title="Permanent link">&para;</a></h2>
+<p>A node that stops answering the cluster goes <code>NotReady</code>, and the Service stops sending instances to
+the hub on it. Instances keep their settings and try again. The hub's pod is not replaced by itself:
+Kubernetes can't tell a node that has stopped from one it can't reach, and the disk is still attached
+to the old node.</p>
+<p>Usually, wait. AKS's node auto-repair restarts a node that stays <code>NotReady</code>, about five minutes
+later. When it was tried, a new hub was serving on the same node and disk about 10 minutes after the
+node was lost, with no one stepping in.</p>
+<p>If you can't wait, and only once you are sure the node is off, deallocate its virtual machine, then
+mark the node out of service:</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>taint<span class="w"> </span>node<span class="w"> </span>&lt;node&gt;<span class="w"> </span>node.kubernetes.io/out-of-service<span class="o">=</span>nodeshutdown:NoExecute
+</code></pre></div>
+<p>Kubernetes then deletes the old pod and moves the disk: when it was tried, the new hub was serving on
+another node within 30 s of the taint. Never force-delete the hub's pod while its node may still be
+running: two hubs could then answer instances at once. Take the taint off once the node is back.</p>
 <h2 id="when-the-pod-keeps-restarting">When the pod keeps restarting<a class="headerlink" href="#when-the-pod-keeps-restarting" title="Permanent link">&para;</a></h2>
 <p>Kubernetes restarts the hub whenever it exits. Exit 3 means it stopped to be restarted, and the
 restart is what it needs. Exit 2 means it must not run as it is: a mistake in <code>hub.conf</code>, a keystore
