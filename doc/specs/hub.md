@@ -766,7 +766,7 @@ decision.
   within seconds, and doesn't within a minute with `OrderedReady`; a bad config shows
   `CrashLoopBackOff`, exit code 2 and its reason through the commands the guide gives; and with the agent
   on the application's command, a `jcmd` in the pod doesn't load the agent. Nothing ran on Azure: the Azure Disk class, `ReadWriteOncePod` and the internal load
-  balancer wait for slice 7.
+  balancer waited for slice 7 (part 2, below).
 - **The `systemd` unit** was checked with `systemd-analyze verify`, and its settings were run as a
   transient user unit (no `User=`): `logctl` attaches with `ProtectSystem`, `ProtectHome` and a shared
   `/tmp`; setup, serve and `/ready` work; a stop is a success; a bad config exits 2 with no restart.
@@ -834,10 +834,75 @@ Nothing here changes an agreed decision.
 - The first run of the VM tests failed after the full-disk test, because of two bugs in the test kit,
   not the hub. The kit left its second hub running, so `logctl` asked which hub was meant. Once those
   were fixed, the rerun passed everything.
-- **Still to do for slice 7:**
-  - On AKS: A1–A3 from a pod, A4–A7, A11, and A12 with the AKS manifests.
-  - The guide's examples captured on Azure.
-  - The ASE was deleted after this run.
+- **Left for part 2:** AKS (A1–A3 from a pod, A4–A7, A11, and A12 with the AKS manifests), and the
+  guide's examples captured on Azure. The ASE was deleted after this run.
+
+### Slice 7, part 2: on AKS (2026-12-08)
+
+Run with the release zip built from `7c9184e2`, in West US 3: AKS 1.36.5 on the Free tier, two
+`D2s_v4` nodes, Azure CNI overlay. The hub was set up as the guide's AKS page says: the image built
+from `examples/hub/container`, the manifests from `examples/hub/aks/hub` with only the image changed
+(storage class, `ReadWriteOncePod`, internal load balancer, `Parallel`, probes, the restricted
+security context), `setup` and `serve` through `kubectl exec`. The nodes were the release's
+`examples/hub/aks/example-node` Deployment, two replicas, with the image, the two pins and the jar
+filled in; the application was a Quarkus test app with the agent on its own command. The hub kept the
+example's default timings (a storage check every 5 s, a 15 s limit). Nothing here changes an agreed
+decision.
+
+- **A12, first start.** On a new disk the hub stayed live but not ready, in maintenance with
+  `storage-missing`, and set nothing up by itself. It was ready 5 s after `serve`.
+- **A1, A2.** Both pods reached the hub by the Service's name and saw its own key, and so did
+  `openssl` from a pod of its own. The internal load balancer got an address in the cluster's network,
+  and `openssl` there saw the hub's key too. That was from a pod, which kube-proxy answers inside the
+  cluster, so a client in the network outside the cluster wasn't tried (the ASE was gone).
+- **A3.** 35 minutes with no requests and no changes: no node joined, left or was dropped, and the hub
+  didn't restart.
+- **A4.** The Azure Disk claim bound as `ReadWriteOncePod`. A second pod using it stayed `Pending`:
+  "PersistentVolumeClaim with ReadWriteOncePod access mode already in-use by another pod". So Q7.3's
+  first choice works on AKS, and `ReadWriteOnce` isn't needed.
+- **A5.** On a `ReadWriteOnce` disk, a second hub on the same node stopped at once with exit 2:
+  "Another hub is using the storage folder". The first hub was unaffected.
+- **A6.** A pod probed the Service's `/ready`, and the old hub pod's own address, twice a second.
+  Never two hubs ready at once:
+
+  | | No ready hub | Every node connected again |
+  |---|---|---|
+  | Update (`rollout restart`) | 13 s | 27 s |
+  | Pod deleted | 16 s | 30 s |
+  | Node drained (the disk moved to the other node) | 29 s | 49 s |
+
+- **A7, a node cut off.** A firewall rule on the hub's node dropped its traffic to the API server, so
+  the node went NotReady (after 71–79 s) while the hub kept running on it.
+  - **Left alone:** the pod was marked for deletion at 378 s, but the disk was never detached from
+    the node. **AKS's node auto-repair restarted the node** about 5 minutes after it went NotReady
+    (the activity log names the cluster's own identity). The old hub answered at its own address until
+    the restart took it down, at 520 s. After the reboot, without the rule, the old pod was removed
+    and a new one started on the same node and disk, ready at 583 s. So the fleet had no ready hub
+    for about 8.5 minutes and needed no operator. Auto-repair is on in every AKS cluster.
+  - **With the recovery Q7.3 gives,** started as soon as the node was NotReady, before auto-repair:
+    deallocating the node (the "confirmed off" step; the guest stopped at once, and Azure took 155 s
+    to report the operation done), then the `node.kubernetes.io/out-of-service` taint. A new hub was
+    ready on the other node 28 s after the taint, and every node was connected 191 s after the
+    recovery started. The Service had no ready hub for 190 s.
+  - Never two hubs ready at once, either way. Q7.5's check couldn't be turned off to compare, since the
+    hub always runs it, and it wasn't what stopped the old hub: the disk stayed attached.
+  - **Not checked:** whether nodes with a connection already open kept polling the cut-off hub while
+    the Service had none. The guide's advice doesn't depend on it.
+- **A11.** The API server reported no violation of the `restricted` Pod Security Standard for the
+  hub's pod: user 10001, a read-only root, `/tmp` writable, no privilege escalation, all capabilities
+  dropped. `logctl` worked through `kubectl exec`.
+- **A12.**
+  - **Missing fleet list, empty storage, `--maintenance`:** as on the VM. The pod stayed up, was never
+    restarted and wasn't ready, `logctl hub status` named the problem, `rebuild-list` was followed by
+    a wait for `serve`, and the empty folder was served 1.1 s after the right files came back.
+  - **Snapshot:** a CSI `VolumeSnapshot` of the hub's disk, taken while the fleet had `DEBUG`, was
+    restored as a new disk under the same claim, with `--maintenance` on the hub's command. The pods
+    didn't follow the old `DEBUG` before `serve`. After `hub restore` of a backup taken since (copied
+    out and back in with `kubectl cp`) and `serve`, they stayed without it. AKS installs the snapshot
+    API but **no VolumeSnapshotClass**, so the run made one for `disk.csi.azure.com`; the guide says so.
+- **The guide's AKS examples** were captured from this run, except the lines a node logs when it joins,
+  which stay from `kind`: the test app was Quarkus, not the page's plain JVM.
+- Slice 7 is done. The environment was kept, stopped, for any later check.
 
 ## Testing
 
@@ -860,7 +925,7 @@ Nothing here changes an agreed decision.
   App Service Environment and from AKS (outbound HTTPS, the hub's own key seen through the network, 30
   minutes of polling with quiet periods and Always On both ways); A4–A7 and A11–A12 on AKS; A8 is done
   on the VM (2026-12-02); A9 and A10 by review. Done from the ASE, with A8, Q7.5, Q7.10 and A12 on the
-  hub's VM: "Slice 7, part 1" above (2026-12-07). AKS is still to do.
+  hub's VM: "Slice 7, part 1" above (2026-12-07). Done on AKS: "Slice 7, part 2" above (2026-12-08).
 
 ## Not settled by this spec
 

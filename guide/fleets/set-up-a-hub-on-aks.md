@@ -70,7 +70,7 @@ kubectl -n logaperture-hub get pod
 
 ```
 NAME                READY   STATUS    RESTARTS   AGE
-logaperture-hub-0   0/1     Running   0          32s
+logaperture-hub-0   0/1     Running   0          31s
 ```
 
 ## 4. Set up its storage, once
@@ -84,8 +84,8 @@ kubectl -n logaperture-hub exec logaperture-hub-0 -- logctl hub status
 
 ```
 Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: maintenance, not answering nodes
-Started 2026-12-06 18:13, listening on 0.0.0.0:8443
-Key pin: sha256/vEnGwvVOfsTGA7qXgq4qVjhSwS1QavgCSuSFCPuuhOk=
+Started 2026-12-08 06:13, listening on 0.0.0.0:8443
+Key pin: sha256/xVFcY0us4XP4N0QHK+u5qjebAEsh8dqBgO+iPmTTLQM=
 Storage: /var/lib/logaperture-hub/disk/state
 
 Why it isn't serving:
@@ -150,11 +150,11 @@ kubectl -n logaperture-hub exec logaperture-hub-0 -- \
 ```
 
 ```
-Fleet orders, revision 1 (saved).
+Fleet orders, revision 8 (saved).
   com.acme.orders.Payments → DEBUG (for 10m)
-NODE                     STATE    DETAIL
-orders-7f5cf76ffb-fzp6n  applied
-orders-7f5cf76ffb-rt5dr  applied
+NODE                    STATE    DETAIL
+orders-998589ccd-24stn  applied
+orders-998589ccd-lb5l8  applied
 2 of 2 connected nodes applied it.
 ```
 
@@ -165,26 +165,26 @@ Kubernetes keeps its own record of who ran `kubectl exec`, in the cluster's audi
 `backup` writes inside the pod; copy the file out with `kubectl cp`, and keep it outside the cluster:
 
 ```sh
-kubectl -n logaperture-hub exec logaperture-hub-0 -- logctl hub backup --out /tmp/hub-2026-12-06.json
-kubectl -n logaperture-hub cp logaperture-hub-0:/tmp/hub-2026-12-06.json hub-2026-12-06.json
+kubectl -n logaperture-hub exec logaperture-hub-0 -- logctl hub backup --out /tmp/hub-2026-12-08.json
+kubectl -n logaperture-hub cp logaperture-hub-0:/tmp/hub-2026-12-08.json hub-2026-12-08.json
 ```
 
 To restore, copy it back in first:
 
 ```sh
-kubectl -n logaperture-hub cp hub-2026-12-06.json logaperture-hub-0:/tmp/hub-2026-12-06.json
+kubectl -n logaperture-hub cp hub-2026-12-08.json logaperture-hub-0:/tmp/hub-2026-12-08.json
 kubectl -n logaperture-hub exec -it logaperture-hub-0 -- \
-    logctl hub restore /tmp/hub-2026-12-06.json --reason "back to before, dana"
+    logctl hub restore /tmp/hub-2026-12-08.json --reason "back to before, dana"
 ```
 
 ```
 Fleet orders:
-  + level DEBUG on com.acme.orders.Payments (for 5m 50s)
+  + level DEBUG on com.acme.orders.Payments (for 9m 33s)
 
 Restore this backup? [y/N]
 > y
 
-Fleet orders saved as revision 3; its connected nodes take it now.
+Fleet orders saved as revision 12; its connected nodes take it now.
 Done.
 ```
 
@@ -192,6 +192,12 @@ Done.
 deleted or replaced, as on an upgrade. See [Back up and
 restore](backup-and-restore.md) and [Repair a hub](repair.md): every repair works the same way through
 `kubectl exec`.
+
+To restore a snapshot of the hub's Azure Disk instead, note that AKS installs the snapshot API but no
+`VolumeSnapshotClass`: create one for the `disk.csi.azure.com` driver first. Restore the snapshot as a
+new claim under the StatefulSet's claim name, `storage-logaperture-hub-0`, with the hub scaled to 0, and
+add `--maintenance` to the hub's command, so it waits for you to check the state before it answers
+instances ([Repair a hub](repair.md)). Then `restore` a newer backup if you have one, and `serve`.
 
 ## Change the join token
 
@@ -213,6 +219,28 @@ once the hub has it.
 Build the new release's image, set it in the StatefulSet and apply. The pod is replaced, even when the
 hub is in maintenance; while it restarts, instances keep their settings and connect again by
 themselves. Take a backup first.
+
+## If the hub's node is lost
+
+A node that stops answering the cluster goes `NotReady`, and the Service stops sending instances to
+the hub on it. Instances keep their settings and try again. The hub's pod is not replaced by itself:
+Kubernetes can't tell a node that has stopped from one it can't reach, and the disk is still attached
+to the old node.
+
+Usually, wait. AKS's node auto-repair restarts a node that stays `NotReady`, about five minutes
+later. When it was tried, a new hub was serving on the same node and disk about 10 minutes after the
+node was lost, with no one stepping in.
+
+If you can't wait, and only once you are sure the node is off, deallocate its virtual machine, then
+mark the node out of service:
+
+```sh
+kubectl taint node <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
+```
+
+Kubernetes then deletes the old pod and moves the disk: when it was tried, the new hub was serving on
+another node within 30 s of the taint. Never force-delete the hub's pod while its node may still be
+running: two hubs could then answer instances at once. Take the taint off once the node is back.
 
 ## When the pod keeps restarting
 
