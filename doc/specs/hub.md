@@ -325,7 +325,7 @@ All agreed on 2026-12-04: C1 and C19 first, then the rest as recommended. The la
 | C9 | **Node identity across restarts and reloads.** | (a) A new random id for each engine start (a Quarkus reload is a new node); goodbye on stop: the extension's stop step, and a shutdown hook on the agent, both with a 500 ms limit. The display name is the #260 instance name, else the host name. (b) Keep the id across reloads. | **(a).** The prototype showed (a) working on six reloads; the goodbye keeps the old node from lingering. The agent's hook only sends the goodbye and never logs. A missing #260 name was `null` in the prototype, so the host name is the fallback. |
 | C10 | **Timings** (all configurable on the hub; poll hold and backoff cap on nodes). | Poll hold 25 s; a node dropped after 3 missed polls; client backoff 250 ms doubling to 30 s with jitter; storage check every 5 s with a 15 s limit (Q7.5); maintenance recheck every 5 s (Q7.10). | **As listed.** 25 s stays under the 4-minute Azure load-balancer idle limit with a wide margin (Q3). On the Azure VM, `fsync` had a p99 of 32 ms and a slowest of 35 ms (A8), so 15 s won't trip on a slow disk while still bounding how long a detached hub answers. |
 | C11 | **Limits.** | Fleets per hub, nodes per fleet and per hub, message size, settings per fleet. All configurable. | **100 fleets, 1,000 nodes per fleet, 5,000 per hub, 1 MiB per message, 1,000 settings per fleet.** Generous for the target fleets (13 instances in the first ASE), small enough that a bad deployment script can't exhaust the hub. Each is a setting. A refused join says which limit. |
-| C12 | **Which nodes can be managed in 1.1.0.** | (a) Plain JVM (`java.util.logging`, Logback, Log4j 2) and Quarkus JVM mode, agent or extension; WildFly refuses `--hub` with a clear message and runs unmanaged. (b) Everything the agent supports, WildFly untested. | **(a).** These are the AKS and ASE targets, and what the prototype ran. WildFly's multi-context broadcast and its handler names need their own look. Refusing is safer than an untested managed mode; it can be added on request. |
+| C12 | **Which nodes can be managed in 1.1.0.** | (a) Plain JVM (`java.util.logging`, Logback, Log4j 2) and Quarkus JVM mode, agent or extension; WildFly refuses `--hub` with a clear message and runs unmanaged. (b) Everything the agent supports, WildFly untested. | **(a).** These are the AKS and ASE targets, and what the prototype ran. WildFly's multi-context broadcast and its handler names need their own look. Refusing is safer than an untested managed mode; it can be added on request. **Superseded for WildFly** by [`hub-wildfly.md`](hub-wildfly.md) (#473): a standalone WildFly server is managed like any other node. |
 | C13 | **Message text (S3).** | (a) Nothing that carries message text crosses in 1.1.0: `top` without message samples, storms not available (#10). The capability comes with the first command that needs it. (b) Add the capability now, off by default. | **(a).** No 1.1.0 command needs text, and an unused capability is a setting to get wrong. |
 | C14 | **A wrong but valid disk (Q7.10).** | (a) Later. (b) Now: setup writes a storage id, and the config file names the expected one. | **(a).** Not prototyped, and the guide's setup steps (state in a folder on the disk, not the mount point) catch the common case of a missing disk. Filed as [#449](https://github.com/ddeuchert/logaperture/issues/449). |
 | C15 | **Several hubs on one host.** | (a) Discovery lists each hub with its configured name; `logctl --hub <name>` picks one for scripts; on a terminal `logctl` asks. (b) `--pid` only. | **(a).** A PID changes at every restart (#18, "For the spec"). |
@@ -475,7 +475,8 @@ What slice 2 settled that the sections above leave open. Nothing here changes an
   file, registers no MBean, and sets neither `logaperture.version` nor `logaperture.waiting`. It sets
   `logaperture.managed.fleet` and `logaperture.managed.hub` instead, and its startup line ends `managed by
   hub <address>, fleet <name>`. Settings that can't be used, or a runtime without `java.net.http`, are
-  stated once and the node stays managed (#12). WildFly ignores the hub arguments with a warning (C12).
+  stated once and the node stays managed (#12). A standalone WildFly server is managed too
+  ([`hub-wildfly.md`](hub-wildfly.md), #473, which replaced C12's refusal).
   Rules on a node with Logback report `unsupported` with code `rules-unsupported` (#10, #440).
 - **`logctl` on a managed node.** A command with `--pid`, `logctl attach`, and discovery that finds only
   managed nodes exit 6, naming each node's fleet and hub. With other JVMs to choose from, managed nodes
@@ -943,7 +944,8 @@ decision.
 
 Filed at the final review (2026-12-09):
 
-- Managed WildFly nodes (C12): [#473](https://github.com/ddeuchert/logaperture/issues/473), 1.1.0.
+- Managed WildFly nodes (C12): [#473](https://github.com/ddeuchert/logaperture/issues/473), 1.1.0, specified in
+  [`hub-wildfly.md`](hub-wildfly.md).
 - The commands not available on managed nodes (Scope, #10): [#474](https://github.com/ddeuchert/logaperture/issues/474), 1.1.0.
 - Per-fleet permissions and a verified operator identity (spike #18, C17):
   [#475](https://github.com/ddeuchert/logaperture/issues/475), 1.2.0.

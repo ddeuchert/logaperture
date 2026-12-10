@@ -72,13 +72,14 @@ public final class StderrAuditLog implements AuditLog {
 
     /**
      * A hub change's origin is already {@code fleet=… revision=… operator=…} (doc/specs/hub.md C17) and is printed as
-     * those fields; any other origin is one value.
+     * those fields, as is a re-apply's of a fleet setting (doc/specs/hub-wildfly.md W4); any other origin is one value.
      */
     private static String origin(AuditRecord record) {
         if (record.origin() == null) {
             return "";
         }
-        return CallOrigin.HUB_SOURCE.equals(record.source()) ? " " + record.origin() : " origin=" + record.origin();
+        return CallOrigin.HUB_SOURCE.equals(record.source()) || CallOrigin.isFleetDetail(record.origin())
+                ? " " + record.origin() : " origin=" + record.origin();
     }
 
     private static PrintStream resolveTarget() {

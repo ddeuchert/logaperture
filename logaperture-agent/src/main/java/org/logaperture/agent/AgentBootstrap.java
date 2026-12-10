@@ -131,7 +131,7 @@ final class AgentBootstrap {
                     .orElseThrow(() -> new IllegalStateException(
                             "no ContainerIntegration detected -- none should always match"));
             if (hubGiven) {
-                manage(container.id(), arguments.hub());
+                manage(arguments.hub());
             }
 
             // The control surface is registered, and the discovery marker published, only once the
@@ -186,26 +186,19 @@ final class AgentBootstrap {
     }
 
     /**
-     * Makes this JVM a managed node (doc/specs/hub.md S6, #12), before the container opens its state store. WildFly
-     * isn't managed in this release (C12): it says so and runs as usual.
+     * Makes this JVM a managed node (doc/specs/hub.md S6, #12), before the container opens its state store. A
+     * standalone WildFly server is managed like any other JVM (doc/specs/hub-wildfly.md, #473); domain mode never
+     * gets here, because the WildFly integration declines it in {@code detect()}.
      *
      * @param hub the parsed {@code --hub*} options, or {@code null} when they couldn't be read
      */
-    static void manage(String containerId, AgentArguments.Hub hub) {
-        if ("wildfly".equals(containerId)) {
-            Diagnostics.warn(WILDFLY_UNMANAGED);
-            return;
-        }
+    static void manage(AgentArguments.Hub hub) {
         if (hub == null) {
             ManagedStart.unreadable("the agent arguments couldn't be read.");
             return;
         }
         ManagedStart.configure(hub.url(), hub.pins(), hub.tokenFile(), hub.tokenEnv());
     }
-
-    /** C12: the line a WildFly server started with {@code --hub} writes. */
-    static final String WILDFLY_UNMANAGED = "LogAperture Hub can't manage a WildFly server in this release, so the "
-            + "--hub settings are ignored and logctl controls this server as usual.";
 
     /** quarkus-extension.md #3: the one line an agent start writes when another route owns the JVM. */
     static String claimedMessage(String claimant) {

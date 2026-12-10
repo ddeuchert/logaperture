@@ -30,6 +30,7 @@ with the right environment. See doc/specs/wildfly-dev-environment.md.
 import argparse
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -57,6 +58,12 @@ DEFAULT_IMAGE = "quay.io/wildfly/wildfly:26.1.3.Final-jdk17"
 AGENT_JAR = REPO_ROOT / "logaperture-agent" / "target" / "logaperture-agent.jar"
 CLI_JAR = REPO_ROOT / "logaperture-cli" / "target" / "logaperture-cli.jar"
 SAMPLE_WAR = REPO_ROOT / "logaperture-sample-war" / "target" / "logaperture-sample-war.war"
+HUB_JAR = REPO_ROOT / "logaperture-hub" / "target" / "logaperture-hub.jar"
+HUB_ACTIVE = HERE / "hub" / ".active"            # the hub's keys, config and state; mounted at /opt/hub
+HUB_JOIN = HERE / "hub" / ".join"                # the join token alone; mounted in WildFly at /opt/hub-join
+HUB_SERVICE = "hub"
+HUB_CONTAINER = "logaperture-hub"
+DEFAULT_FLEET = "wildfly-dev"
 
 
 # --- shelling out --------------------------------------------------------------
@@ -339,19 +346,25 @@ def cmd_up(a):
     warn_on_image_drift()
     ensure_jars(a.build)
     ensure_deployments_dir()
+    ensure_hub_join_dir()
 
     env = dict(os.environ)
     env["DEBUG_SUSPEND"] = "y" if a.debug_suspend else "n"
     env["LOGAPERTURE_SWEEP_SECONDS"] = str(a.sweep_seconds)
     env.update(stage_vendor_defaults(a.vendor_defaults, a.vendor_defaults_writable))
+    if a.hub:
+        hub_args = start_hub(a.hub, a.build)
+        vendor = env["LOGAPERTURE_AGENT_ARGS"]
+        env["LOGAPERTURE_AGENT_ARGS"] = "=" + ",".join(
+            part for part in (vendor[1:] if vendor else "", hub_args) if part)
 
-    # The agent reads the vendor file only at startup, and an edited file under
-    # the same name leaves the compose config unchanged — so recreate whenever
-    # one is given, or `up` would silently keep running the old contents.
-    if a.vendor_defaults:
-        compose("up", "-d", "--force-recreate", env=env)
+    # The agent reads the vendor file and the hub settings only at startup, and
+    # an edited file under the same name leaves the compose config unchanged — so
+    # recreate whenever either is given, or `up` would keep running the old ones.
+    if a.vendor_defaults or a.hub:
+        compose("up", "-d", "--force-recreate", SERVICE, env=env)
     else:
-        compose("up", "-d", env=env)
+        compose("up", "-d", SERVICE, env=env)
 
     if a.debug_suspend:
         print(
@@ -373,6 +386,98 @@ def cmd_up(a):
     else:
         sys.exit("error: WildFly did not report a clean boot in time — check "
                  "`python3 dev/wildfly/wildflyctl.py tail`.")
+
+
+def ensure_hub_join_dir():
+    """The WildFly service always mounts ./hub/.join, so it must exist even without --hub."""
+    HUB_JOIN.mkdir(parents=True, exist_ok=True)
+    relabel_for_container(HUB_JOIN)
+
+
+def start_hub(fleet, build):
+    """Start the dev hub (doc/specs/hub-wildfly.md W7), set up its storage the first time, and return the
+    agent arguments that make WildFly a managed node of `fleet`.
+
+    The keys, token and state are made once, in dev/wildfly/hub/.active, and kept across `down`, as a real
+    hub's are; delete that folder to start afresh. The hub runs as the image's jboss user, whose uid isn't
+    known here, so its folder is world-writable (see ensure_deployments_dir).
+    """
+    if build or not HUB_JAR.is_file():
+        mvn("-pl", "logaperture-hub", "-am", "package", "-DskipTests")
+    HUB_ACTIVE.mkdir(parents=True, exist_ok=True)
+    (HUB_ACTIVE / "state").mkdir(exist_ok=True)
+    keystore = HUB_ACTIVE / "hub.p12"
+    if not keystore.is_file():
+        password = secrets.token_urlsafe(24)
+        (HUB_ACTIVE / "hub.p12.password").write_text(password + "\n")
+        keytool = shutil.which("keytool") or sys.exit("error: keytool (from a JDK) is needed to make the hub's key")
+        run([keytool, "-genkeypair", "-alias", "hub", "-keyalg", "EC", "-groupname", "secp256r1",
+             "-dname", "CN=wildfly-dev-hub", "-validity", "3650", "-storetype", "PKCS12",
+             "-keystore", keystore, "-storepass", password], capture=True)
+        (HUB_ACTIVE / "join-tokens").write_text(secrets.token_urlsafe(24) + "\n")
+        (HUB_ACTIVE / "hub.conf").write_text(
+            "name=wildfly-dev-hub\n"
+            "listen=0.0.0.0:8443\n"
+            "tls.keystore=hub.p12\n"
+            "tls.keystore.password-file=hub.p12.password\n"
+            "storage=/opt/hub/state\n"
+            "tokens.file=join-tokens\n"
+            "poll.hold=5s\n")
+    if os.name != "nt":
+        for path in [HUB_ACTIVE, *HUB_ACTIVE.rglob("*")]:
+            path.chmod(0o777 if path.is_dir() else 0o666)
+    relabel_for_container(HUB_ACTIVE)
+    shutil.copyfile(HUB_ACTIVE / "join-tokens", HUB_JOIN / "join")
+    if os.name != "nt":
+        (HUB_JOIN / "join").chmod(0o644)
+
+    compose("--profile", "hub", "up", "-d", HUB_SERVICE)
+    pin = None
+    deadline = time.monotonic() + 60
+    while pin is None and time.monotonic() < deadline:
+        logs = run(["docker", "logs", HUB_CONTAINER], check=False, capture=True)
+        found = re.findall(r"key pin (sha256/\S+)", (logs.stdout or "") + (logs.stderr or ""))
+        pin = found[-1] if found else None
+        if pin is None:
+            time.sleep(1)
+    if pin is None:
+        sys.exit(f"error: the hub didn't start — check `docker logs {HUB_CONTAINER}`.")
+
+    # A new hub waits in maintenance until its storage is set up and it is told to serve; one restarting
+    # on its own storage serves at once (guide/fleets/set-up-a-hub.md step 6).
+    status = None
+    deadline = time.monotonic() + 60
+    while status is None and time.monotonic() < deadline:
+        r = hub_logctl(["hub", "status"], capture=True)
+        if r.returncode == 0 or "maintenance" in (r.stdout or ""):
+            status = r.stdout or ""
+        else:
+            time.sleep(1)
+    if status is None:
+        sys.exit("error: `logctl hub status` didn't reach the hub — check "
+                 f"`docker logs {HUB_CONTAINER}`.")
+    if "not set up" in status:
+        hub_logctl(["hub", "setup", "--yes"], check=True)
+    if "maintenance" in status.splitlines()[0]:
+        hub_logctl(["hub", "serve"], check=True)
+    print(f"hub: {HUB_CONTAINER} serving fleet {fleet} on hub:8443, pin {pin}", file=sys.stderr)
+    return f"--hub=https://hub:8443/?fleet={fleet},--hub-pin={pin},--hub-token-file=/opt/hub-join/join"
+
+
+def hub_logctl(args, check=False, capture=False):
+    return run(["docker", "exec", HUB_CONTAINER, "java", "-jar", "/opt/logctl.jar", *args],
+               check=check, capture=capture)
+
+
+def cmd_hub(a):
+    require_docker()
+    args = a.args
+    if args and args[0] == "--":
+        args = args[1:]
+    if not args:
+        sys.exit(f"usage: wildflyctl hub -- <logctl args>   e.g. -- --fleet {DEFAULT_FLEET} set logger "
+                 "org.logaperture.sample DEBUG for 10m")
+    sys.exit(hub_logctl(args).returncode)
 
 
 def cmd_plain_up(a):
@@ -419,7 +524,7 @@ def cmd_down(a):
     require_docker()
     # --profile: the agent-less server is under a profile, which `down` otherwise skips, leaving
     # the project network in use.
-    compose("--profile", "attach-demo", "down")
+    compose("--profile", "attach-demo", "--profile", "hub", "down")
     if DEPLOYMENTS_PLAIN.exists():
         shutil.rmtree(DEPLOYMENTS_PLAIN)
 
@@ -550,6 +655,9 @@ def build_parser():
                     help="logaperture.sweep.seconds (default 5)")
     up.add_argument("--build", action="store_true",
                     help="rebuild the agent + CLI jars first")
+    up.add_argument("--hub", nargs="?", const=DEFAULT_FLEET, metavar="FLEET",
+                    help=f"also start a LogAperture Hub and make WildFly a managed node of FLEET "
+                         f"(default {DEFAULT_FLEET}); then use `wildflyctl hub -- --fleet FLEET …`")
     add_vendor_arguments(up)
     up.set_defaults(func=cmd_up)
 
@@ -572,6 +680,10 @@ def build_parser():
     und = sub.add_parser("undeploy", help="undeploy an archive (default: the sample)")
     und.add_argument("name", nargs="?", help="archive name (default: logaperture-sample-war.war)")
     und.set_defaults(func=cmd_undeploy)
+
+    hb = sub.add_parser("hub", help="run logctl in the hub's container (args after --), after up --hub")
+    hb.add_argument("args", nargs=argparse.REMAINDER)
+    hb.set_defaults(func=cmd_hub)
 
     lc = sub.add_parser("logctl", help="run logctl inside the container (args after --)")
     lc.add_argument("args", nargs=argparse.REMAINDER)

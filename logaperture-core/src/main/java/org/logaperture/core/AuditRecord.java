@@ -54,7 +54,14 @@ public record AuditRecord(
         target = target == null ? Target.LOGGER : target;
         // doc/specs/hub.md C17: a record made inside a hub change carries the change's details, wherever it is built.
         origin = origin == null ? CallOrigin.detail() : origin;
+        // doc/specs/hub-wildfly.md W4: so does a re-apply of a fleet setting, made outside the change.
+        if (origin == null && target == Target.LOGGER && REAPPLIES.contains(source)) {
+            origin = CallOrigin.standingDetail(loggerName, newValue);
+        }
     }
+
+    /** The sources of a record that puts an existing setting back, rather than making a change. */
+    private static final java.util.Set<String> REAPPLIES = java.util.Set.of("verification-sweep", "resume");
 
     /** A logger record -- every record whose writer doesn't say otherwise. */
     public AuditRecord(Instant timestamp, String principal, String source, String loggerName, String previousValue,

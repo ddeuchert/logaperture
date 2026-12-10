@@ -17,6 +17,7 @@ package org.logaperture.startup;
 
 import org.logaperture.bridge.Diagnostics;
 import org.logaperture.core.AggregateLevelControl;
+import org.logaperture.core.CallOrigin;
 import org.logaperture.core.ManagedMode;
 import org.logaperture.hub.client.HubLink;
 import org.logaperture.hub.client.HubSettings;
@@ -83,6 +84,7 @@ public final class ManagedStart {
     public static synchronized void stop() {
         HubLink running = link;
         link = null;
+        CallOrigin.standing(null);
         if (running != null) {
             try {
                 running.stop();
@@ -121,8 +123,9 @@ public final class ManagedStart {
             return;
         }
         try {
-            link = HubLink.start(settings, new HubEngine(engine, settings.fleet(), delivery, containerId),
-                    Diagnostics::notice, System::getenv);
+            HubEngine node = new HubEngine(engine, settings.fleet(), delivery, containerId);
+            CallOrigin.standing(node::standingDetail); // doc/specs/hub-wildfly.md W4
+            link = HubLink.start(settings, node, Diagnostics::notice, System::getenv);
             if (!stoppedByCaller) {
                 HubLink started = link;
                 Runnable sayGoodbye = started::stop;

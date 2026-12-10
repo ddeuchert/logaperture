@@ -105,4 +105,34 @@ class StderrAuditLogTest {
         assertTrue(lineFor(fromRecipe).endsWith(
                 " handler=CONSOLE previous=INFO new=DEBUG reason= origin=recipe io.undertow:sessions from vendor-defaults"));
     }
+
+    /**
+     * doc/specs/hub-wildfly.md W4: the sweep or a late context re-applying a fleet setting names the fleet setting, as
+     * the change itself did; other records, and settings the hub didn't make, stay as they were.
+     */
+    @Test
+    void aReappliedFleetSettingCarriesItsFleetFields() {
+        String fleet = "fleet=orders revision=3 request=req-1 operator=alice";
+        CallOrigin.Standing standing = (logger, newValue) -> "com.acme".equals(logger) && "DEBUG".equals(newValue)
+                ? fleet : "com.acme".equals(logger) && newValue.startsWith("r-6e7d ") ? fleet : null;
+        CallOrigin.standing(standing);
+        try {
+            AuditRecord sweep = new AuditRecord(NOW, "jboss", "verification-sweep", "com.acme", "WARN", "DEBUG",
+                    "INC-1", AuditRecord.Action.MUTATION);
+            assertTrue(lineFor(sweep).endsWith(" logger=com.acme previous=WARN new=DEBUG reason=INC-1 " + fleet),
+                    lineFor(sweep));
+            AuditRecord rule = new AuditRecord(NOW, "jboss", "resume", "com.acme", null, "r-6e7d (drop)", null,
+                    AuditRecord.Action.MUTATION);
+            assertTrue(lineFor(rule).endsWith(" " + fleet), lineFor(rule));
+
+            AuditRecord other = new AuditRecord(NOW, "jboss", "verification-sweep", "com.other", "WARN", "INFO",
+                    null, AuditRecord.Action.MUTATION);
+            assertTrue(lineFor(other).endsWith(" reason="), "no fleet setting there: " + lineFor(other));
+            AuditRecord expiry = new AuditRecord(NOW, "jboss", "expiry", "com.acme", "DEBUG", "INFO", null,
+                    AuditRecord.Action.REVERSION);
+            assertTrue(lineFor(expiry).endsWith(" reason="), "only re-applies: " + lineFor(expiry));
+        } finally {
+            CallOrigin.standing(null);
+        }
+    }
 }

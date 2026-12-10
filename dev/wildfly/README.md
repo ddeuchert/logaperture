@@ -119,12 +119,13 @@ The container publishes JDWP on **8787**. Two VSCode launch configs:
 
 | Command | |
 |---|---|
-| `up [--debug-suspend] [--sweep-seconds N] [--build] [--vendor-defaults FILE [--vendor-defaults-writable]]` | start; builds the agent/CLI jars if missing |
-| `down` | stop and remove the container |
+| `up [--debug-suspend] [--sweep-seconds N] [--build] [--hub [FLEET]] [--vendor-defaults FILE [--vendor-defaults-writable]]` | start; builds the agent/CLI jars if missing. `--hub`: see below |
+| `down` | stop and remove the containers (the hub's too) |
 | `restart-agent [--vendor-defaults FILE [--vendor-defaults-writable]]` | rebuild `logaperture-agent`, recreate WildFly (normal mode) to pick it up |
 | `deploy [PATH]` | deploy a WAR/EAR (default: the sample); waits for `.deployed` |
 | `undeploy [NAME]` | undeploy (default: the sample) |
 | `logctl -- ARG…` | run `logctl` inside the container |
+| `hub -- ARG…` | run `logctl` in the hub's container, after `up --hub`: `hub -- --fleet wildfly-dev status` |
 | `tail [--lines N]` | follow `server.log` |
 | `status` | container state + `logctl status` + image-version drift check |
 | `plain-up` / `plain-down` | (re)create / remove a second WildFly **without the agent** on :8081, the sample deployed; the target of the dynamic-attach demo (`dev/demos/attach.sh`) and of trying `logctl attach` by hand. `docker exec logaperture-wildfly-plain …` |
@@ -151,6 +152,27 @@ what `logctl doctor`'s writable-file warning looks for.
 
 Other files you put in `dev/wildfly/vendor/` are git-ignored; only the example is
 tracked.
+
+## A LogAperture Hub
+
+To run WildFly as a managed node of a fleet
+([`doc/specs/hub-wildfly.md`](../../doc/specs/hub-wildfly.md)):
+
+```sh
+python3 dev/wildfly/wildflyctl.py up --hub            # fleet wildfly-dev; or --hub orders
+python3 dev/wildfly/wildflyctl.py deploy
+python3 dev/wildfly/wildflyctl.py hub -- --fleet wildfly-dev set logger org.logaperture.sample DEBUG for 10m
+```
+
+`--hub` starts a hub in a second container (`logaperture-hub`, the `hub` compose profile) on this
+project's network, from `logaperture-hub/target/logaperture-hub.jar` (built if missing, or with
+`--build`), and adds `--hub=https://hub:8443/?fleet=…`, its pin and the join token to WildFly's
+`-javaagent` line. The first time, it makes the hub's key, join token, `hub.conf` and storage in
+`dev/wildfly/hub/.active/` (git-ignored), and runs `logctl hub setup` and `serve`; they are kept across
+`down`, as a real hub's are. Delete that folder to start a hub afresh. The server is then managed:
+`wildflyctl logctl -- …` is refused, and changes go through `wildflyctl hub -- --fleet … …`.
+
+`restart-agent` doesn't keep `--hub`; run `up --hub` again instead.
 
 ## WildFly version
 

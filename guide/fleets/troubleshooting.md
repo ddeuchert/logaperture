@@ -37,6 +37,12 @@ tries.
 **A fleet name with a typo** creates a new fleet. `logctl list fleets` warns about fleets whose names
 are close.
 
+## Several WildFly servers show the same name
+
+Servers on one host show under the host's name unless each has its own `jboss.node.name`. Start each
+with `-Djboss.node.name=<name>`, or `-Dlogaperture.instanceId=<name>`. See
+[Name each instance](managed-instances.md#name-each-instance).
+
 ## An instance stays `out of date`
 
 It didn't confirm the change within `--wait`. If it is disconnected, the row says since when; it takes
