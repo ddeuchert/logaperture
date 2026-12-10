@@ -3293,6 +3293,18 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 <h2 id="unreleased"><a href="https://github.com/ddeuchert/logaperture/compare/v1.1.0-alpha.1...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>LogAperture Hub: change the logging of a whole fleet at once.</strong> A service's instances (App Service
+  instances, Kubernetes pods, VMs behind a load balancer) can now be managed as one <strong>fleet</strong>. Start
+  each with the agent's <code>--hub=https://&lt;hub&gt;/?fleet=&lt;name&gt;</code>, the hub's key pins and a join token (or
+  the Quarkus extension's <code>quarkus.logaperture.hub.*</code> settings), and run <code>logctl --fleet &lt;name&gt; …</code> on the
+  hub's host: <code>set logger</code> and <code>drop</code> and <code>trim</code> rules, <code>for</code> a while or <code>sticky</code>, reach every instance,
+  with one row per instance saying whether it applied the change. <code>status</code>, <code>list</code>, <code>doctor</code>, <code>top</code> and
+  <code>env</code> read from one instance or all of them. Instances that start or restart later take the fleet's
+  settings as soon as they connect. Instances connect out over HTTPS and never listen; a managed instance
+  keeps no state file, and <code>logctl</code> on its own host refuses to change it. The hub is <code>bin/logaperture-hub</code>
+  in the release zip (also on Maven Central); one hub serves many fleets, keeps their settings on disk, and
+  is set up, backed up, restored and repaired with <code>logctl hub …</code>. See the guide's new <strong>Manage a fleet</strong>
+  section, with setup on a Linux host and on AKS (issue #448; <code>doc/specs/hub.md</code>).</li>
 <li><strong>One command on every instance of a clustered application.</strong> <code>logctl &lt;command&gt; --target
   appservice:orders-rg/orders</code> runs the command on each instance of an Azure App Service app (over SSH,
   through your own <code>az</code> sign-in), and <code>--target k8s:shop/deploy/orders</code> on each <code>Running</code> pod of a
