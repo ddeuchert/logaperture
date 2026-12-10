@@ -40,7 +40,7 @@ for attempt in $(seq "$attempts"); do
   if [ "$attempt" -eq "$attempts" ]; then
     break
   fi
-  wait=$((attempt * 30))
+  wait=$((attempt * 60))
   echo "::warning::Maven Central refused a download (attempt $attempt of $attempts); trying again in $wait s"
   find "$HOME/.m2/repository" -name '*.lastUpdated' -delete 2>/dev/null || true
   sleep "$wait"

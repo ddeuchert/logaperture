@@ -34,5 +34,7 @@ runs:
           ~/.m2/repository
           !~/.m2/repository/org/logaperture
         key: m2-${{ inputs.name }}-${{ hashFiles('**/pom.xml') }}
+        # A job with no cache of its own yet starts from another job's: most dependencies are shared.
         restore-keys: |
           m2-${{ inputs.name }}-
+          m2-
