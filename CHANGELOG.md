@@ -9,6 +9,18 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Added
 
+- **LogAperture Hub: change the logging of a whole fleet at once.** A service's instances (App Service
+  instances, Kubernetes pods, VMs behind a load balancer) can now be managed as one **fleet**. Start
+  each with the agent's `--hub=https://<hub>/?fleet=<name>`, the hub's key pins and a join token (or
+  the Quarkus extension's `quarkus.logaperture.hub.*` settings), and run `logctl --fleet <name> …` on the
+  hub's host: `set logger` and `drop` and `trim` rules, `for` a while or `sticky`, reach every instance,
+  with one row per instance saying whether it applied the change. `status`, `list`, `doctor`, `top` and
+  `env` read from one instance or all of them. Instances that start or restart later take the fleet's
+  settings as soon as they connect. Instances connect out over HTTPS and never listen; a managed instance
+  keeps no state file, and `logctl` on its own host refuses to change it. The hub is `bin/logaperture-hub`
+  in the release zip (also on Maven Central); one hub serves many fleets, keeps their settings on disk, and
+  is set up, backed up, restored and repaired with `logctl hub …`. See the guide's new **Manage a fleet**
+  section, with setup on a Linux host and on AKS (issue #448; `doc/specs/hub.md`).
 - **One command on every instance of a clustered application.** `logctl <command> --target
   appservice:orders-rg/orders` runs the command on each instance of an Azure App Service app (over SSH,
   through your own `az` sign-in), and `--target k8s:shop/deploy/orders` on each `Running` pod of a
