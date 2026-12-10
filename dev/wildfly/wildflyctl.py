@@ -408,12 +408,14 @@ def start_hub(fleet, build):
     (HUB_ACTIVE / "state").mkdir(exist_ok=True)
     keystore = HUB_ACTIVE / "hub.p12"
     if not keystore.is_file():
-        password = secrets.token_urlsafe(24)
-        (HUB_ACTIVE / "hub.p12.password").write_text(password + "\n")
+        # The hub reads the keystore's password from this file (hub.conf), so it is stored; it is passed to
+        # keytool by file too, so run() never echoes it.
+        password_file = HUB_ACTIVE / "hub.p12.password"
+        password_file.write_text(secrets.token_urlsafe(24) + "\n")
         keytool = shutil.which("keytool") or sys.exit("error: keytool (from a JDK) is needed to make the hub's key")
         run([keytool, "-genkeypair", "-alias", "hub", "-keyalg", "EC", "-groupname", "secp256r1",
              "-dname", "CN=wildfly-dev-hub", "-validity", "3650", "-storetype", "PKCS12",
-             "-keystore", keystore, "-storepass", password], capture=True)
+             "-keystore", keystore, "-storepass:file", password_file], capture=True)
         (HUB_ACTIVE / "join-tokens").write_text(secrets.token_urlsafe(24) + "\n")
         (HUB_ACTIVE / "hub.conf").write_text(
             "name=wildfly-dev-hub\n"
