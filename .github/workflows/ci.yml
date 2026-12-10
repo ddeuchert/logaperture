@@ -38,9 +38,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
+
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: build
 
       - name: Build and verify
         run: .github/scripts/mvn-retry.sh -B --no-transfer-progress verify
@@ -71,9 +74,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
+
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: quarkus-${{ matrix.quarkus-version }}
 
       - name: QuarkusIT and QuarkusExtensionIT on Quarkus ${{ matrix.quarkus-version }}
         run: |
@@ -114,9 +120,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
+
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: log4j2-${{ matrix.log4j2-version }}
 
       - name: Log4j ${{ matrix.log4j2-version }}, ${{ matrix.mode }}
         run: |
@@ -146,9 +155,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
+
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: bench
 
       - name: Build the benchmarks
         run: .github/scripts/mvn-retry.sh -B --no-transfer-progress -Pbench -pl logaperture-bench -am package -DskipTests
