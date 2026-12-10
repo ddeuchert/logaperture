@@ -88,7 +88,7 @@ public record InstanceName(String name, String source) {
      * I6: one token for the audit line, whatever was configured, at most {@value #MAX_LENGTH} characters
      * (counted as Unicode code points). Display only; the state file hashes the raw value.
      */
-    static String display(String raw) {
+    public static String display(String raw) {
         String trimmed = raw.strip();
         StringBuilder shown = new StringBuilder(Math.min(trimmed.length(), MAX_LENGTH));
         trimmed.codePoints().limit(MAX_LENGTH).forEach(c -> shown.appendCodePoint(unsafe(c) ? '_' : c));

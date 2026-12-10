@@ -34,6 +34,7 @@ import org.logaperture.hub.client.NodeEngine;
 import org.logaperture.hub.control.OpenJson;
 import org.logaperture.hub.protocol.JsonException;
 import org.logaperture.hub.protocol.Messages.Answer;
+import org.logaperture.hub.protocol.Messages.Result;
 import org.logaperture.hub.protocol.Protocol;
 import org.logaperture.hub.protocol.Setting;
 
@@ -52,6 +53,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -66,6 +69,9 @@ final class HubEngine implements NodeEngine {
     private final String fleet;
     private final String delivery;
     private final String containerId;
+    /** The fleet's levels and rules applied here, by logger and by rule id, with their details (W4). */
+    private final Map<String, String> standingLevels = new ConcurrentHashMap<>();
+    private final Map<String, String> standingRules = new ConcurrentHashMap<>();
     /** The agent's control surface, as an MXBean registered nowhere: reads run against it (slice 4). */
     private final StandardMBean surface;
     /** The link's findings for the read running now; reads run one at a time, on the link's read thread. */
@@ -221,7 +227,16 @@ final class HubEngine implements NodeEngine {
             }
             return Outcome.applied();
         };
-        return run(revision, setting.request(), setting.operator(), applyIt);
+        Outcome outcome = run(revision, setting.request(), setting.operator(), applyIt);
+        if (outcome.result() == Result.APPLIED) {
+            String detail = detail(revision, setting.request(), setting.operator());
+            if (setting.kind() == Setting.Kind.LEVEL) {
+                standingLevels.put(setting.logger(), detail);
+            } else {
+                standingRules.put(setting.id(), detail);
+            }
+        }
+        return outcome;
     }
 
     @Override
@@ -234,7 +249,37 @@ final class HubEngine implements NodeEngine {
             }
             return Outcome.applied();
         };
-        return run(revision, request, operator != null ? operator : setting.operator(), removeIt);
+        Outcome outcome = run(revision, request, operator != null ? operator : setting.operator(), removeIt);
+        if (outcome.result() == Result.APPLIED) {
+            if (setting.kind() == Setting.Kind.LEVEL) {
+                standingLevels.remove(setting.logger());
+            } else {
+                standingRules.remove(setting.id());
+            }
+        }
+        return outcome;
+    }
+
+    /**
+     * The details of the fleet setting an audit record re-applies (doc/specs/hub-wildfly.md W4): the rule whose id
+     * starts {@code newValue}, else the level on {@code loggerName}. {@link ManagedStart} hands this to {@link
+     * CallOrigin#standing} while the client runs.
+     */
+    String standingDetail(String loggerName, String newValue) {
+        return standingDetail(standingLevels, standingRules, loggerName, newValue);
+    }
+
+    /** A rule's audit value is its id, then its kind ({@code r-6e7d (drop)}); a level's is the level. */
+    static String standingDetail(Map<String, String> levels, Map<String, String> rules, String loggerName,
+            String newValue) {
+        if (newValue != null) {
+            for (Map.Entry<String, String> rule : rules.entrySet()) {
+                if (newValue.equals(rule.getKey()) || newValue.startsWith(rule.getKey() + " ")) {
+                    return rule.getValue();
+                }
+            }
+        }
+        return loggerName == null ? null : levels.get(loggerName);
     }
 
     @Override
@@ -251,10 +296,15 @@ final class HubEngine implements NodeEngine {
         return null;
     }
 
+    /** What a fleet change's audit records carry (C17). */
+    private String detail(long revision, String request, String operator) {
+        return CallOrigin.FLEET_DETAIL_PREFIX + fleet + " revision=" + revision
+                + (request == null ? "" : " request=" + request) + " operator=" + operator;
+    }
+
     /** Runs a change as the hub's (C17), turning the engine's refusals into the outcome the hub is told (#9). */
     private Outcome run(long revision, String request, String operator, Supplier<Outcome> change) {
-        String detail = "fleet=" + fleet + " revision=" + revision + (request == null ? "" : " request=" + request)
-                + " operator=" + operator;
+        String detail = detail(revision, request, operator);
         try {
             return CallOrigin.as(CallOrigin.HUB_SOURCE, detail, change);
         } catch (CapabilityDeniedException e) {
@@ -317,9 +367,26 @@ final class HubEngine implements NodeEngine {
         return names;
     }
 
-    /** The #260 instance name, else the host name (C9). */
+    /**
+     * The #260 instance name, else WildFly's {@code jboss.node.name} (doc/specs/hub-wildfly.md W3: several servers on
+     * one host each have their own), else the host name (C9).
+     */
     static String instanceName() {
-        return InstanceName.current().map(InstanceName::name).orElseGet(HubEngine::hostName);
+        return instanceName(InstanceName.current(), System.getProperty(JBOSS_NODE_NAME), HubEngine::hostName);
+    }
+
+    /** WildFly's name for the server: the host name unless set, and unique per server where several share a host. */
+    static final String JBOSS_NODE_NAME = "jboss.node.name";
+
+    static String instanceName(java.util.Optional<InstanceName> platform, String jbossNodeName,
+            Supplier<String> hostName) {
+        if (platform.isPresent()) {
+            return platform.get().name();
+        }
+        if (jbossNodeName != null && !jbossNodeName.isBlank()) {
+            return InstanceName.display(jbossNodeName);
+        }
+        return hostName.get();
     }
 
     private static String hostName() {

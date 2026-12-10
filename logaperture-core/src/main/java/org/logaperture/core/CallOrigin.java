@@ -64,6 +64,50 @@ public final class CallOrigin {
         return origin == null ? fixed : origin.source();
     }
 
+    /**
+     * The details of the fleet setting a re-applied override or rule belongs to (doc/specs/hub-wildfly.md W4). The
+     * verification sweep and a logging context that registers late re-apply settings outside {@link #as}; their audit
+     * records ask this, so they still name the fleet, revision, request and operator.
+     */
+    @FunctionalInterface
+    public interface Standing {
+
+        /**
+         * @param loggerName the logger the record is about
+         * @param newValue   what the record says was set: a level, or a rule's {@code "<id> (<action>)"}
+         * @return the setting's details, or {@code null} when no fleet setting matches
+         */
+        String detail(String loggerName, String newValue);
+    }
+
+    private static volatile Standing standing;
+
+    /** Set by a managed node's hub client while it runs; {@code null} to clear. */
+    public static void standing(Standing lookup) {
+        standing = lookup;
+    }
+
+    /** The details of the fleet setting behind a re-applied change, or {@code null}. Never throws. */
+    static String standingDetail(String loggerName, String newValue) {
+        Standing lookup = standing;
+        if (lookup == null || loggerName == null) {
+            return null;
+        }
+        try {
+            return lookup.detail(loggerName, newValue);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Whether {@code origin} is a fleet setting's details, printed as its own fields (C17). */
+    static boolean isFleetDetail(String origin) {
+        return origin != null && origin.startsWith(FLEET_DETAIL_PREFIX);
+    }
+
+    /** How a fleet setting's details start: {@code fleet=… revision=… request=… operator=…}. */
+    public static final String FLEET_DETAIL_PREFIX = "fleet=";
+
     /** What made a change now beyond its source, or {@code null} outside {@link #as}. */
     static String detail() {
         Origin origin = CURRENT.get();

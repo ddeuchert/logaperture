@@ -64,4 +64,5 @@ BETA2-DRAFT.md
 # --- dev/quarkus: driver state (pid, app output, LogAperture home, variant builds) ---
 dev/quarkus/run/
 dev/wildfly/deployments-plain/
+dev/wildfly/hub/
 .attach_pid*

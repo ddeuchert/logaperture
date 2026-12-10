@@ -54,13 +54,20 @@ class AgentBootstrapTest {
                 AgentBootstrap.claimedMessage("extension"));
     }
 
-    /** doc/specs/hub.md C12: WildFly isn't managed in this release; it says so and runs as usual. */
+    /**
+     * doc/specs/hub-wildfly.md (#473): {@code --hub} makes a JVM managed whatever its container, WildFly included,
+     * which C12 used to refuse.
+     */
     @Test
-    void aWildFlyServerIgnoresTheHubSettings() {
-        AgentBootstrap.manage("wildfly", new AgentArguments.Hub("https://10.1.0.4/?fleet=Orders", java.util.List.of(
-                "sha256/x"), "/run/secrets/join", null));
+    void theHubSettingsMakeTheJvmManaged() {
+        try {
+            AgentBootstrap.manage(new AgentArguments.Hub("https://10.1.0.4/?fleet=Orders", java.util.List.of(
+                    "sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I="), "/run/secrets/join", null));
 
-        org.junit.jupiter.api.Assertions.assertFalse(org.logaperture.core.ManagedMode.isManaged());
-        assertEquals(null, System.getProperty(org.logaperture.core.ManagedMode.FLEET_PROPERTY));
+            org.junit.jupiter.api.Assertions.assertTrue(org.logaperture.core.ManagedMode.isManaged());
+            assertEquals("Orders", System.getProperty(org.logaperture.core.ManagedMode.FLEET_PROPERTY));
+        } finally {
+            org.logaperture.startup.ManagedStart.leave();
+        }
     }
 }

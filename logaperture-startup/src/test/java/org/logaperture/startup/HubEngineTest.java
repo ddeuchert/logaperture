@@ -54,4 +54,31 @@ class HubEngineTest {
         assertEquals("the default handlers didn't follow: the node's policy doesn't grant handler.lower.",
                 HubEngine.followDenied("HANDLER_LOWER").message());
     }
+
+    /** doc/specs/hub-wildfly.md W3: platform name, then jboss.node.name, then the host name. */
+    @Test
+    void aNodeIsNamedByItsPlatformThenItsWildFlyNodeNameThenItsHost() {
+        java.util.function.Supplier<String> host = () -> "vm-7";
+        assertEquals("orders-5f8c9", HubEngine.instanceName(java.util.Optional.of(new org.logaperture.core.InstanceName(
+                "orders-5f8c9", org.logaperture.core.InstanceName.KUBERNETES)), "server-two", host));
+        assertEquals("server-two", HubEngine.instanceName(java.util.Optional.empty(), "server-two", host));
+        assertEquals("server_two", HubEngine.instanceName(java.util.Optional.empty(), " server two ", host));
+        assertEquals("vm-7", HubEngine.instanceName(java.util.Optional.empty(), null, host));
+        assertEquals("vm-7", HubEngine.instanceName(java.util.Optional.empty(), " ", host));
+    }
+
+    /** doc/specs/hub-wildfly.md W4: a re-apply finds the fleet setting it re-applies, a rule by its id. */
+    @Test
+    void aReapplyFindsTheFleetSettingItRestores() {
+        java.util.Map<String, String> levels = java.util.Map.of("com.acme", "fleet=orders revision=1 operator=dana");
+        java.util.Map<String, String> rules = java.util.Map.of("r-6e7d", "fleet=orders revision=2 operator=dana");
+
+        assertEquals("fleet=orders revision=1 operator=dana",
+                HubEngine.standingDetail(levels, rules, "com.acme", "DEBUG"));
+        assertEquals("fleet=orders revision=2 operator=dana",
+                HubEngine.standingDetail(levels, rules, "com.acme", "r-6e7d (drop)"));
+        assertEquals("fleet=orders revision=1 operator=dana",
+                HubEngine.standingDetail(levels, rules, "com.acme", "r-6e7dx (drop)"), "another rule's id isn't this one");
+        assertEquals(null, HubEngine.standingDetail(levels, rules, "com.other", "DEBUG"));
+    }
 }

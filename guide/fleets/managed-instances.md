@@ -51,11 +51,48 @@ In dev and test mode the application doesn't join the hub unless
 `quarkus.logaperture.hub.dev-and-test=true`, so a developer's machine never joins a real fleet. See
 [Quarkus extension configuration](../reference/quarkus-extension-config.md).
 
+## On WildFly
+
+Put the hub's settings on the agent's line in `$JBOSS_HOME/bin/standalone.conf`, where
+[the agent is installed](../get-started/install-wildfly.md):
+
+```sh
+JAVA_OPTS="$JAVA_OPTS -javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://10.1.0.4:8443/?fleet=orders,--hub-pin=sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=,--hub-pin=sha256/<spare>,--hub-token-file=/run/secrets/logaperture-join"
+```
+
+The server says it is managed when it starts:
+
+```
+[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (WildFly): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] connected to fleet orders on hub prod-hub at 10.1.0.4:8443
+```
+
+Only standalone servers can be managed, as only they run the agent.
+
+A fleet's levels and rules reach the server's own logging and each deployment that brings its own
+logging framework, as `logctl` changes do on one server. A fleet `set logger` makes the console
+handler follow, so the lines show on the console as well as in `server.log`.
+
+The fleet's settings stay when the server's logging is changed under them, as on one server:
+
+- **A management change** (`jboss-cli.sh`, the management console) to a logger the fleet sets is put
+  back within the [sweep interval](../reference/agent-options.md). The audit line names the fleet setting
+  it restored:
+
+```
+[logaperture-audit] 2026-12-10T02:45:01.905584167Z action=MUTATION principal=jboss source=verification-sweep logger=com.acme previous=WARN new=DEBUG reason=incident 42 fleet=Orders revision=1 request=c6a2b941-1bf3-423e-84b6-6ea9d43d5395 operator=dana
+```
+
+- **`:reload`** keeps the JVM, so the server stays in its fleet. Deployments come back with the fleet's
+  settings, with `source=resume` and the same fleet fields in the audit.
+- **`:shutdown`** says goodbye to the hub; on the next start the server takes the fleet's settings again.
+
 ## Name each instance
 
 Each instance shows under a name: the App Service instance id, the Kubernetes pod name, or
-`-Dlogaperture.instanceId` when you set it; otherwise the host's name. Instances that share a host
-need `-Dlogaperture.instanceId` to be told apart.
+`-Dlogaperture.instanceId` when you set it; on WildFly, then `jboss.node.name`; otherwise the host's
+name. Instances that share a host need `-Dlogaperture.instanceId` to be told apart, or, on WildFly,
+their own `-Djboss.node.name`.
 
 ## Give the agent to the application only
 
