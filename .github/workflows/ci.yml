@@ -38,12 +38,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
 
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: build
+
       - name: Build and verify
-        run: ./mvnw -B --no-transfer-progress verify
+        run: .github/scripts/mvn-retry.sh -B --no-transfer-progress verify
 
       - name: Upload failure surefire/failsafe reports
         if: failure()
@@ -71,13 +74,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
 
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: quarkus-${{ matrix.quarkus-version }}
+
       - name: QuarkusIT and QuarkusExtensionIT on Quarkus ${{ matrix.quarkus-version }}
         run: |
-          ./mvnw -B --no-transfer-progress -Pquarkus -Dquarkus.version=${{ matrix.quarkus-version }} \
+          .github/scripts/mvn-retry.sh -B --no-transfer-progress -Pquarkus -Dquarkus.version=${{ matrix.quarkus-version }} \
             -pl logaperture-it -am verify \
             -Dit.test='Quarkus*IT' -Dfailsafe.failIfNoSpecifiedTests=false \
             -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false
@@ -114,13 +120,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
 
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: log4j2-${{ matrix.log4j2-version }}
+
       - name: Log4j ${{ matrix.log4j2-version }}, ${{ matrix.mode }}
         run: |
-          ./mvnw -B --no-transfer-progress -pl logaperture-adapter-log4j2,logaperture-agent -am verify \
+          .github/scripts/mvn-retry.sh -B --no-transfer-progress -pl logaperture-adapter-log4j2,logaperture-agent -am verify \
             -Dlog4j2.version=${{ matrix.log4j2-version }} -Dlog4j2.mode=${{ matrix.mode }} \
             -Dtest='org/logaperture/adapter/log4j2/*Test' -Dit.test='BundledLog4j2*IT' \
             -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
@@ -146,12 +155,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - uses: ./.github/actions/prepare-mvnw
 
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: bench
+
       - name: Build the benchmarks
-        run: ./mvnw -B --no-transfer-progress -Pbench -pl logaperture-bench -am package -DskipTests
+        run: .github/scripts/mvn-retry.sh -B --no-transfer-progress -Pbench -pl logaperture-bench -am package -DskipTests
 
       - name: Run every benchmark once
         run: |
