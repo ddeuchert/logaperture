@@ -1606,6 +1606,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#several-wildfly-servers-show-the-same-name" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several WildFly servers show the same name
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-instance-stays-out-of-date" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2417,6 +2428,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#several-wildfly-servers-show-the-same-name" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several WildFly servers show the same name
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-instance-stays-out-of-date" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2503,6 +2525,10 @@ port in <code>--hub</code>, and the firewalls between them. It keeps retrying, w
 tries.</p>
 <p><strong>A fleet name with a typo</strong> creates a new fleet. <code>logctl list fleets</code> warns about fleets whose names
 are close.</p>
+<h2 id="several-wildfly-servers-show-the-same-name">Several WildFly servers show the same name<a class="headerlink" href="#several-wildfly-servers-show-the-same-name" title="Permanent link">&para;</a></h2>
+<p>Servers on one host show under the host's name unless each has its own <code>jboss.node.name</code>. Start each
+with <code>-Djboss.node.name=&lt;name&gt;</code>, or <code>-Dlogaperture.instanceId=&lt;name&gt;</code>. See
+<a href="../managed-instances/#name-each-instance">Name each instance</a>.</p>
 <h2 id="an-instance-stays-out-of-date">An instance stays <code>out of date</code><a class="headerlink" href="#an-instance-stays-out-of-date" title="Permanent link">&para;</a></h2>
 <p>It didn't confirm the change within <code>--wait</code>. If it is disconnected, the row says since when; it takes
 the fleet's settings when it connects again. If it is connected, run <code>logctl --fleet &lt;name&gt; doctor

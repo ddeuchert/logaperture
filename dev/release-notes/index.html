@@ -3314,6 +3314,12 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
   and the exit code says whether every instance succeeded: <code>8</code> for mixed results, <code>9</code> when the instances
   couldn't be listed. Each instance needs <code>logctl</code>: on App Service at <code>/home/logaperture/bin/logctl</code>, on
   Kubernetes in the container (issue #429; <code>doc/specs/exec-fan-out.md</code>).</li>
+<li><strong>A standalone WildFly server can join a LogAperture Hub fleet.</strong> Put <code>--hub=…</code>, the pins and the join
+  token on the agent's line in <code>standalone.conf</code>, and the server takes its fleet's levels and <code>drop</code> and
+  <code>trim</code> rules, in its own logging and in each deployment's own logging framework. A management change
+  or a <code>:reload</code> doesn't undo them, and the audit line of each re-applied setting names the fleet setting.
+  Servers on one host are told apart by <code>jboss.node.name</code>. Until now the agent ignored <code>--hub</code> on WildFly
+  (issue #473; <code>doc/specs/hub-wildfly.md</code>).</li>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>

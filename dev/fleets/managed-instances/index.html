@@ -1505,6 +1505,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#on-wildfly" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On WildFly
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#name-each-instance" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2428,6 +2439,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#on-wildfly" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On WildFly
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#name-each-instance" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2516,10 +2538,37 @@ orders  0         0         2      available
 <p>In dev and test mode the application doesn't join the hub unless
 <code>quarkus.logaperture.hub.dev-and-test=true</code>, so a developer's machine never joins a real fleet. See
 <a href="../../reference/quarkus-extension-config/">Quarkus extension configuration</a>.</p>
+<h2 id="on-wildfly">On WildFly<a class="headerlink" href="#on-wildfly" title="Permanent link">&para;</a></h2>
+<p>Put the hub's settings on the agent's line in <code>$JBOSS_HOME/bin/standalone.conf</code>, where
+<a href="../../get-started/install-wildfly/">the agent is installed</a>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">JAVA_OPTS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$JAVA_OPTS</span><span class="s2"> -javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://10.1.0.4:8443/?fleet=orders,--hub-pin=sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=,--hub-pin=sha256/&lt;spare&gt;,--hub-token-file=/run/secrets/logaperture-join"</span>
+</code></pre></div>
+<p>The server says it is managed when it starts:</p>
+<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (WildFly): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] connected to fleet orders on hub prod-hub at 10.1.0.4:8443
+</code></pre></div>
+<p>Only standalone servers can be managed, as only they run the agent.</p>
+<p>A fleet's levels and rules reach the server's own logging and each deployment that brings its own
+logging framework, as <code>logctl</code> changes do on one server. A fleet <code>set logger</code> makes the console
+handler follow, so the lines show on the console as well as in <code>server.log</code>.</p>
+<p>The fleet's settings stay when the server's logging is changed under them, as on one server:</p>
+<ul>
+<li><strong>A management change</strong> (<code>jboss-cli.sh</code>, the management console) to a logger the fleet sets is put
+  back within the <a href="../../reference/agent-options/">sweep interval</a>. The audit line names the fleet setting
+  it restored:</li>
+</ul>
+<div class="highlight"><pre><span></span><code>[logaperture-audit] 2026-12-10T02:45:01.905584167Z action=MUTATION principal=jboss source=verification-sweep logger=com.acme previous=WARN new=DEBUG reason=incident 42 fleet=Orders revision=1 request=c6a2b941-1bf3-423e-84b6-6ea9d43d5395 operator=dana
+</code></pre></div>
+<ul>
+<li><strong><code>:reload</code></strong> keeps the JVM, so the server stays in its fleet. Deployments come back with the fleet's
+  settings, with <code>source=resume</code> and the same fleet fields in the audit.</li>
+<li><strong><code>:shutdown</code></strong> says goodbye to the hub; on the next start the server takes the fleet's settings again.</li>
+</ul>
 <h2 id="name-each-instance">Name each instance<a class="headerlink" href="#name-each-instance" title="Permanent link">&para;</a></h2>
 <p>Each instance shows under a name: the App Service instance id, the Kubernetes pod name, or
-<code>-Dlogaperture.instanceId</code> when you set it; otherwise the host's name. Instances that share a host
-need <code>-Dlogaperture.instanceId</code> to be told apart.</p>
+<code>-Dlogaperture.instanceId</code> when you set it; on WildFly, then <code>jboss.node.name</code>; otherwise the host's
+name. Instances that share a host need <code>-Dlogaperture.instanceId</code> to be told apart, or, on WildFly,
+their own <code>-Djboss.node.name</code>.</p>
 <h2 id="give-the-agent-to-the-application-only">Give the agent to the application only<a class="headerlink" href="#give-the-agent-to-the-application-only" title="Permanent link">&para;</a></h2>
 <p>Put the agent and its hub settings on the application's own start command: the container's
 <code>command</code> and <code>args</code> on Kubernetes, or the startup command or the <code>JAVA_OPTS</code> app setting on App
