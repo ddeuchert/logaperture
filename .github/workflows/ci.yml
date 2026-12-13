@@ -142,6 +142,31 @@ jobs:
           path: '**/target/*-reports/'
           if-no-files-found: ignore
 
+  azure-examples:
+    # doc/specs/azure-test-environments.md T7: the scripts' syntax, the manifests, the privacy check and the
+    # sample shop's build. Creates nothing on Azure.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the scripts, the manifests and that nothing private is committed
+        run: .github/scripts/check-azure-examples.sh
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: ./.github/actions/prepare-mvnw
+
+      - uses: ./.github/actions/maven-cache
+        with:
+          name: azure-examples
+
+      - name: Build the sample shop
+        run: .github/scripts/mvn-retry.sh -B --no-transfer-progress -f examples/azure/shop/pom.xml package
+
   bench-smoke:
     # doc/specs/overhead-benchmarks.md Decision #4: every benchmark runs once, with no threshold,
     # so a scenario that throws or silently installs nothing fails here. The published numbers

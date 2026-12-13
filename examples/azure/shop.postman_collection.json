@@ -1,0 +1,651 @@
+{
+  "info": {
+    "name": "LogAperture sample shop",
+    "description": "Drives the sample shop of the Azure test environments. Set the baseUrl variable to the address ./status.sh shows. Every answer starts with the instance that gave it; all=true runs the request on all three. Only the IP address that set the environment up is let in.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://paste-the-address-from-status.sh"
+    }
+  ],
+  "item": [
+    {
+      "name": "Which instance am I on?",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            ""
+          ]
+        },
+        "description": "Send it a few times: the load balancer picks an instance each time."
+      },
+      "response": []
+    },
+    {
+      "name": "Log a line",
+      "description": "Logs once for each part of the logger's name (org, org.logaperture, ...). level: trace, debug, info, warn, error. implementation: slf4j, jul, log4j. exception: connect, illegal_state.",
+      "item": [
+        {
+          "name": "INFO, defaults",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "DEBUG, one instance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?logger=org.logaperture.demo.Checkout&level=debug&message=order detail",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "logger",
+                  "value": "org.logaperture.demo.Checkout"
+                },
+                {
+                  "key": "level",
+                  "value": "debug"
+                },
+                {
+                  "key": "message",
+                  "value": "order detail"
+                }
+              ]
+            },
+            "description": "Hidden until you raise the logger on the fleet."
+          },
+          "response": []
+        },
+        {
+          "name": "DEBUG, all instances",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?logger=org.logaperture.demo.Checkout&level=debug&message=order detail&all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "logger",
+                  "value": "org.logaperture.demo.Checkout"
+                },
+                {
+                  "key": "level",
+                  "value": "debug"
+                },
+                {
+                  "key": "message",
+                  "value": "order detail"
+                },
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Hidden until you raise the logger on the fleet."
+          },
+          "response": []
+        },
+        {
+          "name": "TRACE, all instances",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?logger=org.logaperture.demo.Checkout&level=trace&message=order trace&all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "logger",
+                  "value": "org.logaperture.demo.Checkout"
+                },
+                {
+                  "key": "level",
+                  "value": "trace"
+                },
+                {
+                  "key": "message",
+                  "value": "order trace"
+                },
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Hidden until you set the logger to TRACE on the fleet."
+          },
+          "response": []
+        },
+        {
+          "name": "ERROR",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?level=error",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "level",
+                  "value": "error"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "WARN through java.util.logging",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?level=warn&implementation=jul",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "level",
+                  "value": "warn"
+                },
+                {
+                  "key": "implementation",
+                  "value": "jul"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "INFO through Log4j's API",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?logger=org.logaperture.demo.Checkout&message=order placed&implementation=log4j",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "logger",
+                  "value": "org.logaperture.demo.Checkout"
+                },
+                {
+                  "key": "message",
+                  "value": "order placed"
+                },
+                {
+                  "key": "implementation",
+                  "value": "log4j"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "WARN with ConnectException",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?logger=org.demo&level=warn&message=This has an exception&exception=connect",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "logger",
+                  "value": "org.demo"
+                },
+                {
+                  "key": "level",
+                  "value": "warn"
+                },
+                {
+                  "key": "message",
+                  "value": "This has an exception"
+                },
+                {
+                  "key": "exception",
+                  "value": "connect"
+                }
+              ]
+            },
+            "description": "For trim rules with --throwable java.net.ConnectException."
+          },
+          "response": []
+        },
+        {
+          "name": "WARN with IllegalStateException",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?logger=org.demo&level=warn&exception=illegal_state",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "logger",
+                  "value": "org.demo"
+                },
+                {
+                  "key": "level",
+                  "value": "warn"
+                },
+                {
+                  "key": "exception",
+                  "value": "illegal_state"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown level (400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?level=verbose",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "level",
+                  "value": "verbose"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Timer",
+      "description": "Logs every level through all three APIs as org.logaperture.sample.work.Worker.",
+      "item": [
+        {
+          "name": "Start on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/timer/start?periodMs=2000&restart=true&all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "timer",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "periodMs",
+                  "value": "2000"
+                },
+                {
+                  "key": "restart",
+                  "value": "true"
+                },
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Status of one instance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/timer/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "timer",
+                "status"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Stop on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/timer/stop?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "timer",
+                "stop"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Shop demo",
+      "description": "A small shop that logs like a real application. Stop the flood and the retry storm when you've finished: at most 0.5 GB of logs a day is taken in.",
+      "item": [
+        {
+          "name": "Shop: start on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/start?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Status of one instance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "status"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Payment outage: start on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/payment-outage/start?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "payment-outage",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Every order's first payment fails, with a nested stack trace. Needs the shop running."
+          },
+          "response": []
+        },
+        {
+          "name": "Payment outage: stop on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/payment-outage/stop?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "payment-outage",
+                "stop"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Flood: start on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/flood/start?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "flood",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Stock sync fails 20 times a second on each instance, with a stack trace."
+          },
+          "response": []
+        },
+        {
+          "name": "Flood: stop on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/flood/stop?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "flood",
+                "stop"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Retry storm: start on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/retry-storm/start?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "retry-storm",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "100 lines a second on each instance."
+          },
+          "response": []
+        },
+        {
+          "name": "Retry storm: stop on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/retry-storm/stop?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "retry-storm",
+                "stop"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "STOP EVERYTHING on all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/demo/stop?all=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "demo",
+                "stop"
+              ],
+              "query": [
+                {
+                  "key": "all",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Stops the shop, outage, flood and storm. The timer has its own stop."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
