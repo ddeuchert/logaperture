@@ -38,13 +38,20 @@ step() { local k="DONE_$1"; [ "${!k:-0}" = 1 ] && return 0; say "$2"; "$1"; save
 azc() { az "$@" --subscription "$SUB" --only-show-errors; }
 
 operator_ip() {
-  local ip; ip=${OPERATOR_IP:-$(curl -fsS4 -m 10 https://api.ipify.org)} || return 1
-  [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+  local ip=${OPERATOR_IP:-} i again
+  if [ -z "$ip" ]; then
+    ip=$(curl -fsS4 -m 10 https://api.ipify.org) || { echo "Couldn't find your public IP address. Set OPERATOR_IP in settings.env" >&2; return 1; }
+    for i in 1 2 3 4; do
+      again=$(curl -fsS4 -m 10 https://api.ipify.org) || again=$ip
+      [ "$again" = "$ip" ] || { echo "Your public IP address keeps changing ($ip, then $again), so Azure can't let in only yours. Is a VPN on? Turn it off and try again" >&2; return 1; }
+    done
+  fi
+  [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "'$ip' isn't an IPv4 address. Set OPERATOR_IP in settings.env" >&2; return 1; }
   echo "$ip"
 }
 # Says so when the caller's address is no longer the one let in.
 ip_warning() {
-  local now; now=$(operator_ip 2> /dev/null) || return 0
+  local now; now=$(operator_ip 2>&1) || { printf '%s.\n\n' "$now"; return 0; }
   [ "$now" = "$OP_IP" ] || printf 'YOUR IP ADDRESS CHANGED from %s to %s, so you are refused. Run ./resume.sh.\n\n' "$OP_IP" "$now"
 }
 
@@ -71,7 +78,7 @@ begin() { # <name for the resource group> <what it creates>
   fi
   local account ip id
   account=$(az account show -o json --only-show-errors) || die "sign in with 'az login' first"
-  ip=$(operator_ip) || die "couldn't find your public IP address. Set OPERATOR_IP in settings.env"
+  ip=$(operator_ip) || die "nothing was changed"
   cat <<EOF
 
 Subscription:  $(jq -r .name <<< "$account")

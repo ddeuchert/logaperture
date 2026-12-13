@@ -29,7 +29,7 @@ start_cluster() {
   now_on
 }
 follow_ip() {
-  local ip; ip=$(operator_ip) || die "couldn't find your public IP address. Set OPERATOR_IP in settings.env"
+  local ip; ip=$(operator_ip) || die "stopped before letting any address in"
   [ "$ip" != "$OP_IP" ] || return 0
   say "Your IP address changed from $OP_IP to $ip. Letting only the new one in"
   if [ -n "${URL:-}" ]; then kc -n shop patch service shop --type merge -p "{\"spec\":{\"loadBalancerSourceRanges\":[\"$ip/32\"]}}" > /dev/null; fi

@@ -39,7 +39,7 @@ let_in() { # <address>: may reach the shop and its deployment site
   done
 }
 follow_ip() {
-  local ip scm; ip=$(operator_ip) || die "couldn't find your public IP address. Set OPERATOR_IP in settings.env"
+  local ip scm; ip=$(operator_ip) || die "stopped before letting any address in"
   [ "$ip" != "$OP_IP" ] || return 0
   say "Your IP address changed from $OP_IP to $ip. Letting only the new one in"
   azc network nsg rule update -g "$RG" --nsg-name hub-nsg -n ssh --source-address-prefixes "$ip/32" -o none

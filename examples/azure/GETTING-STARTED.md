@@ -32,6 +32,9 @@ You need an Azure subscription in which you may create resources, and a Linux co
 - for AKS, also Docker and `kubectl`
 - the [Postman](https://www.postman.com/downloads/) desktop app, or `curl`, to use the shop
 
+Turn off a VPN while you use the environment: only your own IP address is let in, and a VPN can change it for every
+connection.
+
 macOS, and Windows with WSL, haven't been tested yet.
 
 ## The steps

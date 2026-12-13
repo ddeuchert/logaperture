@@ -92,7 +92,8 @@ There is no VM to SSH into: the hub is a pod, and `logctl` runs in it. `./logctl
 - Stop the flood and the retry storm when you've finished, with **STOP EVERYTHING on all**. The timer has its own stop.
 
 **If you get a 403, or no answer,** the request probably came from another IP address. Only the computer that ran
-`setup.sh` is let in. Postman in a browser sends requests from Postman's servers, and a VPN changes your address. When
+`setup.sh` is let in. Postman in a browser sends requests from Postman's servers, and a VPN changes your
+address, sometimes for every connection: turn it off while you use the environment. When
 your own address has changed, `./status.sh` says so, and `./resume.sh` lets the new one in.
 
 Each pod places the same orders, because they come from a fixed seed. They aren't duplicated log lines.
