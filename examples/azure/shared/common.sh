@@ -112,8 +112,8 @@ get_logaperture() {
 # The sample shop, and the agent a user downloads, into state/dist/shop.
 build_shop() {
   say "Building the sample shop"
-  sh "$repo/mvnw" -q -B -f "$azure/shop/pom.xml" clean package || die "the shop's build failed"
-  rm -rf "$dist/shop"; cp -r "$azure/shop/target/quarkus-app" "$dist/shop"
+  sh "$repo/mvnw" -q -B -f "$azure/shop/pom.xml" -Dshop.target="$state/shop-target" clean package || die "the shop's build failed"
+  rm -rf "$dist/shop"; cp -r "$state/shop-target/quarkus-app" "$dist/shop"
   unzip -q -j -o "$dist/logaperture.zip" '*/lib/logaperture-agent.jar' -d "$dist/shop"
 }
 
@@ -144,14 +144,20 @@ logs_link() { echo "https://portal.azure.com/#resource/subscriptions/$SUB/resour
 
 # logctl answers for the fleet: each environment defines logctl_hub, which runs logctl on the hub.
 joined() { logctl_hub --json list fleets 2> /dev/null | jq -r --arg f $FLEET '[.fleets[] | select(.name == $f) | .nodes] | add // 0' 2> /dev/null || echo 0; }
-wait_fleet() {
-  say "Waiting for the $COUNT instances to join fleet $FLEET"
-  local i n=0; for i in $(seq 60); do
-    n=$(joined); [ "${n:-0}" -ge $COUNT ] && return 0
+wait_fleet() { # [seconds]: how long exactly COUNT must have been connected, so that replaced instances are gone
+  local settle=${1:-0} i n=0 since=0
+  say "Waiting for the $COUNT instances to join fleet $FLEET$([ "$settle" = 0 ] || echo ", and for any they replace to leave (3 to 5 minutes)")"
+  for i in $(seq 90); do
+    n=$(joined); n=${n:-0}
+    if [ "$settle" = 0 ]; then [ "$n" -lt $COUNT ] || return 0
+    elif [ "$n" != $COUNT ]; then since=0
+    elif [ "$since" = 0 ]; then since=$(date +%s)
+    elif [ $(( $(date +%s) - since )) -ge "$settle" ]; then return 0; fi
     [ -z "${URL:-}" ] || curl -s -o /dev/null -m 10 "$URL/" || true
     sleep 10
   done
-  die "only ${n:-0} of $COUNT have joined after 10 minutes. See ./status.sh"
+  [ "$n" -ge $COUNT ] || die "only $n of $COUNT have joined after 15 minutes. See ./status.sh"
+  say "The fleet still counts $n instances, not $COUNT. App Service may be replacing some: see ./status.sh in a few minutes"
 }
 
 # Deletes the resource group, and says it's gone only when Azure confirms it.

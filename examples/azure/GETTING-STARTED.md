@@ -98,6 +98,9 @@ Run it whenever you need one of those.
 4. Open the **Logs** link from `status.sh`, choose **Queries**, then **Shop**, and run **5. DEBUG and TRACE**. After 1 to 3
    minutes it shows a line from each of the three instances. Ten minutes after the change, the logger goes back by itself.
 
+   Nothing there? Just after setup, Azure can take a few minutes to start collecting, and lines logged before that never
+   arrive. Send the request again.
+
 ### 6. Stop, or finish
 
 ```sh

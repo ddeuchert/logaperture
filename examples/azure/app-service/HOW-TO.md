@@ -125,6 +125,8 @@ level, logger and instance from the line.
 
 Or open **Log stream** on the app in the Azure portal.
 
+Just after setup, Azure can take a few minutes to start collecting. Lines logged before that never arrive.
+
 At most 0.5 GB a day is taken in, so a forgotten flood can't cost much. Once that's used up, the rest of the day's lines
 are missing from the combined log.
 

@@ -78,7 +78,7 @@ examples/azure/
 
 | Command | Does |
 |---|---|
-| `setup.sh` | Gets LogAperture, builds the shop, creates everything in Azure, installs, waits for the fleet. Run again after a failure, it carries on from the step that failed. |
+| `setup.sh` | Gets LogAperture, builds the shop, creates everything in Azure, installs, and waits until exactly three instances are in the fleet. Run again after a failure, it carries on from the step that failed. |
 | `status.sh` | What is running, the fleet, the address for Postman, how to reach `logctl` (for App Service the SSH host, port, user, key file and full command), the link to the logs, the rough cost. Warns when the caller's IP address has changed. |
 | `pause.sh` | Stops what can be stopped: the hub's VM, or the cluster's nodes. Says what still costs money. |
 | `resume.sh` | Starts it again, lets the caller's current IP address in, and waits for the fleet. |

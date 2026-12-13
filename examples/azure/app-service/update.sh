@@ -20,4 +20,4 @@ options "$@"; ready
 get_logaperture; build_shop
 follow_ip; start_vm; queries
 install_hub; install_shop
-say "Updated to LogAperture $VERSION. For about 90 seconds the fleet still counts the instances that were replaced."
+say "Updated to LogAperture $VERSION."

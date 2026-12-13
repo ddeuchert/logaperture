@@ -72,11 +72,12 @@ step group "Creating resource group $RG"
 # First, since Azure sometimes refuses it for hours after many plans were created: nothing else costs money by then.
 step plan "Creating the App Service plan: $COUNT instances"
 step network "Creating the network"
-step hub_vm "Creating the hub's VM"
-step prepare_vm "Preparing the VM: a JDK and the hub's storage disk"
+# Before the VM: App Service starts sending logs only some minutes after it is told to.
 step app "Creating the app"
 step logs "Creating the log workspace"
 step queries "Saving the log queries"
+step hub_vm "Creating the hub's VM"
+step prepare_vm "Preparing the VM: a JDK and the hub's storage disk"
 follow_ip; start_vm
 install_hub; install_shop
 save READY 1; trap - EXIT

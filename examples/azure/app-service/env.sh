@@ -62,12 +62,12 @@ install_shop() {
   cp "$env/startup.sh" "$dist/shop/"; rm -f "$dist/shop.zip"
   jar --create --no-manifest --file "$dist/shop.zip" -C "$dist/shop" .
   local try; for try in 1 2 3; do # a new app's deployment site can take a while to be ready
-    azc webapp deploy -g "$RG" -n "$APP" --src-path "$dist/shop.zip" --type zip --track-status false -o none && break
+    azc webapp deploy -g "$RG" -n "$APP" --src-path "$dist/shop.zip" --type zip --restart true --track-status false -o none && break
     [ "$try" != 3 ] || die "couldn't deploy the shop"
     say "That didn't work. Trying again in a minute"; sleep 60
   done
-  azc webapp restart -g "$RG" -n "$APP" -o none
-  wait_fleet
+  # App Service doesn't let the instances it replaces say goodbye, so the fleet counts them for another 90 seconds.
+  wait_fleet 120
 }
 queries() {
   # App Service records every console line as "Informational", one row a line. So the level, logger and instance come from

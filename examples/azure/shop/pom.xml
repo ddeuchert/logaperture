@@ -32,6 +32,8 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- The classes that do the logging are the WildFly sample's own, compiled from there. -->
     <sample.sources>${project.basedir}/../../../logaperture-sample-war/src/main/java</sample.sources>
+    <!-- setup.sh gives each environment a folder of its own, so both can be set up at the same time. -->
+    <shop.target>${project.basedir}/target</shop.target>
   </properties>
   <dependencyManagement>
     <dependencies>
@@ -56,6 +58,7 @@
     </dependency>
   </dependencies>
   <build>
+    <directory>${shop.target}</directory>
     <plugins>
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
