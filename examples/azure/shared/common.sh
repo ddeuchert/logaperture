@@ -27,7 +27,11 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 need() { local t; for t in "$@"; do command -v "$t" > /dev/null || die "$t isn't installed. See 'Before you start' in GETTING-STARTED.md"; done; }
 confirm() { [ "${YES:-0}" = 1 ] && return 0; local a; read -r -p "$1 Type yes to continue: " a && [ "$a" = yes ] || die "stopped; nothing more was done"; }
 save() { printf '%s=%q\n' "$1" "$2" >> "$state/env"; printf -v "$1" '%s' "$2"; }
-load() { [ -f "$state/env" ] || die "nothing is set up here. Run ./setup.sh"; . "$state/env"; }
+load() {
+  [ -f "$state/env" ] || die "nothing is set up here. Run ./setup.sh"
+  chmod -R go= "$state" # a state folder copied from another computer may have lost this, and ssh refuses such a key
+  . "$state/env"
+}
 ready() { load; [ "${READY:-0}" = 1 ] || die "setup.sh didn't finish. Run it again to carry on, or ./teardown.sh"; }
 # Runs a step once: a step that finished is skipped when setup.sh is run again.
 step() { local k="DONE_$1"; [ "${!k:-0}" = 1 ] && return 0; say "$2"; "$1"; save "$k" 1; }
