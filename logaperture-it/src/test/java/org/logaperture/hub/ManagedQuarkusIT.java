@@ -83,7 +83,7 @@ class ManagedQuarkusIT {
     void theExtensionJoinsItsFleet_followsIt_andSaysGoodbye() throws Exception {
         app = startApp(List.of(), "-Dquarkus.logaperture.hub.url=" + testHub.url("Orders"),
                 "-Dquarkus.logaperture.hub.pins=" + testHub.pin,
-                "-Dquarkus.logaperture.hub.token-file=" + tokenFile);
+                "-Dquarkus.logaperture.hub.token-file=" + tokenFile, "-Dquarkus.log.console.level=INFO");
         await(() -> testHub.hub.nodes().connected("orders") == 1 && output().contains("connected to fleet Orders"),
                 "the node joins");
         assertTrue(output().contains("managed by hub 127.0.0.1:" + testHub.listener.port() + ", fleet Orders"),
@@ -97,6 +97,8 @@ class ManagedQuarkusIT {
         Ran set = logctl("--pid", self, "--fleet", "Orders", "set", "logger", WORKER, "TRACE", "for", "5m");
         assertEquals(0, set.exitCode(), set.stdout() + set.stderr());
         await(() -> get("/log?tag=fleet").contains("trace=true"), "the fleet's TRACE reaches the application");
+        Ran handlers = logctl("--pid", self, "--fleet", "Orders", "list", "handlers");
+        assertTrue(handlers.stdout().contains("follows " + WORKER), "the console follows (#488): " + handlers.stdout());
 
         Ran doctor = logctl("--pid", self, "--fleet", "Orders", "doctor");
         assertEquals(0, doctor.exitCode(), doctor.stdout() + doctor.stderr());

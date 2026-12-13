@@ -67,7 +67,8 @@ After `set logger <target> <level>` applies, a handler follows when **all** of t
 
 1. It's a member of `DEFAULT_HANDLERS` in that context.
 2. It's on the path of a logger that was just made more verbose (the same walk the WARN uses today:
-   the logger, its parents up to the root, stopping where `useParentHandlers` is off).
+   the logger, its parents up to the root, stopping where `useParentHandlers` is off). On Quarkus that means the handlers inside its
+   delayed handler, not the delayed handler itself (#488).
 3. Its level is stricter than `<level>`, so it would drop the records.
 4. **No override already covers it for long enough**: an operator `set handler`, `AUTO`, or group
    override that lets the records through for at least as long as the logger change means nothing

@@ -129,6 +129,28 @@ class QuarkusIT {
         assertTrue(doctor.contains(WORKER) && doctor.contains("only emits DEBUG"), doctor);
     }
 
+    /** Issue #488: the console is inside Quarkus's delayed handler, and still follows. */
+    @Test
+    void aConsoleAtInfo_followsTheLogger_andGoesBack() throws Exception {
+        App app = start("follow", "-Dquarkus.log.console.level=INFO");
+        app.get("/log?tag=before");
+
+        Logctl set = logctl(app, "set", "logger", WORKER, "DEBUG", "for", "5m");
+        assertEquals(0, set.exitCode(), set.stderr());
+        assertTrue(set.stdout().contains("handler console → AUTO, currently DEBUG   (follows " + WORKER + ")"), set.stdout());
+        assertFalse(set.stdout().contains("WARN:"), set.stdout());
+        app.get("/log?tag=during");
+        assertTrue(pollUntil(() -> app.output().contains("DEBUG-line during")), "DEBUG reached the console:\n" + app.output());
+
+        Logctl reset = logctl(app, "reset", "logger", WORKER);
+        assertEquals(0, reset.exitCode(), reset.stderr());
+        app.get("/log?tag=after");
+        String listed = logctl(app, "list", "handlers", "--show-all").stdout();
+        assertTrue(listed.lines().anyMatch(l -> l.startsWith("console ") && l.contains("INFO")), listed);
+        assertFalse(app.output().contains("DEBUG-line before"), app.output());
+        assertFalse(app.output().contains("DEBUG-line after"), app.output());
+    }
+
     @Test
     void handlersAreCataloguedByNameOrType_andTopCountsTheMainLogFile() throws Exception {
         App app = start("handlers");
@@ -217,8 +239,8 @@ class QuarkusIT {
 
     // --- the application under test ----------------------------------------------------------------
 
-    private App start(String stateName) throws Exception {
-        App app = new App(stateName);
+    private App start(String stateName, String... options) throws Exception {
+        App app = new App(stateName, List.of(options));
         started.add(app);
         app.start();
         return app;
@@ -229,9 +251,11 @@ class QuarkusIT {
         private final Path logFile;
         private final Path outputFile;
         private final int port;
+        private final List<String> options;
         private Process process;
 
-        App(String stateName) throws IOException {
+        App(String stateName, List<String> options) throws IOException {
+            this.options = options;
             this.home = Files.createDirectories(work.resolve("state-" + stateName));
             Files.createDirectories(work.resolve("logs"));
             this.logFile = work.resolve("logs").resolve(stateName + ".log");
@@ -241,7 +265,7 @@ class QuarkusIT {
 
         void start() throws Exception {
             Files.deleteIfExists(logFile);
-            List<String> command = List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-javaagent:" + agentJar,
                     "-Dlogaperture.home=" + home,
                     "-Dlogaperture.instanceId=quarkus-it",
@@ -259,8 +283,9 @@ class QuarkusIT {
                     "-Dquarkus.log.handler.file.\"ROOTA\".path=" + logFile.resolveSibling("roota.log"),
                     "-Dquarkus.log.handler.file.\"ROOTB\".enable=true",
                     "-Dquarkus.log.handler.file.\"ROOTB\".path=" + logFile.resolveSibling("rootb.log"),
-                    "-Dquarkus.log.handlers=ROOTA,ROOTB",
-                    "-jar", runJar.toString());
+                    "-Dquarkus.log.handlers=ROOTA,ROOTB"));
+            command.addAll(options);
+            command.addAll(List.of("-jar", runJar.toString()));
             ProcessBuilder builder = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(outputFile.toFile()));

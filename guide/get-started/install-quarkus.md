@@ -156,6 +156,9 @@ AUDIT             DEBUG  file      /tmp/cap/audit.log         DEBUG (FOR, revert
 DEFAULT_HANDLERS  —      —         (auto: console)            —
 ```
 
+If you gave the console a stricter level, such as `quarkus.log.console.level=INFO`, `set logger` brings
+it along for as long as the change lasts: see [The console follows](../how-to/raise-a-level.md#the-console-follows).
+
 `logctl set handler AUDIT DEBUG` changes that handler, as `FILE` is changed on WildFly. A handler
 listed under `quarkus.log.handlers` (the root) is named the same way. A named file handler needs
 `enable=true`: without it Quarkus attaches nothing and logs "linked to a category but not
