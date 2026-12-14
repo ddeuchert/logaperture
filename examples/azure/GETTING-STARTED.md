@@ -97,9 +97,11 @@ Run it whenever you need one of those.
    ```
 
    You should see three instances, each `applied`.
+   The shop's console only lets `INFO` and up through, so LogAperture opens it as well, for as long as your change lasts.
+   To see that, run the same command with `list handlers` in place of `set logger …`.
 3. Send **DEBUG, all instances** again.
 4. Open the **Logs** link from `status.sh`, choose **Queries**, then **Shop**, and run **5. DEBUG and TRACE**. After 1 to 3
-   minutes it shows a line from each of the three instances. Ten minutes after the change, the logger goes back by itself.
+   minutes, or about 5 just after setup, it shows a line from each of the three instances. Ten minutes after the change, the logger goes back by itself.
 
    Nothing there? Just after setup, Azure can take a few minutes to start collecting, and lines logged before that never
    arrive. Send the request again.
