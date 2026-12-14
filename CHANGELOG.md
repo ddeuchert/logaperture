@@ -54,6 +54,9 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Fixed
 
+- **Two `logctl` commands at the same time no longer disturb each other.** Looking for the application's JVM, one
+  could make the other print a thread dump in front of its result, which then couldn't be read as JSON. `logctl`
+  now leaves other `logctl` processes alone (issue #492).
 - **On Quarkus, the console follows `set logger`.** With the console at a stricter level than the one set
   (`quarkus.log.console.level=INFO`), `logctl` warned that it would drop the records and left it as it was.
   In a fleet the change said `applied`, and the records didn't show. Now the console lets them through until
