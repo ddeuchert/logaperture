@@ -3305,6 +3305,11 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
   in the release zip (also on Maven Central); one hub serves many fleets, keeps their settings on disk, and
   is set up, backed up, restored and repaired with <code>logctl hub …</code>. See the guide's new <strong>Manage a fleet</strong>
   section, with setup on a Linux host and on AKS (issue #448; <code>doc/specs/hub.md</code>).</li>
+<li><strong><code>logctl</code> asks for missing parts with <code>--fleet</code> and <code>--target</code> too.</strong> On a terminal, <code>set logger</code> and <code>list</code>
+  (and, with <code>--target</code>, <code>set handler</code> and <code>set default-handler</code>) ask the same questions as on one JVM. The
+  loggers and handlers to pick from are those of every instance, saying where they differ; the complete command
+  is shown and confirmed once. A logger pattern opens the list to pick from, with <code>--fleet</code> as well. Scripts
+  are unchanged (issue #485; <code>doc/specs/guided-commands-every-mode.md</code>).</li>
 <li><strong>One command on every instance of a clustered application.</strong> <code>logctl &lt;command&gt; --target
   appservice:orders-rg/orders</code> runs the command on each instance of an Azure App Service app (over SSH,
   through your own <code>az</code> sign-in), and <code>--target k8s:shop/deploy/orders</code> on each <code>Running</code> pod of a
