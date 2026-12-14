@@ -53,6 +53,10 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Fixed
 
+- **On Quarkus, the console follows `set logger`.** With the console at a stricter level than the one set
+  (`quarkus.log.console.level=INFO`), `logctl` warned that it would drop the records and left it as it was.
+  In a fleet the change said `applied`, and the records didn't show. Now the console lets them through until
+  the change ends, as on WildFly and a plain JVM (issue #488; `doc/specs/default-handlers-follow.md`).
 - **`logctl` reaches the application on Azure App Service's built-in Java stack.** That stack runs the
   application from `/home/site/wwwroot`, on a network share where the JVM ignores the attach request that
   `logctl` and `jcmd` use. So `logctl` in the SSH console, `--target appservice:` and `logctl attach` all
