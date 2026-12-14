@@ -2800,6 +2800,8 @@ file              ALL    file      /tmp/cap/quarkus-file.log  —
 AUDIT             DEBUG  file      /tmp/cap/audit.log         DEBUG (FOR, reverts in 3h 59m)
 DEFAULT_HANDLERS  —      —         (auto: console)            —
 </code></pre></div>
+<p>If you gave the console a stricter level, such as <code>quarkus.log.console.level=INFO</code>, <code>set logger</code> brings
+it along for as long as the change lasts: see <a href="../../how-to/raise-a-level/#the-console-follows">The console follows</a>.</p>
 <p><code>logctl set handler AUDIT DEBUG</code> changes that handler, as <code>FILE</code> is changed on WildFly. A handler
 listed under <code>quarkus.log.handlers</code> (the root) is named the same way. A named file handler needs
 <code>enable=true</code>: without it Quarkus attaches nothing and logs "linked to a category but not

@@ -3333,6 +3333,10 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>On Quarkus, the console follows <code>set logger</code>.</strong> With the console at a stricter level than the one set
+  (<code>quarkus.log.console.level=INFO</code>), <code>logctl</code> warned that it would drop the records and left it as it was.
+  In a fleet the change said <code>applied</code>, and the records didn't show. Now the console lets them through until
+  the change ends, as on WildFly and a plain JVM (issue #488; <code>doc/specs/default-handlers-follow.md</code>).</li>
 <li><strong><code>logctl</code> reaches the application on Azure App Service's built-in Java stack.</strong> That stack runs the
   application from <code>/home/site/wwwroot</code>, on a network share where the JVM ignores the attach request that
   <code>logctl</code> and <code>jcmd</code> use. So <code>logctl</code> in the SSH console, <code>--target appservice:</code> and <code>logctl attach</code> all
