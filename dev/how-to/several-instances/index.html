@@ -2655,7 +2655,7 @@ handler console → AUTO, currently TRACE   (follows org.acme.orders)
 
 2 of 2 instances done.
 </code></pre></div>
-<p>On a terminal, leave parts out of <code>set</code> and <code>logctl</code> asks for them, as on one JVM. It lists the instances,
+<p>On a terminal, leave parts out of <code>set</code> or <code>add rule</code> and <code>logctl</code> asks for them, as on one JVM. It lists the instances,
 reads their loggers and handlers once, and lets you pick:</p>
 <div class="highlight"><pre><span></span><code>$ logctl --target k8s:shop/deploy/orders set logger Payments
 Instances of k8s:shop/deploy/orders:
@@ -2742,8 +2742,8 @@ still running and prints what finished.</p>
 <p><code>--json</code> prints one document for all the instances, with each instance's own <code>--json</code> reply inside
 it. See <a href="../../reference/json-output/#several-instances">JSON output</a>.</p>
 <h2 id="what-cant-be-used-with-target">What can't be used with --target<a class="headerlink" href="#what-cant-be-used-with-target" title="Permanent link">&para;</a></h2>
-<p><code>attach</code> and <code>export vendor-defaults</code>. <code>reset</code>, <code>add rule</code>, <code>alter rule</code> and the recipe commands don't ask for
-missing parts here: give them in full.</p>
+<p><code>attach</code> and <code>export vendor-defaults</code>. <code>reset</code>, <code>alter rule</code> and the recipe commands don't ask for missing
+parts here: give them in full.</p>
 
 
 
