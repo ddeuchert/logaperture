@@ -838,7 +838,13 @@ public final class JulLoggingAdapter implements LoggingAdapter {
         List<HandlerRef> refs = new ArrayList<>();
         for (Logger current = logger(loggerName); current != null; current = current.getParent()) {
             for (Handler handler : current.getHandlers()) {
-                refs.add(refFor(handler));
+                if (TransparentHandlers.isTransparent(handler)) {
+                    for (Handler inside : TransparentHandlers.childrenOf(handler)) {
+                        refs.add(refFor(inside));
+                    }
+                } else {
+                    refs.add(refFor(handler));
+                }
             }
             if (!current.getUseParentHandlers()) {
                 break; // records stop propagating upward here (JUL semantics)

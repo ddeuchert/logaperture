@@ -121,6 +121,14 @@ class JulTransparentHandlerTest {
     }
 
     @Test
+    void handlersOnPath_areTheChildren_soADefaultHandlerAmongThemCanFollow() {
+        List<Handler> onPath = adapter.handlersOnPath("org.acme.Worker").stream().map(adapter::handlerFor).toList();
+        assertTrue(onPath.stream().anyMatch(h -> h == console));
+        assertTrue(onPath.stream().anyMatch(h -> h == file));
+        assertFalse(onPath.stream().anyMatch(h -> h == delayed));
+    }
+
+    @Test
     void handlerLevel_canBeSetOnAChild() {
         HandlerRef consoleRef = adapter.realHandlers().stream()
                 .filter(r -> adapter.handlerFor(r) == console).findFirst().orElseThrow();
