@@ -24,7 +24,6 @@ import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.StringJoiner;
 
 /**
  * {@code logctl alter rule} with a part left out, on a terminal (doc/specs/guided-commands.md #16–#18):
@@ -32,7 +31,7 @@ import java.util.StringJoiner;
  * current values and asks only for the ones picked. The answers become an ordinary {@code alter rule}
  * command naming only what changed (doc/specs/alter-rule.md "Patch semantics"), printed and confirmed.
  */
-final class GuidedAlterRuleCommand implements Command {
+final class GuidedAlterRuleCommand implements EveryMode {
 
     private static final String INDENT = "  ";
     private static final long DEFAULT_SAMPLE_FULL_MILLIS = SampleFullPolicy.DEFAULT_INTERVAL.toMillis();
@@ -71,11 +70,22 @@ final class GuidedAlterRuleCommand implements Command {
     }
 
     @Override
+    public boolean asks() {
+        return true;
+    }
+
+    @Override
     public int run(LevelControlMXBean mbean, PrintStream out, InputStream in, boolean interactive) {
+        return run(Mode.oneJvm(mbean), out, out, in);
+    }
+
+    @Override
+    public int run(Mode mode, PrintStream out, PrintStream err, InputStream in) {
         Prompter prompter = new Prompter(in, out);
         try {
-            List<RuleData> rules = mbean.listRules();
-            RuleData rule;
+            mode.readAhead("rules");
+            List<RuleChoice> rules = RuleChoice.merge(mode.changes(LevelControlMXBean::listRules));
+            RuleChoice rule;
             if (id == null) {
                 if (rules.isEmpty()) {
                     out.println("No rules are attached; nothing to alter.");
@@ -83,57 +93,101 @@ final class GuidedAlterRuleCommand implements Command {
                 }
                 // The agent refuses to alter a vendor rule switched off until restart, so offering one would
                 // only fail after every question has been answered.
-                List<RuleData> alterable = rules.stream().filter(row -> !row.isToNative()).toList();
+                List<RuleChoice> alterable = rules.stream().filter(row -> !row.rule().isToNative()).toList();
                 if (alterable.isEmpty()) {
-                    out.println("Every rule is a vendor rule switched off until restart -- 'logctl reset rule <id>' "
-                            + "switches one back on first.");
+                    out.println("Every rule is a vendor rule switched off until restart -- '"
+                            + typed(mode, "reset", "rule") + " <id>' switches one back on first.");
                     return CliError.OK;
                 }
                 rule = pickRule(prompter, alterable);
             } else {
-                rule = rules.stream().filter(row -> row.getId().equals(id)).findFirst().orElseThrow(
-                        () -> new CliError(CliError.USAGE, "No rule with id '" + id + "' -- see 'logctl list rules'."));
-                if (rule.isToNative()) {
+                rule = named(mode, rules);
+                if (rule.rule().isToNative()) {
                     // The agent's own refusal, before any question rather than after the last one.
                     throw new CliError(CliError.USAGE, id + " is switched off until restart -- 'reset rule " + id
                             + "' switches it back on first.");
                 }
             }
-            Commands.RuleAlteration alteration = given != null ? given : askChanges(prompter, rule);
+            Commands.RuleAlteration alteration = given != null ? given : askChanges(mode, prompter, rule);
             if (alteration == null) {
                 // #18: no empty 'alter rule' call.
                 out.println("Nothing changed. Not applied.");
                 return CliError.OK;
             }
-            out.println();
-            out.println("This is the command:");
-            out.println(INDENT + commandLine(rule.getId(), alteration));
-            if (!prompter.askYesNo("", "Apply?", true)) {
-                throw new Prompter.Cancelled();
-            }
-            return Commands.alterRule(rule.getId(), alteration, false).run(mbean, out, in, interactive);
+            List<Mode.Line> lines = new ArrayList<>();
+            rule.instancesById().forEach((ruleId, instances) ->
+                    lines.add(new Mode.Line(args(ruleId, alteration), mode.exactly(instances))));
+            mode.confirm(prompter, lines, () -> { });
+            return mode.isOneJvm() ? Commands.alterRule(rule.rule().getId(), alteration, false)
+                    .run(mode.agent(), out, in, true) : mode.run(lines, out, err);
         } catch (Prompter.Cancelled cancelled) {
             out.println("Not applied.");
             return CliError.OK;
         }
     }
 
+    /** The words as typed in {@code mode}, for a message that suggests a command. */
+    private static String typed(Mode mode, String... words) {
+        return mode.text(Mode.Line.of(List.of(words)));
+    }
+
+    /**
+     * The rule {@code id} names. A target's instances number their own rules, so there it must be the same rule on each
+     * that has it (guided-commands-every-mode.md P5).
+     */
+    private RuleChoice named(Mode mode, List<RuleChoice> rules) {
+        List<RuleChoice> named = rules.stream().map(rule -> rule.only(id)).filter(rule -> !rule.ids().isEmpty())
+                .toList();
+        if (named.isEmpty()) {
+            throw new CliError(CliError.USAGE, "No rule with id '" + id + "' -- see '" + typed(mode, "list", "rules")
+                    + "'.");
+        }
+        if (named.size() > 1) {
+            StringBuilder message = new StringBuilder(id + " isn't the same rule on every instance:");
+            for (RuleChoice rule : named) {
+                message.append("\n  ").append(String.join(", ", rule.ids().keySet())).append(": ")
+                        .append(describe(rule.rule()));
+            }
+            throw new CliError(CliError.USAGE, message + "\nName the instances with --instance, or leave out the id to "
+                    + "pick the rule.");
+        }
+        return named.get(0);
+    }
+
+    private static String describe(RuleData rule) {
+        return (rule.getAction() + " " + rule.getLoggerName() + " " + RuleExpression.of(rule)).stripTrailing() + "  ("
+                + GuidedResetCommand.ruleLifetime(rule) + ")";
+    }
+
+    /** With several instances, rules can differ in their lifetime alone, so it is shown: {@code (sticky, on 1 of 2)}. */
+    private static String where(RuleChoice choice) {
+        if (choice.asked() < 2) {
+            return "";
+        }
+        return "  (" + GuidedResetCommand.ruleLifetime(choice.rule())
+                + (choice.partly() == null ? "" : ", " + choice.partly()) + ")";
+    }
+
     // --- picking the rule (#16) -----------------------------------------------------------------
 
     /** Exactly one rule: {@code alter} changes one at a time. */
-    private static RuleData pickRule(Prompter prompter, List<RuleData> rules) {
+    private static RuleChoice pickRule(Prompter prompter, List<RuleChoice> rules) {
         PrintStream out = prompter.out();
-        int idWidth = rules.stream().mapToInt(row -> row.getId().length()).max().orElse(0);
-        int targetWidth = rules.stream().mapToInt(row -> (row.getAction() + " " + row.getLoggerName()).length())
-                .max().orElse(0);
+        int idWidth = rules.stream().mapToInt(row -> row.idText().length()).max().orElse(0);
+        int targetWidth = rules.stream().mapToInt(row -> (row.rule().getAction() + " "
+                + row.rule().getLoggerName()).length()).max().orElse(0);
         int width = Integer.toString(rules.size()).length();
         out.println("Rules:");
         for (int i = 0; i < rules.size(); i++) {
-            RuleData row = rules.get(i);
+            RuleChoice choice = rules.get(i);
+            RuleData row = choice.rule();
             out.println(INDENT + String.format("%" + width + "d", i + 1) + "  "
-                    + String.format("%-" + idWidth + "s  %-" + targetWidth + "s  ", row.getId(),
+                    + String.format("%-" + idWidth + "s  %-" + targetWidth + "s  ", choice.idText(),
                             row.getAction() + " " + row.getLoggerName())
-                    + RuleExpression.of(row));
+                    + RuleExpression.of(row) + where(choice));
+            if (choice.whichIs() != null) {
+                out.println(INDENT + " ".repeat(width + 4) + choice.whichIs());
+            }
         }
         while (true) {
             String answer = prompter.ask("", "Which rule? (a number; Enter to cancel)");
@@ -155,7 +209,8 @@ final class GuidedAlterRuleCommand implements Command {
     // --- the parts and their answers (#17) ------------------------------------------------------
 
     /** The alteration the answers add up to, or {@code null} when they change nothing (#18). */
-    private static Commands.RuleAlteration askChanges(Prompter prompter, RuleData rule) {
+    private static Commands.RuleAlteration askChanges(Mode mode, Prompter prompter, RuleChoice choice) {
+        RuleData rule = choice.rule();
         PrintStream out = prompter.out();
         boolean drop = rule.getAction().equals(AddRuleRequest.DROP);
         List<Part> parts = new ArrayList<>();
@@ -171,7 +226,7 @@ final class GuidedAlterRuleCommand implements Command {
         }
         Current current = new Current(rule);
         while (true) {
-            out.println(rule.getId() + "  " + rule.getAction() + " " + rule.getLoggerName());
+            out.println(choice.idText() + "  " + rule.getAction() + " " + rule.getLoggerName());
             int labelWidth = parts.stream().mapToInt(part -> part.label.length()).max().orElse(0);
             List<String> rows = new ArrayList<>();
             for (Part part : parts) {
@@ -183,11 +238,11 @@ final class GuidedAlterRuleCommand implements Command {
             }
             Current answered = current.copy();
             for (int index : chosen) {
-                answered.ask(prompter, parts.get(index - 1));
+                answered.ask(prompter, parts.get(index - 1), !mode.isFleet());
             }
             if (drop && answered.message == null && answered.throwable == null && answered.throwableMessage == null) {
                 out.println("A drop rule needs at least one of the message or exception matchers -- otherwise use "
-                        + "'logctl reset rule " + rule.getId() + "' to remove it.");
+                        + "'" + typed(mode, "reset", "rule", rule.getId()) + "' to remove it.");
                 continue;
             }
             return answered.alterationFrom(current, out);
@@ -270,7 +325,8 @@ final class GuidedAlterRuleCommand implements Command {
             return levelAtMost == null ? Format.NONE : RuleExpression.belowFor(levelAtMost);
         }
 
-        void ask(Prompter prompter, Part part) {
+        /** @param sessions whether {@code session} is offered as a lifetime: a fleet has none (P8) */
+        void ask(Prompter prompter, Part part, boolean sessions) {
             switch (part) {
                 case MESSAGE -> message = askText(prompter, "Message contains", message);
                 case IGNORE_CASE -> ignoreCase = prompter.askYesNo("", "Ignore case?", ignoreCase);
@@ -283,7 +339,7 @@ final class GuidedAlterRuleCommand implements Command {
                 case SAMPLE_FULL -> askSampleFull(prompter);
                 case FRAMES -> askFrames(prompter);
                 case COLLAPSE -> collapse = prompter.askYesNo("", "Collapse the cause chain too?", collapse);
-                case LIFETIME -> askLifetime(prompter);
+                case LIFETIME -> askLifetime(prompter, sessions);
                 case REASON -> {
                     String answer = prompter.ask("", "Reason [" + orNone(reason) + "]");
                     if (!answer.isEmpty()) {
@@ -358,15 +414,16 @@ final class GuidedAlterRuleCommand implements Command {
             }
         }
 
-        private void askLifetime(Prompter prompter) {
+        private void askLifetime(Prompter prompter, boolean sessions) {
             while (true) {
-                String answer = prompter.ask("", "How long should the rule last? session, for <duration> (e.g. for "
-                        + "30m), or sticky [keep: " + lifetime + "]");
+                String answer = prompter.ask("", "How long should the rule last? " + (sessions ? "session, " : "")
+                        + "for <duration> (e.g. for 30m), or sticky [keep: " + lifetime + "]");
                 if (answer.isEmpty()) {
                     return;
                 }
                 try {
-                    tier = Questions.parseTierAnswer(answer);
+                    Parser.TierChoice answered = Questions.parseTierAnswer(answer);
+                    tier = sessions ? answered : FleetCommand.fleetTier(answered);
                     return;
                 } catch (CliError invalid) {
                     prompter.out().println(invalid.getMessage());
@@ -445,52 +502,55 @@ final class GuidedAlterRuleCommand implements Command {
 
     /** The one-line {@code alter rule} command naming exactly the parts {@code alteration} changes. */
     static String commandLine(String id, Commands.RuleAlteration alteration) {
-        StringJoiner line = new StringJoiner(" ");
-        line.add("logctl alter rule").add(RuleExpression.quote(id));
+        return Mode.text(args(id, alteration));
+    }
+
+    private static List<String> args(String id, Commands.RuleAlteration alteration) {
+        List<String> args = new ArrayList<>(List.of("alter", "rule", id));
         if (alteration.clearMessage()) {
-            line.add("--no-message-contains");
+            args.add("--no-message-contains");
         } else if (alteration.messageContains() != null) {
-            line.add(alteration.messageIgnoreCase() ? "--message-contains-ignore-case" : "--message-contains")
-                    .add(RuleExpression.quote(alteration.messageContains()));
+            args.addAll(List.of(alteration.messageIgnoreCase() ? "--message-contains-ignore-case"
+                    : "--message-contains", alteration.messageContains()));
         }
         if (alteration.clearThrowable()) {
-            line.add("--no-throwable");
+            args.add("--no-throwable");
         } else if (alteration.throwableType() != null) {
-            line.add("--throwable").add(RuleExpression.quote(alteration.throwableType()));
+            args.addAll(List.of("--throwable", alteration.throwableType()));
         }
         if (alteration.clearThrowableMessage()) {
-            line.add("--no-throwable-message-contains");
+            args.add("--no-throwable-message-contains");
         } else if (alteration.throwableMessageContains() != null) {
-            line.add("--throwable-message-contains").add(RuleExpression.quote(alteration.throwableMessageContains()));
+            args.addAll(List.of("--throwable-message-contains", alteration.throwableMessageContains()));
         }
         if (alteration.anyCause() != null) {
-            line.add(alteration.anyCause() ? "--any-cause" : "--no-any-cause");
+            args.add(alteration.anyCause() ? "--any-cause" : "--no-any-cause");
         }
         if (alteration.belowLevel() != null) {
-            line.add("--below").add(RuleExpression.belowFor(alteration.belowLevel()));
+            args.addAll(List.of("--below", RuleExpression.belowFor(alteration.belowLevel())));
         }
         if (Boolean.FALSE.equals(alteration.sampleFullEnabled())) {
-            line.add("--no-sample-full");
+            args.add("--no-sample-full");
         } else if (Boolean.TRUE.equals(alteration.sampleFullEnabled())) {
-            line.add("--sample-full").add(RuleExpression.duration(alteration.sampleFullEveryMillis()));
+            args.addAll(List.of("--sample-full", RuleExpression.duration(alteration.sampleFullEveryMillis())));
         }
         if (alteration.frames() != null) {
-            line.add("--frames").add(Integer.toString(alteration.frames()));
+            args.addAll(List.of("--frames", Integer.toString(alteration.frames())));
         }
         if (alteration.collapseCauses() != null) {
-            line.add(alteration.collapseCauses() ? "--collapse-causes" : "--no-collapse-causes");
+            args.add(alteration.collapseCauses() ? "--collapse-causes" : "--no-collapse-causes");
         }
         if (alteration.tierName() != null) {
             // Spelled out even for 'for 4h': without a tier, 'alter' keeps the rule's lifetime.
-            line.add(switch (alteration.tierName()) {
-                case "SESSION" -> "session";
-                case "STICKY" -> "sticky";
-                default -> "for " + RuleExpression.duration(alteration.forSeconds() * 1000);
+            args.addAll(switch (alteration.tierName()) {
+                case "SESSION" -> List.of("session");
+                case "STICKY" -> List.of("sticky");
+                default -> List.of("for", RuleExpression.duration(alteration.forSeconds() * 1000));
             });
         }
         if (alteration.reason() != null) {
-            line.add("--reason").add(RuleExpression.quote(alteration.reason()));
+            args.addAll(List.of("--reason", alteration.reason()));
         }
-        return line.toString();
+        return args;
     }
 }

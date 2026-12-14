@@ -346,7 +346,10 @@ final class FleetCommand {
         boolean bareSet = words.equals(List.of("set"));
         boolean setLogger = words.size() >= 2 && words.get(0).equals("set") && words.get(1).equals("logger");
         boolean addRule = words.size() >= 2 && words.get(0).equals("add") && words.get(1).equals("rule");
-        if (!bareSet && !setLogger && !addRule) {
+        boolean alterRule = words.size() >= 2 && words.get(0).equals("alter") && words.get(1).equals("rule");
+        boolean reset = words.equals(List.of("reset")) || words.equals(List.of("reset", "logger"))
+                || words.equals(List.of("reset", "rule"));
+        if (!bareSet && !setLogger && !addRule && !alterRule && !reset) {
             return null;
         }
         Command command = Parser.parse(split(argv, false).toArray(String[]::new), true).command();
@@ -612,7 +615,7 @@ final class FleetCommand {
         String key = command + " " + noun;
         if (words.size() < 2 && Set.of("set", "reset", "add", "alter").contains(command)) {
             throw usage("'" + command + "' needs what to change. With --fleet: " + AVAILABLE + "."
-                    + (command.equals("set") ? "\n" + Parser.PROMPT_HINT : ""));
+                    + (command.equals("set") || command.equals("reset") ? "\n" + Parser.PROMPT_HINT : ""));
         }
         if (!key.equals("set logger") && !key.equals("add rule") && !key.equals("alter rule") && o.anyRulePart()) {
             throw usage("the rule options apply only to 'add rule drop', 'add rule trim' or 'alter rule'.");
@@ -638,7 +641,8 @@ final class FleetCommand {
             }
             case "reset logger" -> {
                 if (rest.size() != 1) {
-                    throw usage("'reset logger' needs exactly one logger.");
+                    throw usage("'reset logger' needs exactly one logger."
+                            + (rest.isEmpty() ? "\n" + Parser.PROMPT_HINT : ""));
                 }
                 return FleetChange.resetLogger(exactLogger(rest.get(0)), o.includeSticky, operator, requestId);
             }
@@ -651,7 +655,8 @@ final class FleetCommand {
             }
             case "reset rule" -> {
                 if (rest.size() != 1) {
-                    throw usage("'reset rule' needs exactly one id.");
+                    throw usage("'reset rule' needs exactly one id."
+                            + (rest.isEmpty() ? "\n" + Parser.PROMPT_HINT : ""));
                 }
                 return FleetChange.resetRule(rest.get(0), o.includeSticky, operator, requestId);
             }
@@ -660,13 +665,13 @@ final class FleetCommand {
             }
             case "alter rule" -> {
                 if (rest.isEmpty()) {
-                    throw usage("'alter rule' needs the id of the rule to change.");
+                    throw usage("'alter rule' needs the id of the rule to change.\n" + Parser.PROMPT_HINT);
                 }
                 Parser.TierChoice tier = rest.size() > 1 ? fleetTier(Parser.resolveTier(rest.subList(1, rest.size())))
                         : null;
                 if (!o.anyRulePart() && tier == null && o.reason == null) {
                     throw usage("'alter rule' needs something to change: a matcher option, --below, an action "
-                            + "option, a tier, or --reason.");
+                            + "option, a tier, or --reason.\n" + Parser.PROMPT_HINT);
                 }
                 bothForms(o);
                 return new FleetChange(FleetChange.Kind.ALTER_RULE, null, null, rest.get(0), null, o.message,

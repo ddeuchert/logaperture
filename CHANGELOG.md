@@ -21,11 +21,12 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   in the release zip (also on Maven Central); one hub serves many fleets, keeps their settings on disk, and
   is set up, backed up, restored and repaired with `logctl hub …`. See the guide's new **Manage a fleet**
   section, with setup on a Linux host and on AKS (issue #448; `doc/specs/hub.md`).
-- **`logctl` asks for missing parts with `--fleet` and `--target` too.** On a terminal, `set logger`, `add rule`
-  and `list` (and, with `--target`, `set handler` and `set default-handler`) ask the same questions as on one JVM. The
-  loggers and handlers to pick from are those of every instance, saying where they differ; the complete command
-  is shown and confirmed once. A logger pattern opens the list to pick from, with `--fleet` as well. Scripts
-  are unchanged (issue #485; `doc/specs/guided-commands-every-mode.md`).
+- **`logctl` asks for missing parts with `--fleet` and `--target` too.** On a terminal, `set`, `reset`,
+  `add rule`, `alter rule` and `list` ask the same questions as on one JVM. The loggers and handlers to pick
+  from are those of every instance, saying where they differ; the complete command is shown and confirmed once.
+  A logger pattern opens the list to pick from, with `--fleet` as well. `reset` and `alter rule` list a fleet's
+  settings from the hub; with `--target` they list each rule once, whatever its id on each instance. Scripts are
+  unchanged (issue #485; `doc/specs/guided-commands-every-mode.md`).
 - **One command on every instance of a clustered application.** `logctl <command> --target
   appservice:orders-rg/orders` runs the command on each instance of an Azure App Service app (over SSH,
   through your own `az` sign-in), and `--target k8s:shop/deploy/orders` on each `Running` pod of a

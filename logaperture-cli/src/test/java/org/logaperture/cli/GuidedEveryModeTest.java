@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.logaperture.control.jmx.HandlerInfoData;
 import org.logaperture.control.jmx.LevelControlMXBean;
 import org.logaperture.control.jmx.LoggerInfoData;
+import org.logaperture.control.jmx.RuleData;
 import org.logaperture.hub.control.HubRefusedException;
 import org.logaperture.hub.protocol.FleetChange;
 import org.logaperture.hub.protocol.Json;
@@ -63,6 +64,8 @@ class GuidedEveryModeTest {
     private static final class FakeTarget implements FanOutPlatform {
         final Map<String, FakeLevelControlMXBean> agents = new LinkedHashMap<>();
         final Map<String, Reply> broken = new LinkedHashMap<>();
+        /** What the next run on an instance gives instead, once. */
+        final Map<String, Reply> garbledOnce = new java.util.concurrent.ConcurrentHashMap<>();
         /** {@code <instance> <arguments>} of every run. */
         final List<String> ran = Collections.synchronizedList(new ArrayList<>());
 
@@ -74,6 +77,10 @@ class GuidedEveryModeTest {
         @Override
         public Reply run(FanOutTarget target, String instance, FanOutRequest request, List<String> args) {
             ran.add(instance + " " + String.join(" ", args));
+            Reply garbled = garbledOnce.remove(instance);
+            if (garbled != null) {
+                return garbled;
+            }
             if (broken.containsKey(instance)) {
                 return broken.get(instance);
             }
@@ -602,5 +609,183 @@ class GuidedEveryModeTest {
         assertTrue(target.changes().get(1).startsWith("pod-b add rule drop com.acme.shop.OrderService "
                 + "--message-contains Worn \"out\" session --yes"), target.changes().toString());
         assertEquals(2, target.reads(), "only the loggers are read");
+    }
+
+    // --- reset and alter rule ------------------------------------------------------------------------------------
+
+    private static RuleData rule(String id, String action, String logger, String message, String tier) {
+        boolean drop = action.equals("drop");
+        return new RuleData(id, logger, action, "WARN", message, false, null, null, false, null, tier, null, null, null,
+                0L, drop ? null : 3, drop ? null : false, null, false, drop ? true : null, drop ? 300_000L : null, false);
+    }
+
+    private void fleetSettings() {
+        hub.settings.add(new Setting("l-1", Setting.Kind.LEVEL, "com.acme.orders", "DEBUG", null, null, 0, false,
+                Setting.Tier.FOR, 1_790_000L, "incident", "ann", 1L));
+        hub.settings.add(new Setting("r-77", Setting.Kind.DROP, "com.acme.noisy", null,
+                new Setting.Match("retrying", false, null, null, false, "WARN"), 300_000L, 0, false,
+                Setting.Tier.STICKY, null, null, "ann", 1L));
+    }
+
+    @Test
+    void fleet_resetListsTheHubsSettingsEvenWithNoNodeConnected() {
+        fleetSettings();
+        hub.nodes.clear();
+
+        int exit = fleet(answers("all", "y", ""), true, "reset");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("Currently changed:\n  Loggers\n    1  com.acme.orders  DEBUG  reverts in 29m\n"
+                + "  Rules\n    2  r-77  drop com.acme.noisy  sticky\n"), out());
+        assertTrue(out().contains("These are the commands:\n"
+                + "  logctl --fleet KeywordService reset rule r-77 --include-sticky\n"
+                + "  logctl --fleet KeywordService reset logger com.acme.orders\n"
+                + "Apply to fleet KeywordService? [Y/n]"), out());
+        assertEquals(FleetChange.Kind.RESET_RULE, sent(0).kind());
+        assertTrue(sent(0).includeSticky());
+        assertEquals(FleetChange.Kind.RESET_LOGGER, sent(1).kind());
+        assertFalse(sent(1).includeSticky());
+        assertEquals(List.of(), hub.reads, "nodes aren't asked");
+    }
+
+    @Test
+    void fleet_resetWithNothingSetSaysSo() {
+        assertEquals(CliError.OK, fleet(answers(), true, "reset", "rule"), err());
+        assertTrue(out().contains("No rules are attached; nothing to reset.\n"), out());
+        assertEquals(CliError.USAGE, fleet(answers(), true, "reset", "handler"));
+        assertTrue(err().contains("'reset handler' isn't available on managed nodes"), err());
+    }
+
+    @Test
+    void fleet_alterRuleShowsItsPartsAndSendsOnlyWhatChanged() {
+        fleetSettings();
+
+        int exit = fleet(answers("1", "1,8", "gave up", "session", "2h", ""), true, "alter", "rule");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("Rules:\n  1  r-77  drop com.acme.noisy  --message-contains retrying"), out());
+        assertTrue(out().contains("How long should the rule last? for <duration>"), out());
+        assertTrue(out().contains("never 'session'"), out());
+        assertTrue(out().contains("  logctl --fleet KeywordService alter rule r-77 --message-contains \"gave up\" "
+                + "for 2h\n"), out());
+        FleetChange change = sent(0);
+        assertEquals(FleetChange.Kind.ALTER_RULE, change.kind());
+        assertEquals("r-77", change.ruleId());
+        assertEquals("gave up", change.message());
+        assertEquals(7_200_000L, change.forMillis());
+        assertEquals(null, change.below());
+    }
+
+    @Test
+    void fleet_anAlterRuleWithAnUnknownIdOrAnOlderHubIsRefused() {
+        assertEquals(CliError.USAGE, fleet(answers(), true, "alter", "rule", "r-9"));
+        assertTrue(err().contains("No rule with id 'r-9' -- see 'logctl --fleet KeywordService list rules'."), err());
+
+        hub.settingsFailure = new java.lang.reflect.UndeclaredThrowableException(
+                new javax.management.ReflectionException(new NoSuchMethodException("settings")));
+        assertEquals(CliError.UNAVAILABLE, fleet(answers(), true, "reset"));
+        assertTrue(err().contains("it runs another version of LogAperture"), err());
+    }
+
+    @Test
+    void target_resetListsARuleOnceAndNamesTheInstancesOfEachId() {
+        target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme.noisy", "x", "SESSION"),
+                rule("r2", "trim", "com.acme.http", null, "SESSION")));
+        target.agents.get("pod-b").rules = new ArrayList<>(List.of(
+                rule("r3", "drop", "com.acme.noisy", "x", "SESSION")));
+        target.agents.get("pod-a").loggers.add(logger("com.acme.orders", "DEBUG", true));
+        target.agents.get("pod-b").loggers.add(logger("com.acme.orders", "TRACE", true));
+
+        int exit = target(answers("all", ""), true, "reset");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("    1  com.acme.orders  DEBUG on 1; TRACE on 1  session\n"), out());
+        assertTrue(out().contains("    2  r1, r3  drop com.acme.noisy --message-contains x --below ERROR "
+                + "--sample-full 5m  session\n         r1 on pod-a; r3 on pod-b\n    3  r2      trim com.acme.http "), out());
+        assertTrue(out().contains("session, on 1 of 2\n"), out());
+        assertTrue(out().contains("These are the commands:\n"
+                + "  logctl --target " + TARGET + " --instance pod-a reset rule r1\n"
+                + "  logctl --target " + TARGET + " --instance pod-b reset rule r3\n"
+                + "  logctl --target " + TARGET + " --instance pod-a reset rule r2\n"
+                + "  logctl --target " + TARGET + " reset logger com.acme.orders\nApply to 2 instances? [Y/n]"), out());
+        assertEquals(List.of("pod-a reset logger com.acme.orders", "pod-a reset rule r1", "pod-a reset rule r2",
+                "pod-b reset logger com.acme.orders", "pod-b reset rule r3"), target.changes());
+        assertEquals(6, target.reads(), "loggers, handlers and rules, once on each");
+    }
+
+    @Test
+    void target_aRuleIsNeverResetOnAnInstanceThatDidNotAnswer() {
+        target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme.noisy", "x",
+                "SESSION")));
+        target.broken.put("pod-b", new FanOutPlatform.Reply(null, "", "", "no answer within 2m"));
+
+        int exit = target(answers("1", ""), true, "reset", "rule");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("1 of 2 instances didn't answer (pod-b: no answer within 2m)"), out());
+        assertTrue(out().contains("  logctl --target " + TARGET + " --instance pod-a reset rule r1\n"
+                + "Apply to 1 instance? [Y/n]"), out());
+    }
+
+    @Test
+    void target_aReplyThatIsNotJsonIsAskedForOnceMore() {
+        target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme.noisy", "x",
+                "SESSION")));
+        target.garbledOnce.put("pod-a", new FanOutPlatform.Reply(0, "2026-12-14 01:43:25\nFull thread dump", "", null));
+
+        target(answers(""), true, "reset", "rule");
+
+        assertFalse(out().contains("didn't answer"), out());
+        assertTrue(out().contains("  r1  drop com.acme.noisy"), out());
+    }
+
+    @Test
+    void target_alterRuleByAnIdThatMeansDifferentRulesIsRefused() {
+        target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme.noisy", "x",
+                "SESSION")));
+        target.agents.get("pod-b").rules = new ArrayList<>(List.of(rule("r1", "trim", "com.acme.http", null,
+                "SESSION")));
+
+        assertEquals(CliError.USAGE, target(answers(), true, "alter", "rule", "r1"));
+        assertTrue(err().contains("r1 isn't the same rule on every instance:\n  pod-a: drop com.acme.noisy "), err());
+        assertTrue(err().contains("\n  pod-b: trim com.acme.http"), err());
+        assertEquals(List.of(), target.changes());
+    }
+
+    @Test
+    void target_rulesThatDifferOnlyInTheirLifetimeCanBeToldApart() {
+        target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme", "x", "STICKY")));
+        target.agents.get("pod-b").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme", "x", "SESSION")));
+
+        target(answers(""), true, "alter", "rule");
+
+        assertTrue(out().contains("--sample-full 5m  (sticky, on 1 of 2)\n       r1 on pod-a\n"), out());
+        assertTrue(out().contains("--sample-full 5m  (session, on 1 of 2)\n       r1 on pod-b\n"), out());
+        assertEquals(CliError.USAGE, target(answers(), true, "alter", "rule", "r1"));
+        assertTrue(err().contains("pod-a: drop com.acme --message-contains x --below ERROR --sample-full 5m  (sticky)"),
+                err());
+        assertTrue(err().contains("  (session)\n"), err());
+    }
+
+    @Test
+    void target_alterRulePrintsACommandForEachId() {
+        target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "trim", "com.acme.http", null,
+                "SESSION")));
+        target.agents.get("pod-b").rules = new ArrayList<>(List.of(rule("r2", "trim", "com.acme.http", null,
+                "SESSION")));
+
+        for (FakeLevelControlMXBean agent : target.agents.values()) {
+            agent.alterRuleResult = new org.logaperture.control.jmx.RuleAlterationData(agent.rules.get(0),
+                    "--frames 3", "SESSION", null, true);
+        }
+
+        int exit = target(answers("1", ""), true, "alter", "rule", "--frames", "9");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("  1  r1, r2  trim com.acme.http  --below ERROR --frames 3  (session)\n"
+                + "       r1 on pod-a; r2 on pod-b\n"), out());
+        assertEquals(2, target.changes().size());
+        assertTrue(target.changes().get(0).startsWith("pod-a alter rule r1 --frames 9"), target.changes().toString());
+        assertTrue(target.changes().get(1).startsWith("pod-b alter rule r2 --frames 9"), target.changes().toString());
     }
 }

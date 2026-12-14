@@ -146,7 +146,7 @@ final class SetLoggerCommand implements EveryMode {
         // guided-commands.md #7: 'set logger Deployer' with no level has no meaning of its own to keep, so
         // a short name given here is looked up as the short name a log line shows, as a typed one is.
         String lookup = target == null || level != null ? target : Picker.shortNameShorthand(target);
-        mode.readAhead();
+        mode.readAhead("loggers", "handlers");
         List<String> names = Picker.loggers(mode, prompter, lookup, target, "set it anyway?",
                 SetLoggerCommand::currently);
         if (names == null) {

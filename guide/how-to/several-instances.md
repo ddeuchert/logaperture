@@ -130,7 +130,7 @@ handler console → AUTO, currently TRACE   (follows org.acme.orders)
 2 of 2 instances done.
 ```
 
-On a terminal, leave parts out of `set` or `add rule` and `logctl` asks for them, as on one JVM. It lists the instances,
+On a terminal, leave parts out of a command and `logctl` asks for them, as on one JVM. It lists the instances,
 reads their loggers and handlers once, and lets you pick:
 
 ```
@@ -157,6 +157,28 @@ Apply to 3 instances? [Y/n]
 The list says where the instances differ, as here, and names an instance that doesn't answer. When only some
 instances have the handler you pick, the command names those with `--instance`. `set logger` with a pattern
 lists what it matches to pick from.
+
+Each instance numbers its own rules, so `r3` on one can be `r5` on another. Without an id, `reset` and
+`alter rule` list each rule once, with its ids, and the commands name the instances:
+
+```
+$ logctl --target k8s:shop/deploy/orders reset rule
+…
+Currently changed:
+  Rules
+    1  r3, r5  drop com.acme.orders.Payments --message-contains "card refused" --below ERROR --sample-full 5m  reverts in 1h 52m
+         r3 on orders-6485858574-cbxdx, orders-6485858574-vq6j4; r5 on orders-6485858574-ftt76
+Which? (e.g. 1,3 or 1-2 or all; Enter to cancel)
+> 1
+
+These are the commands:
+  logctl --target k8s:shop/deploy/orders --instance orders-6485858574-cbxdx,orders-6485858574-vq6j4 reset rule r3
+  logctl --target k8s:shop/deploy/orders --instance orders-6485858574-ftt76 reset rule r5
+Apply to 3 instances? [Y/n]
+```
+
+`alter rule r3` without anything to change asks what to change, unless `r3` is a different rule on some
+instance: then it says so and stops.
 
 Without a terminal, or with `--json`, it needs `--yes` instead. With `--yes`, a pattern target takes
 every match on every instance, as it does on one JVM.
@@ -220,5 +242,5 @@ it. See [JSON output](../reference/json-output.md#several-instances).
 
 ## What can't be used with --target
 
-`attach` and `export vendor-defaults`. `reset`, `alter rule` and the recipe commands don't ask for missing
-parts here: give them in full.
+`attach` and `export vendor-defaults`. The recipe commands don't ask for missing parts here: give them in
+full.

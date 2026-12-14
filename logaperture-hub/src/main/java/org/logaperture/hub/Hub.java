@@ -343,6 +343,24 @@ final class Hub implements HubControlMXBean {
     }
 
     @Override
+    public synchronized String settings(String fleet) {
+        Loaded loaded = usableFleet(fleet);
+        List<Object> settings = new ArrayList<>();
+        try {
+            for (Setting setting : settingsOf(loaded.fleet(), System.currentTimeMillis())) {
+                settings.add(setting.toJson());
+            }
+        } catch (JsonException e) {
+            throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "Fleet " + loaded.name() + " holds a "
+                    + "setting this hub can't read (" + e.getMessage() + "). Restore it from a backup.");
+        }
+        Map<String, Object> answer = new java.util.LinkedHashMap<>();
+        answer.put("revision", loaded.fleet().revision());
+        answer.put("settings", settings);
+        return Json.write(answer);
+    }
+
+    @Override
     public HubResultsData results(String fleet, long revision) {
         Loaded loaded;
         synchronized (this) {

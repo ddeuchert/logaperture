@@ -22,6 +22,7 @@ import org.logaperture.control.jmx.LoggerInfoData;
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -65,8 +66,22 @@ abstract class Mode {
         return null;
     }
 
-    /** Starts reading the loggers and handlers at once, where reading them one after the other is slow (P10). */
-    void readAhead() {
+    /**
+     * {@code read} of what is changed, to reset or alter it: the one JVM's, the fleet's own settings (P4), or each
+     * instance of a target by name, without those that don't answer.
+     */
+    abstract <T> Map<String, T> changes(Function<LevelControlMXBean, T> read);
+
+    /**
+     * The instances a command must name to reach exactly {@code instances}, or {@code null} when it needn't name any.
+     * One that didn't answer may know another rule by the same id, so it counts as one the command mustn't reach.
+     */
+    List<String> exactly(List<String> instances) {
+        return null;
+    }
+
+    /** Starts reading these lists at once, where reading them one after the other is slow (P10). */
+    void readAhead(String... nouns) {
     }
 
     /** The mode's options, as the printed command repeats them after {@code logctl}. */
@@ -143,6 +158,11 @@ abstract class Mode {
             List<T> one = new ArrayList<>(); // read may give null
             one.add(read.apply(mbean));
             return one;
+        }
+
+        @Override
+        <T> Map<String, T> changes(Function<LevelControlMXBean, T> read) {
+            return Map.of("", read.apply(mbean));
         }
 
         @Override

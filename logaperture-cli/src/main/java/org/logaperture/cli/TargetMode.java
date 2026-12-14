@@ -23,6 +23,7 @@ import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -78,9 +79,9 @@ final class TargetMode extends Mode implements AutoCloseable {
     }
 
     @Override
-    void readAhead() {
+    void readAhead(String... nouns) {
         sayReading();
-        agents.forEach(TargetAgent::readAhead);
+        agents.forEach(agent -> agent.readAhead(nouns));
     }
 
     @Override
@@ -92,6 +93,17 @@ final class TargetMode extends Mode implements AutoCloseable {
     @Override
     <T> List<T> each(Function<LevelControlMXBean, T> read) {
         return instances.each(read);
+    }
+
+    @Override
+    <T> Map<String, T> changes(Function<LevelControlMXBean, T> read) {
+        sayReading();
+        return instances.byName(read);
+    }
+
+    @Override
+    List<String> exactly(List<String> names) {
+        return names.size() == listing.instances().size() ? null : names;
     }
 
     @Override

@@ -357,6 +357,27 @@ What the sections above left open:
   `session` isn't offered, and one given on the command line is refused before any question.
 - **A complete `add rule` with a pattern** opens the pick list in both modes (P7), as it does on one JVM.
 
+### Slice 3 (2026-12-13)
+
+- **A target's `reset` row** shows a rule's ids in the first column (`r3, r5`) and what it matches, which one
+  JVM's row doesn't: there the id alone tells which rule it is. A second line says which instances use which id,
+  when they differ or only some have the rule. `alter rule` also shows the lifetime, which may be the only
+  difference between two rows; more than three instances with one id are counted, not named.
+- **An instance that didn't answer isn't sent a rule's command.** Its rule with that id may be another one. So
+  the command names the instances that answered. For loggers and handlers, which have the same name everywhere,
+  the command goes to every instance, unless only some of those that answered have the change.
+- **Levels or lifetimes that differ** are shown as elsewhere (`DEBUG on 1; TRACE on 1`). The time left isn't
+  compared. An item that is sticky on any instance counts as sticky.
+- **`alter rule <id>` with a target**, when the id is a different rule on some instance, is refused (exit 2)
+  with what it is on each.
+- **`Go back to the vendor defaults …?`** is asked on a target when a picked item has a vendor baseline, without
+  reading each instance's environment for it.
+- **A hub without `settings`** (1.1.0-alpha.1 had no hub; a development build could) gives exit 9 and says to
+  give the command in full.
+- **The lists are read at the same time** (P10), so three `logctl` run in an instance at once. That showed that
+  two `logctl` can disturb each other (#492, fixed there). As an instance may have an older `logctl`, a reply
+  that isn't JSON is asked for once more.
+
 ### Checked
 
 By hand on a real terminal: a hub with three JVMs, and three pods on `kind` v1.37.0. A guided

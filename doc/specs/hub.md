@@ -488,7 +488,8 @@ What slice 2 settled that the sections above leave open. Nothing here changes an
 
 What slice 3 settled that the sections above leave open. Nothing here changes an agreed decision.
 
-- **The `Fleets` MXBean** gains `change(fleet, change)` and `results(fleet, revision)`. A change travels as
+- **The `Fleets` MXBean** gains `change(fleet, change)` and `results(fleet, revision)` (and, with #485,
+  `settings(fleet)`: the fleet's settings now, for `logctl` to pick from). A change travels as
   one JSON document (a `FleetChange`: `set-level`, `reset-logger`, `reset-loggers`, `add-rule`,
   `alter-rule`, `reset-rule`, `reset-rules`), so new kinds don't widen the interface. Refusals keep their
   code across JMX: `not-applicable` (exit 2), `unavailable` (exit 9), `not-confirmed` (exit 10). A fleet
