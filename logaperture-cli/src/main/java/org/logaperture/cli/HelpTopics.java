@@ -359,11 +359,11 @@ final class HelpTopics {
                                     + "with each instance's own `--json` reply inside it. The exit code is 0 when "
                                     + "every instance succeeded, the instances' code when they all failed the same "
                                     + "way, 8 for mixed results, and 9 when the instances couldn't be listed.",
-                            "On a terminal, `set` and `list` ask for anything left out, as on one JVM. The lists to "
+                            "On a terminal, `set`, `add rule` and `list` ask for anything left out, as on one JVM. The lists to "
                                     + "pick from cover every instance and say where they differ; one question at "
                                     + "the end applies the command shown.",
-                            "`attach` and `export vendor-defaults` can't be used with `--target`, and `reset`, "
-                                    + "`add rule` and `alter rule` must be given in full. A pod that isn't `Running` is skipped and listed as such."),
+                            "`attach` and `export vendor-defaults` can't be used with `--target`, and `reset` "
+                                    + "and `alter rule` must be given in full. A pod that isn't `Running` is skipped and listed as such."),
                     List.of(new Option("--instance <names>", "Only these instances, comma-separated."),
                             new Option("--parallel <n>", "How many instances run at once. Default 8."),
                             new Option("--instance-timeout <duration>", "How long each instance has to answer. "
@@ -443,7 +443,7 @@ final class HelpTopics {
                                     + "named exactly; only on a terminal can it be a pattern. A tier is `for <duration>` or `sticky`, never "
                                     + "`session`; without one it is `for 4h`. A reset leaves `sticky` settings "
                                     + "unless `--include-sticky` is given.",
-                            "On a terminal, `set logger` and `list` ask for anything left out, as on one JVM, "
+                            "On a terminal, `set logger`, `add rule` and `list` ask for anything left out, as on one JVM, "
                                     + "and a pattern lists the loggers it matches to pick from. The lists cover "
                                     + "every connected node and say where they differ.",
                             "The reads: `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top` "

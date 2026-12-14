@@ -76,11 +76,15 @@ abstract class Mode {
 
     /** The whole command as it would be typed. */
     final String text(Line line) {
+        List<String> words = new ArrayList<>(options(line));
+        words.addAll(line.args());
+        return text(words);
+    }
+
+    /** {@code words} as they are typed after {@code logctl}, quoted where a shell needs it. */
+    static String text(List<String> words) {
         StringBuilder text = new StringBuilder("logctl");
-        for (String word : options(line)) {
-            text.append(' ').append(RuleExpression.quote(word));
-        }
-        for (String word : line.args()) {
+        for (String word : words) {
             text.append(' ').append(RuleExpression.quote(word));
         }
         return text.toString();

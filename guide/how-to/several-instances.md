@@ -130,7 +130,7 @@ handler console → AUTO, currently TRACE   (follows org.acme.orders)
 2 of 2 instances done.
 ```
 
-On a terminal, leave parts out of `set` and `logctl` asks for them, as on one JVM. It lists the instances,
+On a terminal, leave parts out of `set` or `add rule` and `logctl` asks for them, as on one JVM. It lists the instances,
 reads their loggers and handlers once, and lets you pick:
 
 ```
@@ -220,5 +220,5 @@ it. See [JSON output](../reference/json-output.md#several-instances).
 
 ## What can't be used with --target
 
-`attach` and `export vendor-defaults`. `reset`, `add rule`, `alter rule` and the recipe commands don't ask for
-missing parts here: give them in full.
+`attach` and `export vendor-defaults`. `reset`, `alter rule` and the recipe commands don't ask for missing
+parts here: give them in full.

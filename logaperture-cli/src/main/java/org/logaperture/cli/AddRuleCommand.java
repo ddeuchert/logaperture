@@ -16,6 +16,7 @@
 package org.logaperture.cli;
 
 import org.logaperture.api.Level;
+import org.logaperture.api.RuleExpression;
 import org.logaperture.api.SampleFullPolicy;
 import org.logaperture.control.jmx.LevelControlMXBean;
 import org.logaperture.control.jmx.RuleData;
@@ -33,7 +34,7 @@ import java.util.StringJoiner;
  * command, and confirms (doc/specs/guided-add-rule.md). Everything here is client-side: it lists
  * loggers and calls {@code addRuleDrop}/{@code addRuleTrim} once per chosen exact name (G2).
  */
-final class AddRuleCommand implements Command {
+final class AddRuleCommand implements EveryMode {
 
     private static final String DEFAULT_BELOW = Parser.parseBelowLevel("ERROR");
     private static final long DEFAULT_SAMPLE_FULL_MILLIS = SampleFullPolicy.DEFAULT_INTERVAL.toMillis();
@@ -56,7 +57,23 @@ final class AddRuleCommand implements Command {
         try {
             return request.complete()
                     ? runComplete(mbean, prompter, err, interactive)
-                    : runGuided(mbean, prompter, err);
+                    : runGuided(Mode.oneJvm(mbean), prompter, err);
+        } catch (Prompter.Cancelled cancelled) {
+            out.println("Not applied.");
+            return CliError.OK;
+        }
+    }
+
+    /** Without a required part, or with a pattern to pick from (guided-commands-every-mode.md P7). */
+    @Override
+    public boolean asks() {
+        return !request.complete() || (Commands.isPattern(request.target()) && !request.yes());
+    }
+
+    @Override
+    public int run(Mode mode, PrintStream out, PrintStream err, InputStream in) {
+        try {
+            return runGuided(mode, new Prompter(in, out), err);
         } catch (Prompter.Cancelled cancelled) {
             out.println("Not applied.");
             return CliError.OK;
@@ -97,25 +114,26 @@ final class AddRuleCommand implements Command {
         return apply(mbean, prompter.out(), err, request, names);
     }
 
-    private int runGuided(LevelControlMXBean mbean, Prompter prompter, PrintStream err) {
+    private int runGuided(Mode mode, Prompter prompter, PrintStream err) {
         PrintStream out = prompter.out();
-        List<String> names = Picker.loggers(mbean, prompter, request.target(), "attach anyway?", null);
+        List<String> names = Picker.loggers(mode, prompter, request.target(), request.target(), "attach anyway?",
+                null);
         if (names == null) {
             throw new Prompter.Cancelled();
         }
-        AddRuleRequest answered = request.action() != null ? request : request.withAction(askAction(prompter));
-        answered = askMatchers(prompter, answered);
-        answered = askOptions(prompter, answered);
+        AddRuleRequest answered = request;
+        if (!request.complete()) { // complete: a pattern, and which loggers was all there was to ask
+            answered = request.action() != null ? request : request.withAction(askAction(prompter));
+            answered = askMatchers(prompter, answered);
+            answered = askOptions(prompter, answered, !mode.isFleet());
+        }
 
-        out.println();
-        out.println(names.size() == 1 ? "This is the command:" : "These are the commands:");
+        List<Mode.Line> lines = new ArrayList<>();
         for (String name : names) {
-            out.println(INDENT + commandLine(answered, name));
+            lines.add(Mode.Line.of(args(answered, name)));
         }
-        if (!prompter.askYesNo("", "Apply?", true)) {
-            throw new Prompter.Cancelled();
-        }
-        return apply(mbean, out, err, answered, names);
+        mode.confirm(prompter, lines, () -> { });
+        return mode.isOneJvm() ? apply(mode.agent(), out, err, answered, names) : mode.run(lines, out, err);
     }
 
     // --- the remaining questions (G6) ---------------------------------------------------------
@@ -164,7 +182,7 @@ final class AddRuleCommand implements Command {
         }
     }
 
-    private static AddRuleRequest askOptions(Prompter prompter, AddRuleRequest given) {
+    private static AddRuleRequest askOptions(Prompter prompter, AddRuleRequest given, boolean sessions) {
         PrintStream out = prompter.out();
         out.println();
         String below = given.belowLevel();
@@ -216,7 +234,7 @@ final class AddRuleCommand implements Command {
         }
 
         Parser.TierChoice tier = given.tier() != null ? given.tier()
-                : Questions.askTier(prompter, "How long should the rule last?");
+                : Questions.askTier(prompter, "How long should the rule last?", sessions);
 
         String reason = given.reason();
         if (reason == null) {
@@ -233,48 +251,47 @@ final class AddRuleCommand implements Command {
      * default only, quoted as {@code list rules --verbose} quotes them (G7).
      */
     static String commandLine(AddRuleRequest rule, String loggerName) {
-        StringJoiner line = new StringJoiner(" ");
-        line.add("logctl add rule").add(rule.action()).add(org.logaperture.api.RuleExpression.quote(loggerName));
+        return Mode.text(args(rule, loggerName));
+    }
+
+    private static List<String> args(AddRuleRequest rule, String loggerName) {
+        List<String> args = new ArrayList<>(List.of("add", "rule", rule.action(), loggerName));
         if (rule.messageContains() != null) {
-            line.add(rule.messageIgnoreCase() ? "--message-contains-ignore-case" : "--message-contains")
-                    .add(org.logaperture.api.RuleExpression.quote(rule.messageContains()));
+            args.addAll(List.of(rule.messageIgnoreCase() ? "--message-contains-ignore-case" : "--message-contains",
+                    rule.messageContains()));
         }
         if (rule.throwableType() != null) {
-            line.add("--throwable").add(org.logaperture.api.RuleExpression.quote(rule.throwableType()));
+            args.addAll(List.of("--throwable", rule.throwableType()));
         }
         if (rule.throwableMessageContains() != null) {
-            line.add("--throwable-message-contains")
-                    .add(org.logaperture.api.RuleExpression.quote(rule.throwableMessageContains()));
+            args.addAll(List.of("--throwable-message-contains", rule.throwableMessageContains()));
         }
         if (rule.anyCause()) {
-            line.add("--any-cause");
+            args.add("--any-cause");
         }
         String below = effectiveBelow(rule);
         if (!below.equals(DEFAULT_BELOW)) {
-            line.add("--below").add(org.logaperture.api.RuleExpression.belowFor(Level.valueOf(below)));
+            args.addAll(List.of("--below", RuleExpression.belowFor(Level.valueOf(below))));
         }
         if (rule.action().equals(AddRuleRequest.DROP)) {
             if (Boolean.FALSE.equals(rule.sampleFullEnabled())) {
-                line.add("--no-sample-full");
+                args.add("--no-sample-full");
             } else if (effectiveSampleFullMillis(rule) != DEFAULT_SAMPLE_FULL_MILLIS) {
-                line.add("--sample-full").add(org.logaperture.api.RuleExpression.duration(effectiveSampleFullMillis(rule)));
+                args.addAll(List.of("--sample-full", RuleExpression.duration(effectiveSampleFullMillis(rule))));
             }
         } else {
             if (effectiveFrames(rule) != 0) {
-                line.add("--frames").add(Integer.toString(effectiveFrames(rule)));
+                args.addAll(List.of("--frames", Integer.toString(effectiveFrames(rule))));
             }
             if (rule.collapseCauses()) {
-                line.add("--collapse-causes");
+                args.add("--collapse-causes");
             }
         }
-        String tierWords = Questions.tierWords(effectiveTier(rule));
-        if (!tierWords.isEmpty()) {
-            line.add(tierWords);
-        }
+        Questions.addTier(args, effectiveTier(rule));
         if (rule.reason() != null) {
-            line.add("--reason").add(org.logaperture.api.RuleExpression.quote(rule.reason()));
+            args.addAll(List.of("--reason", rule.reason()));
         }
-        return line.toString();
+        return args;
     }
 
     /**
