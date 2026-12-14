@@ -2655,7 +2655,7 @@ handler console → AUTO, currently TRACE   (follows org.acme.orders)
 
 2 of 2 instances done.
 </code></pre></div>
-<p>On a terminal, leave parts out of <code>set</code> or <code>add rule</code> and <code>logctl</code> asks for them, as on one JVM. It lists the instances,
+<p>On a terminal, leave parts out of a command and <code>logctl</code> asks for them, as on one JVM. It lists the instances,
 reads their loggers and handlers once, and lets you pick:</p>
 <div class="highlight"><pre><span></span><code>$ logctl --target k8s:shop/deploy/orders set logger Payments
 Instances of k8s:shop/deploy/orders:
@@ -2679,6 +2679,24 @@ Apply to 3 instances? [Y/n]
 <p>The list says where the instances differ, as here, and names an instance that doesn't answer. When only some
 instances have the handler you pick, the command names those with <code>--instance</code>. <code>set logger</code> with a pattern
 lists what it matches to pick from.</p>
+<p>Each instance numbers its own rules, so <code>r3</code> on one can be <code>r5</code> on another. Without an id, <code>reset</code> and
+<code>alter rule</code> list each rule once, with its ids, and the commands name the instances:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --target k8s:shop/deploy/orders reset rule
+…
+Currently changed:
+  Rules
+    1  r3, r5  drop com.acme.orders.Payments --message-contains "card refused" --below ERROR --sample-full 5m  reverts in 1h 52m
+         r3 on orders-6485858574-cbxdx, orders-6485858574-vq6j4; r5 on orders-6485858574-ftt76
+Which? (e.g. 1,3 or 1-2 or all; Enter to cancel)
+&gt; 1
+
+These are the commands:
+  logctl --target k8s:shop/deploy/orders --instance orders-6485858574-cbxdx,orders-6485858574-vq6j4 reset rule r3
+  logctl --target k8s:shop/deploy/orders --instance orders-6485858574-ftt76 reset rule r5
+Apply to 3 instances? [Y/n]
+</code></pre></div>
+<p><code>alter rule r3</code> without anything to change asks what to change, unless <code>r3</code> is a different rule on some
+instance: then it says so and stops.</p>
 <p>Without a terminal, or with <code>--json</code>, it needs <code>--yes</code> instead. With <code>--yes</code>, a pattern target takes
 every match on every instance, as it does on one JVM.</p>
 <p>The audit line on each instance names the user the JVM runs as, as it always does. On App Service
@@ -2742,8 +2760,8 @@ still running and prints what finished.</p>
 <p><code>--json</code> prints one document for all the instances, with each instance's own <code>--json</code> reply inside
 it. See <a href="../../reference/json-output/#several-instances">JSON output</a>.</p>
 <h2 id="what-cant-be-used-with-target">What can't be used with --target<a class="headerlink" href="#what-cant-be-used-with-target" title="Permanent link">&para;</a></h2>
-<p><code>attach</code> and <code>export vendor-defaults</code>. <code>reset</code>, <code>alter rule</code> and the recipe commands don't ask for missing
-parts here: give them in full.</p>
+<p><code>attach</code> and <code>export vendor-defaults</code>. The recipe commands don't ask for missing parts here: give them in
+full.</p>
 
 
 

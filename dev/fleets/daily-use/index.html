@@ -2477,7 +2477,7 @@ orders  0         0         2      available
 lets the records through the default handlers too, such as a console that would drop them, until the
 setting ends (<a href="../../how-to/raise-a-level/">Raise a level</a>); <code>--keep-handlers</code> isn't available for a fleet.
 Where an instance's handlers can't follow, its row is still <code>applied</code>, and its detail says why.</p>
-<p>On a terminal, leave parts out of <code>set logger</code> or <code>add rule</code> and <code>logctl</code> asks for them, as on one JVM. The loggers to pick
+<p>On a terminal, leave parts out of any of them and <code>logctl</code> asks for them, as on one JVM. The loggers to pick
 from are those of every connected instance:</p>
 <div class="highlight"><pre><span></span><code>$ logctl --fleet orders set logger
 Fleet orders: 3 nodes connected.
@@ -2539,6 +2539,26 @@ NODE      STATE    DETAIL
 orders-1  applied
 orders-2  applied
 2 of 2 connected nodes applied it.
+</code></pre></div>
+<p>On a terminal, <code>logctl --fleet orders reset</code> lists what the fleet has set, to pick from, and
+<code>logctl --fleet orders alter rule</code> lists its rules. Both lists are the hub's own, so they are complete even when
+no instance is connected:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet orders reset
+Fleet orders: 3 nodes connected.
+Currently changed:
+  Loggers
+    1  com.acme.orders.OrderService  DEBUG  reverts in 15m
+  Rules
+    2  r-f155e8fe  drop com.acme.orders.Payments  sticky
+Which? (e.g. 1,3 or 1-2 or all; Enter to cancel)
+&gt; all
+1 of these is sticky -- it is kept across restarts. Reset it too? [y/N]
+&gt; y
+
+These are the commands:
+  logctl --fleet orders reset rule r-f155e8fe --include-sticky
+  logctl --fleet orders reset logger com.acme.orders.OrderService
+Apply to fleet orders? [Y/n]
 </code></pre></div>
 <p>Every change is recorded on the hub, in the fleet's audit file, and on each instance
 (<a href="../../reference/audit-log/">Audit log</a>). The operator is the account that ran <code>logctl</code>, or the user
