@@ -114,6 +114,11 @@ final class FanOut {
         } catch (Prompter.Cancelled e) {
             err.println("Not applied.");
             return CliError.OK;
+        } catch (RuntimeException e) {
+            // as on one JVM: an invalid pattern, say, is a usage error of one line
+            Main.Failure failure = Main.failureOf(e);
+            err.println(failure.message());
+            return failure.exitCode();
         }
     }
 

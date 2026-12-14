@@ -106,6 +106,10 @@ class FleetCommandTest {
         final Map<String, FakeLevelControlMXBean> agents = new LinkedHashMap<>();
         /** Nodes that don't answer in time; and nodes that answer this many reads, then go quiet. */
         final Set<String> silent = new java.util.HashSet<>();
+        /** Nodes whose logger list is too large to send, unless it is filtered by a pattern or name this long. */
+        final Map<String, Integer> tooLargeUnder = new java.util.concurrent.ConcurrentHashMap<>();
+        /** The change with this index, and later ones, fail as when the connection to the hub is lost. */
+        int lostFrom = Integer.MAX_VALUE;
         final Map<String, Integer> answersBeforeSilence = new java.util.concurrent.ConcurrentHashMap<>();
         /** logctl reads several nodes at once (FleetReads), so what reads touch is thread-safe. */
         final List<String> reads = java.util.Collections.synchronizedList(new ArrayList<>());
@@ -130,6 +134,10 @@ class FleetCommandTest {
             Integer left = answersBeforeSilence.computeIfPresent(node, (name, answers) -> answers - 1);
             if (silent.contains(node) || left != null && left < 0) {
                 throw new HubRefusedException(HubRefusedException.UNAVAILABLE, "The node didn't answer within 10s.");
+            }
+            if (operation.equals("listLoggers") && tooLargeUnder.containsKey(node)
+                    && (args.get(0) == null || args.get(0).toString().length() < tooLargeUnder.get(node))) {
+                return "{\"result\":null,\"code\":\"too-large\",\"message\":\"the answer is too large\"}";
             }
             StandardMBean agent = new StandardMBean(agents.get(node), LevelControlMXBean.class, true);
             Map<String, Object> answer = new LinkedHashMap<>();
@@ -192,6 +200,9 @@ class FleetCommandTest {
         public HubChangeData change(String fleet, String change) {
             if (refusal != null) {
                 throw refusal;
+            }
+            if (changes.size() >= lostFrom) {
+                throw new java.lang.reflect.UndeclaredThrowableException(new java.io.IOException("connection lost"));
             }
             changes.add(fleet + " " + change);
             FleetChange read = FleetChange.read(Json.parseObject(change));

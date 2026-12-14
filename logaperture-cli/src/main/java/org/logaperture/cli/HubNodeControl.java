@@ -55,8 +55,15 @@ final class HubNodeControl {
     static final Duration READ_LIMIT = Duration.ofSeconds(10);
 
     /** The node didn't answer: disconnected, too old for reads, too slow, or its answer was too large. */
-    static final class Unanswered extends RuntimeException {
+    static class Unanswered extends RuntimeException {
         Unanswered(String message) {
+            super(message);
+        }
+    }
+
+    /** The node is well, but this answer is more than it may send: asking for less works. */
+    static final class TooLarge extends Unanswered {
+        TooLarge(String message) {
             super(message);
         }
     }
@@ -145,6 +152,7 @@ final class HubNodeControl {
                 case Answer.DENIED -> throw new CliError(CliError.REFUSED, "Refused: this JVM's policy does not grant "
                         + message + ".");
                 case Answer.FAILED -> throw new CliError(CliError.UNEXPECTED, "logctl: " + message);
+                case Answer.TOO_LARGE -> throw new TooLarge(message);
                 default -> throw new Unanswered(message);
             }
         }

@@ -296,6 +296,64 @@ class GuidedEveryModeTest {
     }
 
     @Test
+    void fleet_whatWasSavedIsShownWhenTheHubGoesAway() {
+        hub.lostFrom = 1;
+
+        int exit = fleet(answers("all", ""), true, "set", "logger", "*.OrderService", "DEBUG");
+
+        assertEquals(CliError.UNEXPECTED, exit);
+        assertTrue(out().contains("Fleet KeywordService, revision 42 (saved).\n"), out());
+        assertTrue(err().contains("set logger com.acme.shop.OrderService DEBUG: failed (connection lost), so it may or "
+                + "may not be saved."), err());
+        assertEquals(List.of("com.acme.batch.OrderService"), RecentLoggers.read());
+    }
+
+    @Test
+    void fleet_changesAfterALostConnectionAreNamedAsNotSent() {
+        hub.lostFrom = 0;
+
+        assertEquals(CliError.UNEXPECTED, fleet(answers("all", ""), true, "set", "logger", "*.OrderService", "DEBUG"));
+        assertTrue(err().contains("set logger com.acme.shop.OrderService DEBUG: not sent.\n"), err());
+        assertFalse(out().contains("(saved)"), out());
+    }
+
+    @Test
+    void fleet_aSearchThatMatchesTooMuchIsNarrowedNotTheEndOfTheNode() {
+        hub.tooLargeUnder.put("n1", 6);
+        hub.tooLargeUnder.put("n2", 6);
+
+        int exit = fleet(answers("?", "com.*", "OrderService", ""), true, "set", "logger");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("There are too many loggers to list."), out());
+        assertTrue(out().contains("That matches too many loggers to list. Type a narrower name.\n"), out());
+        assertTrue(out().contains("2 loggers match '*.OrderService':"), out());
+        assertFalse(out().contains("didn't answer"), out());
+    }
+
+    @Test
+    void fleet_oneNodeWithTooManyLoggersIsNamedAndAskedAgain() {
+        hub.tooLargeUnder.put("n2", 18);
+        hub.agents.get("n2").loggers.add(logger("com.acme.shop.only.OrderServiceOnTwo", "INFO", false));
+
+        fleet(answers("OrderService", "OrderServiceOnTwo", "n"), true, "set", "logger");
+
+        assertTrue(out().contains("Too many loggers match to list those of shop-2: a narrower name shows them too.\n"),
+                out());
+        assertTrue(out().contains("com.acme.shop.only.OrderServiceOnTwo"), out());
+    }
+
+    @Test
+    void anInvalidPatternOnTheCommandLineIsAUsageError() {
+        assertEquals(CliError.USAGE, fleet(answers(), true, "set", "logger", "com.*.Fo*o", "DEBUG"));
+        assertEquals(1, err().lines().count(), err());
+        errBytes.reset();
+        assertEquals(CliError.USAGE, target(answers(), true, "set", "logger", "com.*.Fo*o", "DEBUG"));
+        assertEquals(1, err().lines().count(), err());
+        assertEquals(List.of(), target.changes());
+    }
+
+    @Test
     void fleet_loggersThatKeepTheirLevelAreNotedWithoutAQuestion() {
         hub.agents.get("n1").loggers.add(logger("com.acme.shop.OrderService.Audit", "WARN", false));
 

@@ -65,6 +65,13 @@ final class Instances implements AutoCloseable {
         }
     }
 
+    /** Nothing could be listed because this search matches more than an instance may send: a narrower one works. */
+    static final class TooMany extends CliError {
+        TooMany() {
+            super(CliError.UNEXPECTED, "That matches too many loggers to list.");
+        }
+    }
+
     private record Answer<T>(One instance, T value, RuntimeException failure) {
     }
 
@@ -197,24 +204,40 @@ final class Instances implements AutoCloseable {
 
     /**
      * {@code read} on each instance still answering, for a list to choose from. One that fails is named once and left
-     * out from then on.
+     * out from then on; one whose answer was only too large is asked again by the next, narrower search.
      *
      * @throws NoneAnswered when none does
+     * @throws TooMany when the search was too wide for every one that did
      */
     private <T> List<Answer<T>> askFor(Function<LevelControlMXBean, T> read) {
         List<Answer<T>> answers = ask(read);
         List<Answer<T>> good = answers.stream().filter(answer -> answer.failure() == null).toList();
-        if (good.size() < answers.size() || answers.isEmpty()) {
-            answers.stream().filter(answer -> answer.failure() != null)
-                    .forEach(answer -> unanswered.put(answer.instance().name(), answer.failure()));
-            answering = good.stream().map(Answer::instance).toList();
-            if (good.isEmpty()) {
+        List<String> tooLarge = answers.stream().filter(answer -> answer.failure() instanceof HubNodeControl.TooLarge)
+                .map(answer -> answer.instance().name()).toList();
+        if (good.size() + tooLarge.size() < answers.size() || answers.isEmpty()) {
+            List<One> left = new ArrayList<>();
+            for (Answer<T> answer : answers) {
+                if (answer.failure() == null || answer.failure() instanceof HubNodeControl.TooLarge) {
+                    left.add(answer.instance());
+                } else {
+                    unanswered.put(answer.instance().name(), answer.failure());
+                }
+            }
+            answering = List.copyOf(left);
+            if (left.isEmpty()) {
                 throw noneAnswered();
             }
             List<String> why = unanswered.entrySet().stream()
                     .map(entry -> entry.getKey() + ": " + reason(entry.getValue())).toList();
             notes.println(unanswered.size() + " of " + total + " " + noun + "s didn't answer ("
                     + String.join("; ", why) + "). The list is from the other " + answering.size() + ".");
+        }
+        if (!tooLarge.isEmpty()) {
+            if (good.isEmpty()) {
+                throw new TooMany();
+            }
+            notes.println("Too many loggers match to list those of " + String.join(", ", tooLarge)
+                    + ": a narrower name shows them too.");
         }
         return good;
     }
