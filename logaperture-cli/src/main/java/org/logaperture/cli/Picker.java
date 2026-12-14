@@ -132,6 +132,16 @@ final class Picker {
             try {
                 known = Commands.isPattern(current) ? List.of() : atOrUnder(mbean, current);
                 matches = Commands.isPattern(current) ? matching(mbean, current) : new TreeMap<>();
+            } catch (Instances.TooMany tooMany) {
+                if (!Commands.isPattern(current) && prompter.askYesNo("", "Too many loggers start with " + current
+                        + " to list them; use that name as it is?", false)) {
+                    return List.of(current);
+                }
+                if (Commands.isPattern(current)) {
+                    out.println(tooMany.getMessage() + " Type a narrower name.");
+                }
+                current = null;
+                continue;
             } catch (IllegalArgumentException invalid) {
                 if (!typed) {
                     throw invalid;
@@ -390,6 +400,9 @@ final class Picker {
             }
         } catch (Instances.NoneAnswered none) {
             throw none;
+        } catch (Instances.TooMany tooMany) {
+            out.println("There are too many loggers to list. Type a part of the name, e.g. the class.");
+            return;
         } catch (RuntimeException e) {
             out.println("Could not list loggers: " + e);
             return;

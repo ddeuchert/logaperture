@@ -340,6 +340,10 @@ What the sections above left open:
 - **An instance that doesn't answer** is named once and isn't asked again for that command. Its own message is
   cut to one line. When a detail can't be read (which handlers will follow), the line is left out.
 - **A fleet that is unavailable** is refused with exit 9 before the first question.
+- **A search too wide for a node to answer** (a read is limited to 1 MiB) isn't a node that doesn't answer:
+  `logctl` says so and asks for a narrower name, and the node is asked again.
+- **When the hub goes away between two picks**, the ones saved are shown, the one that failed is said to be
+  unsure, and the rest are named as not sent (exit 1).
 - **The recent loggers (P11)** are also recorded by complete commands in both modes, when the change was
   applied everywhere or in part.
 - **`list` in a fleet** offers loggers, handlers and rules, not recipes, and keeps `--node`.

@@ -149,8 +149,9 @@ final class FleetCommand {
             if (request.debug()) {
                 e.printStackTrace(err);
             }
-            err.println("logctl: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
-            return CliError.UNEXPECTED;
+            Main.Failure failure = Main.failureOf(t);
+            err.println(failure.message());
+            return failure.exitCode();
         }
     }
 
@@ -390,6 +391,7 @@ final class FleetCommand {
     /**
      * Runs complete command lines a guided command has confirmed. Several changes are saved one after another, each as
      * its own revision; then the nodes are waited for once, at the last (P9). A refused one doesn't stop the others.
+     * Any other failure (the hub went away, say) does, but what was saved before it is still shown.
      */
     static int runConfirmed(HubControlMXBean hub, String fleet, List<String[]> commands, PrintStream out,
             PrintStream err) {
@@ -399,7 +401,8 @@ final class FleetCommand {
         int exitCode = CliError.OK;
         HubChangeData last = null;
         Request lastRequest = null;
-        for (String[] argv : commands) {
+        for (int i = 0; i < commands.size(); i++) {
+            String[] argv = commands.get(i);
             try {
                 Request request = parse(argv, operator, UUID.randomUUID().toString());
                 if (request.read() != null) {
@@ -424,8 +427,16 @@ final class FleetCommand {
                 lastRequest = request;
             } catch (RuntimeException e) {
                 CliError refused = e instanceof CliError known ? known : refusal(e);
-                if (commands.size() == 1 || refused == null) {
+                if (commands.size() == 1) {
                     throw e;
+                }
+                if (refused == null) {
+                    refusals.add(String.join(" ", words(argv)) + ": failed (" + reason(e) + "), so it may or may not be "
+                            + "saved. 'logctl --fleet " + fleet + " status' shows what the nodes have.");
+                    commands.subList(i + 1, commands.size())
+                            .forEach(rest -> refusals.add(String.join(" ", words(rest)) + ": not sent."));
+                    exitCode = exitCode == CliError.OK ? CliError.UNEXPECTED : exitCode;
+                    break;
                 }
                 refusals.add(String.join(" ", words(argv)) + ": " + refused.getMessage());
                 if (exitCode == CliError.OK) {
@@ -440,6 +451,16 @@ final class FleetCommand {
         }
         refusals.forEach(err::println);
         return exitCode;
+    }
+
+    /** What went wrong, from inside the wrappers JMX puts around it. */
+    private static String reason(Throwable failure) {
+        Throwable t = failure;
+        while ((t instanceof java.lang.reflect.UndeclaredThrowableException || t instanceof RuntimeMBeanException)
+                && t.getCause() != null) {
+            t = t.getCause();
+        }
+        return t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
     }
 
     /** The hub's refusal of a change or read, with its exit code, or {@code null} for another failure. */
