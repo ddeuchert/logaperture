@@ -753,6 +753,21 @@ class GuidedEveryModeTest {
     }
 
     @Test
+    void target_rulesThatDifferOnlyInTheirLifetimeCanBeToldApart() {
+        target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme", "x", "STICKY")));
+        target.agents.get("pod-b").rules = new ArrayList<>(List.of(rule("r1", "drop", "com.acme", "x", "SESSION")));
+
+        target(answers(""), true, "alter", "rule");
+
+        assertTrue(out().contains("--sample-full 5m  (sticky, on 1 of 2)\n       r1 on pod-a\n"), out());
+        assertTrue(out().contains("--sample-full 5m  (session, on 1 of 2)\n       r1 on pod-b\n"), out());
+        assertEquals(CliError.USAGE, target(answers(), true, "alter", "rule", "r1"));
+        assertTrue(err().contains("pod-a: drop com.acme --message-contains x --below ERROR --sample-full 5m  (sticky)"),
+                err());
+        assertTrue(err().contains("  (session)\n"), err());
+    }
+
+    @Test
     void target_alterRulePrintsACommandForEachId() {
         target.agents.get("pod-a").rules = new ArrayList<>(List.of(rule("r1", "trim", "com.acme.http", null,
                 "SESSION")));
@@ -767,7 +782,7 @@ class GuidedEveryModeTest {
         int exit = target(answers("1", ""), true, "alter", "rule", "--frames", "9");
 
         assertEquals(CliError.OK, exit, err());
-        assertTrue(out().contains("  1  r1, r2  trim com.acme.http  --below ERROR --frames 3\n"
+        assertTrue(out().contains("  1  r1, r2  trim com.acme.http  --below ERROR --frames 3  (session)\n"
                 + "       r1 on pod-a; r2 on pod-b\n"), out());
         assertEquals(2, target.changes().size());
         assertTrue(target.changes().get(0).startsWith("pod-a alter rule r1 --frames 9"), target.changes().toString());

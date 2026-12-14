@@ -74,10 +74,13 @@ record RuleChoice(RuleData rule, Map<String, String> ids, int asked) {
         return ids.size() < asked ? "on " + ids.size() + " of " + asked : null;
     }
 
-    /** {@code r1 on pod-a, pod-b; r3 on pod-c} when the instances call it differently, else {@code null}. */
+    /**
+     * {@code r1 on pod-a, pod-b; r3 on pod-c} when the instances call it differently or only some have it, else {@code
+     * null}.
+     */
     String whichIs() {
         Map<String, List<String>> byId = instancesById();
-        if (byId.size() == 1) {
+        if (byId.size() == 1 && ids.size() == asked) {
             return null;
         }
         List<String> parts = new ArrayList<>();

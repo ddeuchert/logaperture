@@ -361,7 +361,8 @@ What the sections above left open:
 
 - **A target's `reset` row** shows a rule's ids in the first column (`r3, r5`) and what it matches, which one
   JVM's row doesn't: there the id alone tells which rule it is. A second line says which instances use which id,
-  when they differ; more than three instances with one id are counted, not named.
+  when they differ or only some have the rule. `alter rule` also shows the lifetime, which may be the only
+  difference between two rows; more than three instances with one id are counted, not named.
 - **An instance that didn't answer isn't sent a rule's command.** Its rule with that id may be another one. So
   the command names the instances that answered. For loggers and handlers, which have the same name everywhere,
   the command goes to every instance, unless only some of those that answered have the change.

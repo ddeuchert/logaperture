@@ -155,7 +155,17 @@ final class GuidedAlterRuleCommand implements EveryMode {
     }
 
     private static String describe(RuleData rule) {
-        return (rule.getAction() + " " + rule.getLoggerName() + " " + RuleExpression.of(rule)).stripTrailing();
+        return (rule.getAction() + " " + rule.getLoggerName() + " " + RuleExpression.of(rule)).stripTrailing() + "  ("
+                + GuidedResetCommand.ruleLifetime(rule) + ")";
+    }
+
+    /** With several instances, rules can differ in their lifetime alone, so it is shown: {@code (sticky, on 1 of 2)}. */
+    private static String where(RuleChoice choice) {
+        if (choice.asked() < 2) {
+            return "";
+        }
+        return "  (" + GuidedResetCommand.ruleLifetime(choice.rule())
+                + (choice.partly() == null ? "" : ", " + choice.partly()) + ")";
     }
 
     // --- picking the rule (#16) -----------------------------------------------------------------
@@ -174,7 +184,7 @@ final class GuidedAlterRuleCommand implements EveryMode {
             out.println(INDENT + String.format("%" + width + "d", i + 1) + "  "
                     + String.format("%-" + idWidth + "s  %-" + targetWidth + "s  ", choice.idText(),
                             row.getAction() + " " + row.getLoggerName())
-                    + RuleExpression.of(row) + (choice.partly() == null ? "" : "  (" + choice.partly() + ")"));
+                    + RuleExpression.of(row) + where(choice));
             if (choice.whichIs() != null) {
                 out.println(INDENT + " ".repeat(width + 4) + choice.whichIs());
             }

@@ -370,6 +370,15 @@ final class GuidedResetCommand implements EveryMode {
         return recipe == null ? lifetime : lifetime + ", recipe " + recipe;
     }
 
+    /** How long a rule lasts and where it is from: {@code sticky}, {@code vendor, altered, reverts in 2h}. */
+    static String ruleLifetime(RuleData row) {
+        String lifetime = row.getOrigin() == null ? lifetime(row.getTier(), row.getExpiresAt())
+                : row.isToNative() ? "vendor, off until restart"
+                : row.isAltered() ? "vendor, altered, " + lifetime(row.getTier(), row.getExpiresAt())
+                : "vendor";
+        return withRecipe(lifetime, row.getRecipe());
+    }
+
     /**
      * #15: every rule, a vendor rule too even when unaltered -- resetting one to native switches it off. A target's
      * rows say what each rule matches: its instances number their own, so an id alone may not tell which it is.
@@ -380,11 +389,7 @@ final class GuidedResetCommand implements EveryMode {
         for (RuleChoice choice : choices) {
             RuleData row = choice.rule();
             boolean vendor = row.getOrigin() != null;
-            String lifetime = !vendor ? lifetime(row.getTier(), row.getExpiresAt())
-                    : row.isToNative() ? "vendor, off until restart"
-                    : row.isAltered() ? "vendor, altered, " + lifetime(row.getTier(), row.getExpiresAt())
-                    : "vendor";
-            lifetime = withRecipe(lifetime, row.getRecipe());
+            String lifetime = ruleLifetime(row);
             if (choice.partly() != null) {
                 lifetime += ", " + choice.partly();
             }
