@@ -148,7 +148,9 @@ already-UID-authorized attach, and torn down when `logctl` exits.
 
 Per §14.5, "No PID argument when exactly one candidate JVM is running. Discover it."
 
-1. `VirtualMachine.list()` enumerates every attachable JVM owned by the current OS user.
+1. `VirtualMachine.list()` enumerates every attachable JVM owned by the current OS user. Another `logctl`,
+   known by its jar in that list, is left out: attaching sends SIGQUIT to a JVM that hasn't been attached to
+   yet, and one that is just starting can answer it with a thread dump in its own output (#492).
 2. For each descriptor, `attach` and read `getSystemProperties()`; keep only those with
    the `logaperture.version` marker property set (see "Changes outside the new module").
    This filter is cheap and touches nothing — it does not start the management agent in
