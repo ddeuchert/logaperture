@@ -55,7 +55,7 @@ final class VmAttacher implements JvmAttacher {
                     continue;
                 }
                 listed.add(pid);
-                if (pid == ProcessHandle.current().pid()) {
+                if (pid == ProcessHandle.current().pid() || Discovery.isLogctl(descriptor.displayName())) {
                     continue;
                 }
                 VirtualMachine vm = null;

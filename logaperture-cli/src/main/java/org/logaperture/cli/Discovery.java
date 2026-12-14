@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 /**
  * "No PID argument when exactly one candidate JVM is running. Discover it."
@@ -205,11 +206,26 @@ final class Discovery {
     /** An attach that has not answered by now is given up on, so one wedged JVM cannot stall discovery. */
     static final long PROBE_TIMEOUT_SECONDS = 10;
 
+    /** {@code java -jar <path>/logaperture-cli.jar …}, as the JDK's list names it; the path may have spaces. */
+    private static final Pattern LOGCTL = Pattern.compile("((?!\\.jar ).)*\\blogaperture-cli[\\w.-]*\\.jar( .*)?",
+            Pattern.DOTALL);
+
+    /**
+     * Whether a listed JVM is another {@code logctl}. It is never what a command looks for, and attaching to one that
+     * is still starting can make it print a thread dump into its own output (issue #492).
+     */
+    static boolean isLogctl(String displayName) {
+        return displayName != null && LOGCTL.matcher(displayName).matches();
+    }
+
     static final Jvms SYSTEM_JVMS = new Jvms() {
         @Override
         public List<Listed> listed() {
             List<Listed> listed = new ArrayList<>();
             for (VirtualMachineDescriptor descriptor : VirtualMachine.list()) {
+                if (isLogctl(descriptor.displayName())) {
+                    continue;
+                }
                 try {
                     listed.add(new Listed(Long.parseLong(descriptor.id()), descriptor.displayName()));
                 } catch (NumberFormatException notAPid) {
