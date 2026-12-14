@@ -3333,6 +3333,9 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Two <code>logctl</code> commands at the same time no longer disturb each other.</strong> Looking for the application's JVM, one
+  could make the other print a thread dump in front of its result, which then couldn't be read as JSON. <code>logctl</code>
+  now leaves other <code>logctl</code> processes alone (issue #492).</li>
 <li><strong>On Quarkus, the console follows <code>set logger</code>.</strong> With the console at a stricter level than the one set
   (<code>quarkus.log.console.level=INFO</code>), <code>logctl</code> warned that it would drop the records and left it as it was.
   In a fleet the change said <code>applied</code>, and the records didn't show. Now the console lets them through until
