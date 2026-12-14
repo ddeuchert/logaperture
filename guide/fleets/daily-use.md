@@ -28,7 +28,7 @@ lets the records through the default handlers too, such as a console that would 
 setting ends ([Raise a level](../how-to/raise-a-level.md)); `--keep-handlers` isn't available for a fleet.
 Where an instance's handlers can't follow, its row is still `applied`, and its detail says why.
 
-On a terminal, leave parts out of `set logger` and `logctl` asks for them, as on one JVM. The loggers to pick
+On a terminal, leave parts out of `set logger` or `add rule` and `logctl` asks for them, as on one JVM. The loggers to pick
 from are those of every connected instance:
 
 ```

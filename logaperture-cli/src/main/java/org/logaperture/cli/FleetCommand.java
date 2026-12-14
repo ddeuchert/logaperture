@@ -292,7 +292,7 @@ final class FleetCommand {
         }
         FleetChange change;
         try {
-            EveryMode guided = interactive && !json && !yes ? guidedChange(argv, words, options, operator, requestId)
+            EveryMode guided = interactive && !json && !yes ? guidedChange(argv, words)
                     : null;
             if (guided != null) {
                 if (node != null) {
@@ -342,21 +342,24 @@ final class FleetCommand {
      * The command that asks for what this change is missing, or {@code null} when it is complete. One JVM's parser makes
      * it, so it asks the same questions; what a fleet doesn't have was refused before this.
      */
-    private static EveryMode guidedChange(String[] argv, List<String> words, Options options, String operator,
-            String requestId) {
+    private static EveryMode guidedChange(String[] argv, List<String> words) {
         boolean bareSet = words.equals(List.of("set"));
         boolean setLogger = words.size() >= 2 && words.get(0).equals("set") && words.get(1).equals("logger");
-        if (!bareSet && !setLogger) {
+        boolean addRule = words.size() >= 2 && words.get(0).equals("add") && words.get(1).equals("rule");
+        if (!bareSet && !setLogger && !addRule) {
             return null;
         }
-        if (words.size() >= 4) {
-            // complete, but for a pattern to pick from (P7): the rest of it is checked as if it named a logger
-            List<String> exact = new ArrayList<>(words);
-            exact.set(2, "logger");
-            change(exact, options, operator, requestId);
-        }
         Command command = Parser.parse(split(argv, false).toArray(String[]::new), true).command();
-        return command instanceof EveryMode guided && guided.asks() ? guided : null;
+        if (!(command instanceof EveryMode guided) || !guided.asks()) {
+            return null;
+        }
+        boolean typed = addRule && words.size() > 2 && (words.get(2).equals("drop") || words.get(2).equals("trim"));
+        int logger = addRule && typed ? 3 : 2;
+        int tier = setLogger ? 4 : logger + 1;
+        if (words.size() > tier) {
+            fleetTier(Parser.resolveTier(words.subList(tier, words.size()))); // no 'session', before any question
+        }
+        return guided;
     }
 
     /** Asks for the missing parts, then changes or reads the fleet as the complete commands would. */
@@ -681,11 +684,11 @@ final class FleetCommand {
     private static FleetChange addRule(List<String> rest, Options o, String operator, String requestId) {
         if (rest.isEmpty() || !(rest.get(0).equals("drop") || rest.get(0).equals("trim"))) {
             throw usage("'add rule' needs 'drop' or 'trim': 'add rule drop <logger> ...' or 'add rule trim <logger> "
-                    + "...'.");
+                    + "...'.\n" + Parser.PROMPT_HINT);
         }
         boolean drop = rest.get(0).equals("drop");
         if (rest.size() < 2) {
-            throw usage("'add rule " + rest.get(0) + "' needs <logger>.");
+            throw usage("'add rule " + rest.get(0) + "' needs <logger>.\n" + Parser.PROMPT_HINT);
         }
         if (o.anyClear()) {
             throw usage("the --no- options apply only to 'alter rule'.");
@@ -696,7 +699,7 @@ final class FleetCommand {
         if (drop && o.message == null && o.throwable == null && o.throwableMessage == null) {
             throw usage("'add rule drop' needs at least one content matcher (--message-contains, "
                     + "--message-contains-ignore-case, --throwable, or --throwable-message-contains) -- use 'set "
-                    + "logger' to change a logger's level instead.");
+                    + "logger' to change a logger's level instead.\n" + Parser.PROMPT_HINT);
         }
         if (drop && (o.frames != null || o.collapseCauses != null)) {
             throw usage("--frames / --collapse-causes apply only to 'add rule trim' or 'alter rule'.");

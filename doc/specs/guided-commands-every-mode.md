@@ -351,7 +351,15 @@ What the sections above left open:
 - **Several target commands** each print their command line above their results.
 - `NameFilter` in the core is public, so that `logctl` searches a target's loggers by the agent's own rules.
 
-Checked by hand on a real terminal: a hub with three JVMs, and three pods on `kind` v1.37.0. A guided
+### Slice 2 (2026-12-13)
+
+- **`add rule`** needed nothing new: the same picker, its own questions, and the mode's confirmation. In a fleet
+  `session` isn't offered, and one given on the command line is refused before any question.
+- **A complete `add rule` with a pattern** opens the pick list in both modes (P7), as it does on one JVM.
+
+### Checked
+
+By hand on a real terminal: a hub with three JVMs, and three pods on `kind` v1.37.0. A guided
 `set logger` on the pods took about 5 s in all, answers included. App Service hasn't been measured yet.
 
 ## Testing

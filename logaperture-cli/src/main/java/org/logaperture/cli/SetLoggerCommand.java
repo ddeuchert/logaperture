@@ -265,11 +265,7 @@ final class SetLoggerCommand implements EveryMode {
 
     /** The one-line command that sets {@code level} on {@code loggerName} (guided-commands.md #1). */
     static String commandLine(String loggerName, String level, Parser.TierChoice tier, String reason) {
-        StringBuilder line = new StringBuilder("logctl");
-        for (String word : args(loggerName, level, tier, reason, false, false)) {
-            line.append(' ').append(RuleExpression.quote(word));
-        }
-        return line.toString();
+        return Mode.text(args(loggerName, level, tier, reason, false, false));
     }
 
     private static List<String> args(String loggerName, String level, Parser.TierChoice tier, String reason,

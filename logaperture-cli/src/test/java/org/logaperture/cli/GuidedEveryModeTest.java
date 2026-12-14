@@ -550,4 +550,57 @@ class GuidedEveryModeTest {
         assertEquals(CliError.USAGE, target(answers(), true, "apply", "recipe"));
         assertEquals(List.of(), target.ran);
     }
+
+    // --- add rule ------------------------------------------------------------------------------------------------
+
+    @Test
+    void fleet_addRuleAsksForEveryPart() {
+        int exit = fleet(answers("OrderService", "2", "d", "retrying", "n", "", "", "", "", "2h", "noise", ""), true,
+                "add", "rule");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("How long should the rule last? for <duration>"), out());
+        assertTrue(out().contains("  logctl --fleet KeywordService add rule drop com.acme.shop.OrderService "
+                + "--message-contains retrying for 2h --reason noise\n"), out());
+        FleetChange change = sent(0);
+        assertEquals(FleetChange.Kind.ADD_RULE, change.kind());
+        assertEquals("com.acme.shop.OrderService", change.logger());
+        assertEquals("retrying", change.message());
+        assertEquals(7_200_000L, change.forMillis());
+        assertEquals(List.of("com.acme.shop.OrderService"), RecentLoggers.read());
+    }
+
+    @Test
+    void fleet_aCompleteAddRuleWithAPatternOnlyPicks() {
+        int exit = fleet(answers("1-2", ""), true, "add", "rule", "trim", "*.OrderService", "--frames", "5", "sticky");
+
+        assertEquals(CliError.OK, exit, err());
+        assertFalse(out().contains("Message contains"), out());
+        assertEquals(2, hub.changes.size());
+        assertEquals(5, sent(1).frames());
+        assertEquals(Setting.Tier.STICKY, sent(1).tier());
+    }
+
+    @Test
+    void fleet_anAddRuleForASessionIsRefusedBeforeAnyQuestion() {
+        assertEquals(CliError.USAGE, fleet(answers(), true, "add", "rule", "drop", "com.acme.Worker", "session"));
+        assertTrue(err().contains("never 'session'"), err());
+        assertEquals(CliError.USAGE, fleet(answers(), false, "add", "rule", "drop"));
+        assertTrue(err().contains(Parser.PROMPT_HINT), err());
+        assertEquals("", out());
+    }
+
+    @Test
+    void target_addRuleAsksForWhatIsMissing() {
+        int exit = target(answers("Worn \"out\"", "n", "", "", "", "", "session", "", ""), true, "add", "rule", "drop",
+                "com.acme.shop.OrderService");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("  logctl --target " + TARGET + " add rule drop com.acme.shop.OrderService "
+                + "--message-contains \"Worn \\\"out\\\"\" session\nApply to 2 instances? [Y/n]"), out());
+        assertEquals(2, target.changes().size());
+        assertTrue(target.changes().get(1).startsWith("pod-b add rule drop com.acme.shop.OrderService "
+                + "--message-contains Worn \"out\" session --yes"), target.changes().toString());
+        assertEquals(2, target.reads(), "only the loggers are read");
+    }
 }

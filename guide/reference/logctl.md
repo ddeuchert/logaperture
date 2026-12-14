@@ -567,9 +567,9 @@ Runs the command on each instance and shows one result per instance, named as th
 
 A command that changes something lists the instances and asks first. Without a terminal, or with `--json`, it needs `--yes`. `--json` gives one document with each instance's own `--json` reply inside it. The exit code is 0 when every instance succeeded, the instances' code when they all failed the same way, 8 for mixed results, and 9 when the instances couldn't be listed.
 
-On a terminal, `set` and `list` ask for anything left out, as on one JVM. The lists to pick from cover every instance and say where they differ; one question at the end applies the command shown.
+On a terminal, `set`, `add rule` and `list` ask for anything left out, as on one JVM. The lists to pick from cover every instance and say where they differ; one question at the end applies the command shown.
 
-`attach` and `export vendor-defaults` can't be used with `--target`, and `reset`, `add rule` and `alter rule` must be given in full. A pod that isn't `Running` is skipped and listed as such.
+`attach` and `export vendor-defaults` can't be used with `--target`, and `reset` and `alter rule` must be given in full. A pod that isn't `Running` is skipped and listed as such.
 
 **Options**
 
@@ -661,7 +661,7 @@ Run on the hub's host, as the hub's account, like `logctl hub`. The hub saves th
 
 The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset loggers`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule <id>` and `reset rules`, with the options they take on one JVM. A logger is named exactly; only on a terminal can it be a pattern. A tier is `for <duration>` or `sticky`, never `session`; without one it is `for 4h`. A reset leaves `sticky` settings unless `--include-sticky` is given.
 
-On a terminal, `set logger` and `list` ask for anything left out, as on one JVM, and a pattern lists the loggers it matches to pick from. The lists cover every connected node and say where they differ.
+On a terminal, `set logger`, `add rule` and `list` ask for anything left out, as on one JVM, and a pattern lists the loggers it matches to pick from. The lists cover every connected node and say where they differ.
 
 The reads: `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top` and `env`, with the options they take on one JVM. A read runs on every connected node, or the one `--node` names, and shows one section per node; `doctor` adds the `hub.*` checks of each node's link to the hub. With `--json` it gives one document: the fleet, and each node's own `--json` output under `instances`.
 
