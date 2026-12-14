@@ -84,7 +84,7 @@ final class FanOut {
     static int run(String[] args, PrintStream out, PrintStream err, InputStream in, boolean interactive,
             Function<String, FanOutPlatform> platforms, Runnable instancesStarting) {
         try {
-            FanOutRequest request = FanOutRequest.parse(args);
+            FanOutRequest request = FanOutRequest.parse(args, interactive);
             boolean mayAsk = interactive && !request.json();
             if (request.kind() == FanOutRequest.Kind.CHANGES && !request.yes() && !mayAsk) {
                 throw new CliError(CliError.USAGE, "logctl: a change with --target needs --yes "
@@ -96,6 +96,9 @@ final class FanOut {
                 throw new CliError(CliError.NO_TARGET, "logctl: " + request.target().text()
                         + " has no running instance to run on." + skippedNote(listing.skipped()) + " Nothing ran.");
             }
+            if (request.guided() != null) {
+                return guided(request, listing, platform, out, err, in, instancesStarting);
+            }
             boolean confirmed = request.yes();
             if (request.kind() == FanOutRequest.Kind.CHANGES && !confirmed) {
                 if (!confirm(request, listing, new Prompter(in, err))) {
@@ -104,10 +107,7 @@ final class FanOut {
                 }
                 confirmed = true;
             }
-            String operator = request.takesReason() ? platform.operator() : null;
-            List<String> nodeArgs = request.nodeArgs(confirmed, operator);
-            instancesStarting.run();
-            return runAll(request, listing, platform, nodeArgs, out);
+            return runConfirmed(request, listing, platform, confirmed, out, instancesStarting);
         } catch (CliError e) {
             err.println(e.getMessage());
             return e.exitCode();
@@ -115,6 +115,34 @@ final class FanOut {
             err.println("Not applied.");
             return CliError.OK;
         }
+    }
+
+    /** Asks for the missing parts here, reading the choices from the instances, then runs what was confirmed. */
+    private static int guided(FanOutRequest request, FanOutPlatform.Listing listing, FanOutPlatform platform,
+            PrintStream out, PrintStream err, InputStream in, Runnable instancesStarting) {
+        if (request.kind() == FanOutRequest.Kind.CHANGES) {
+            printInstances(request, listing, out);
+        }
+        TargetMode.Runner runner = argv -> {
+            FanOutRequest complete = FanOutRequest.parse(argv);
+            return runConfirmed(complete, chosen(listing, complete), platform,
+                    complete.kind() == FanOutRequest.Kind.CHANGES, out, instancesStarting);
+        };
+        try (TargetMode mode = new TargetMode(request, listing, platform, out, runner)) {
+            return request.guided().run(mode, out, err, in);
+        }
+    }
+
+    private static int runConfirmed(FanOutRequest request, FanOutPlatform.Listing listing, FanOutPlatform platform,
+            boolean confirmed, PrintStream out, Runnable instancesStarting) {
+        String operator = request.takesReason() ? platform.operator() : null;
+        List<String> nodeArgs = request.nodeArgs(confirmed, operator);
+        instancesStarting.run();
+        int exitCode = runAll(request, listing, platform, nodeArgs, out);
+        if (request.setLogger() != null && (exitCode == CliError.OK || exitCode == CliError.MIXED)) {
+            RecentLoggers.record(request.setLogger());
+        }
+        return exitCode;
     }
 
     /** The listing cut down to {@code --instance}; an unknown name is a usage error before anything runs. */
@@ -139,16 +167,19 @@ final class FanOut {
     }
 
     private static boolean confirm(FanOutRequest request, FanOutPlatform.Listing listing, Prompter prompter) {
-        PrintStream to = prompter.out();
+        printInstances(request, listing, prompter.out());
+        int n = listing.instances().size();
+        return prompter.askYesNo("", "Run '" + request.commandText() + "' on " + n + (n == 1 ? " instance" : " instances")
+                + " of " + request.target().name() + "?", false);
+    }
+
+    private static void printInstances(FanOutRequest request, FanOutPlatform.Listing listing, PrintStream to) {
         to.println("Instances of " + request.target().text() + ":");
         listing.instances().forEach(instance -> to.println("  " + instance));
         if (!listing.skipped().isEmpty()) {
             to.println("Skipped:");
             listing.skipped().forEach(skipped -> to.println("  " + skipped.instance() + " (" + skipped.reason() + ")"));
         }
-        int n = listing.instances().size();
-        return prompter.askYesNo("", "Run '" + request.commandText() + "' on " + n + (n == 1 ? " instance" : " instances")
-                + " of " + request.target().name() + "?", false);
     }
 
     private static int runAll(FanOutRequest request, FanOutPlatform.Listing listing, FanOutPlatform platform,

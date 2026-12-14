@@ -130,6 +130,34 @@ handler console → AUTO, currently TRACE   (follows org.acme.orders)
 2 of 2 instances done.
 ```
 
+On a terminal, leave parts out of `set` and `logctl` asks for them, as on one JVM. It lists the instances,
+reads their loggers and handlers once, and lets you pick:
+
+```
+$ logctl --target k8s:shop/deploy/orders set logger Payments
+Instances of k8s:shop/deploy/orders:
+  orders-6485858574-cbxdx
+  orders-6485858574-ftt76
+  orders-6485858574-vq6j4
+Reading from 3 instances…
+1 logger matches '*.Payments': com.acme.orders.Payments (INFO, native on 2; DEBUG, override on 1)
+Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF)
+> d
+How long? session, for <duration> (e.g. for 30m), or sticky [for 4h]
+> 30m
+Reason (optional)
+> incident 4412
+
+This is the command:
+  logctl --target k8s:shop/deploy/orders set logger com.acme.orders.Payments DEBUG for 30m --reason "incident 4412"
+console will follow it (AUTO) until the change ends.
+Apply to 3 instances? [Y/n]
+```
+
+The list says where the instances differ, as here, and names an instance that doesn't answer. When only some
+instances have the handler you pick, the command names those with `--instance`. `set logger` with a pattern
+lists what it matches to pick from.
+
 Without a terminal, or with `--json`, it needs `--yes` instead. With `--yes`, a pattern target takes
 every match on every instance, as it does on one JVM.
 
@@ -192,5 +220,5 @@ it. See [JSON output](../reference/json-output.md#several-instances).
 
 ## What can't be used with --target
 
-`attach`, `export vendor-defaults`, and the guided forms of `list`, `set`, `reset`, `add rule` and
-`alter rule`: give the command in full.
+`attach` and `export vendor-defaults`. `reset`, `add rule`, `alter rule` and the recipe commands don't ask for
+missing parts here: give them in full.

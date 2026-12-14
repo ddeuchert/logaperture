@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.StringJoiner;
 
 /**
  * {@code logctl set} with a part left out, on a terminal (doc/specs/guided-commands.md #6, #8, #9):
@@ -34,13 +33,11 @@ import java.util.StringJoiner;
  * the level, lifetime and reason; {@code set default-handler} picks the new membership. Each prints the
  * equivalent command and confirms (#1). Guided {@code set logger} is {@link SetLoggerCommand}'s.
  */
-final class GuidedSetCommand implements Command {
+final class GuidedSetCommand implements EveryMode {
 
     static final String LOGGER = "logger";
     static final String HANDLER = "handler";
     static final String DEFAULT_HANDLER = "default-handler";
-
-    private static final String INDENT = "  ";
 
     private final String noun;
     private final String handlerRef;
@@ -63,14 +60,29 @@ final class GuidedSetCommand implements Command {
 
     @Override
     public int run(LevelControlMXBean mbean, PrintStream out, PrintStream err, InputStream in, boolean interactive) {
+        return run(Mode.oneJvm(mbean), out, err, in);
+    }
+
+    @Override
+    public boolean asks() {
+        return true;
+    }
+
+    @Override
+    public int run(Mode mode, PrintStream out, PrintStream err, InputStream in) {
         Prompter prompter = new Prompter(in, out);
+        SetLoggerCommand setLogger = (SetLoggerCommand) Commands.setLoggerGuided(null, reason);
         try {
+            if (mode.isFleet()) {
+                out.println("This sets a logger: handlers can't be set with --fleet.");
+                return setLogger.run(mode, out, err, in);
+            }
             String chosen = noun != null ? noun : Questions.askChoice(prompter,
                     "Set a logger, a handler, or the default handlers?", List.of(LOGGER, HANDLER, DEFAULT_HANDLER));
             return switch (chosen) {
-                case LOGGER -> Commands.setLoggerGuided(null, reason).run(mbean, out, err, in, interactive);
-                case HANDLER -> setHandler(mbean, prompter, err, in, interactive);
-                default -> setDefaultHandler(mbean, prompter, in, interactive);
+                case LOGGER -> setLogger.run(mode, out, err, in);
+                case HANDLER -> setHandler(mode, prompter, err, in);
+                default -> setDefaultHandler(mode, prompter, err, in);
             };
         } catch (Prompter.Cancelled cancelled) {
             out.println("Not applied.");
@@ -80,32 +92,38 @@ final class GuidedSetCommand implements Command {
 
     // --- set handler (#8) -----------------------------------------------------------------------
 
-    private int setHandler(LevelControlMXBean mbean, Prompter prompter, PrintStream err, InputStream in,
-            boolean interactive) {
+    private int setHandler(Mode mode, Prompter prompter, PrintStream err, InputStream in) {
         PrintStream out = prompter.out();
         List<String> refs;
         if (handlerRef != null) {
             refs = List.of(handlerRef);
         } else {
-            List<HandlerInfoData> catalog = catalog(mbean);
+            List<HandlerInfoData> catalog = catalog(mode.agent());
             if (catalog.isEmpty()) {
                 out.println("This framework's handlers have no level of their own; nothing to set.");
                 return CliError.OK;
             }
             out.println("Handlers:");
-            refs = pick(prompter, catalog);
+            refs = pick(mode, prompter, catalog);
         }
         String level = Questions.askLevel(prompter, "Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF, or AUTO)", true);
         Parser.TierChoice tier = Questions.askTier(prompter, "How long?");
         String chosenReason = reason != null ? reason : Questions.askOptional(prompter, "Reason (optional)");
 
-        out.println();
-        out.println(refs.size() == 1 ? "This is the command:" : "These are the commands:");
+        List<Mode.Line> lines = new ArrayList<>();
         for (String ref : refs) {
-            out.println(INDENT + handlerCommandLine(ref, level, tier, chosenReason));
+            List<String> args = new ArrayList<>(List.of("set", "handler", ref, level));
+            Questions.addTier(args, tier);
+            if (chosenReason != null) {
+                args.add("--reason");
+                args.add(chosenReason);
+            }
+            // named on the command line, it wasn't looked up: every instance is asked, as for the complete command
+            lines.add(new Mode.Line(args, handlerRef != null ? null : mode.onlyWith(List.of(ref))));
         }
-        if (!prompter.askYesNo("", "Apply?", true)) {
-            throw new Prompter.Cancelled();
+        mode.confirm(prompter, lines, () -> { });
+        if (!mode.isOneJvm()) {
+            return mode.run(lines, out, err);
         }
         List<Command> commands = new ArrayList<>();
         for (String ref : refs) {
@@ -113,32 +131,20 @@ final class GuidedSetCommand implements Command {
                     ? Commands.setHandlerAuto(ref, chosenReason, tier.tierName(), tier.forSeconds(), false)
                     : Commands.setHandlerLevel(ref, level, chosenReason, tier.tierName(), tier.forSeconds(), false));
         }
-        return Commands.runEach(mbean, out, err, in, interactive, refs, commands);
-    }
-
-    static String handlerCommandLine(String ref, String level, Parser.TierChoice tier, String reason) {
-        StringBuilder line = new StringBuilder("logctl set handler ").append(RuleExpression.quote(ref)).append(' ')
-                .append(level);
-        String tierWords = Questions.tierWords(tier);
-        if (!tierWords.isEmpty()) {
-            line.append(' ').append(tierWords);
-        }
-        if (reason != null) {
-            line.append(" --reason ").append(RuleExpression.quote(reason));
-        }
-        return line.toString();
+        return Commands.runEach(mode.agent(), out, err, in, true, refs, commands);
     }
 
     // --- set default-handler (#9) ---------------------------------------------------------------
 
-    private int setDefaultHandler(LevelControlMXBean mbean, Prompter prompter, InputStream in, boolean interactive) {
+    private int setDefaultHandler(Mode mode, Prompter prompter, PrintStream err, InputStream in) {
         PrintStream out = prompter.out();
-        List<HandlerInfoData> catalog = catalog(mbean);
+        List<HandlerInfoData> catalog = catalog(mode.agent());
         String current = null;
         List<HandlerInfoData> members = new ArrayList<>();
         for (HandlerInfoData row : catalog) {
             if (row.getRef().equals(HandlerRef.DEFAULT_HANDLERS.value())) {
-                current = row.getMembersSummary();
+                current = row.getMembersSummary() == null ? null
+                        : mode.describe(row, one -> String.valueOf(one.getMembersSummary()));
             } else if (!row.getRef().equals(HandlerRef.ALL_HANDLERS.value())) {
                 members.add(row);
             }
@@ -151,19 +157,19 @@ final class GuidedSetCommand implements Command {
             out.println("DEFAULT_HANDLERS is now: " + current);
         }
         out.println("Choose its members:");
-        List<String> names = pick(prompter, members);
+        List<String> names = pick(mode, prompter, members);
 
-        StringJoiner line = new StringJoiner(" ", "logctl set default-handler ", "");
-        for (String name : names) {
-            line.add(RuleExpression.quote(name));
-        }
-        out.println();
-        out.println("This is the command:");
-        out.println(INDENT + line);
-        if (!prompter.askYesNo("", "Apply?", true)) {
+        List<String> args = new ArrayList<>(List.of("set", "default-handler"));
+        args.addAll(names);
+        List<String> only = mode.onlyWith(names);
+        if (only != null && only.isEmpty()) {
+            out.println("No instance has all of these handlers.");
             throw new Prompter.Cancelled();
         }
-        return Commands.setDefaultHandlerMembers(names, false).run(mbean, out, in, interactive);
+        List<Mode.Line> lines = List.of(new Mode.Line(args, only));
+        mode.confirm(prompter, lines, () -> { });
+        return mode.isOneJvm() ? Commands.setDefaultHandlerMembers(names, false).run(mode.agent(), out, in, true)
+                : mode.run(lines, out, err);
     }
 
     // --- the handler list (#3) ------------------------------------------------------------------
@@ -178,11 +184,12 @@ final class GuidedSetCommand implements Command {
     }
 
     /** The chosen handler names; Enter cancels. */
-    private static List<String> pick(Prompter prompter, List<HandlerInfoData> rows) {
+    private static List<String> pick(Mode mode, Prompter prompter, List<HandlerInfoData> rows) {
         int width = rows.stream().mapToInt(row -> row.getRef().length()).max().orElse(0);
         List<String> labels = new ArrayList<>();
         for (HandlerInfoData row : rows) {
-            labels.add(String.format("%-" + width + "s", row.getRef()) + "  " + describe(row));
+            labels.add(String.format("%-" + width + "s", row.getRef()) + "  "
+                    + mode.describe(row, GuidedSetCommand::describe));
         }
         List<Integer> chosen = Picker.choose(prompter, labels);
         if (chosen == null) {

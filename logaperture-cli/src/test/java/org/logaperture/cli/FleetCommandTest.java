@@ -60,7 +60,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FleetCommandTest {
 
     /** A hub with three fleets that records changes and answers results from a queue. */
-    private static final class FakeHub implements HubControlMXBean {
+    static final class FakeHub implements HubControlMXBean {
         @Override
         public String backup() {
             throw new UnsupportedOperationException("not a fleet command");

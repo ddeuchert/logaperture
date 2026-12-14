@@ -90,11 +90,11 @@ final class FleetCommand {
      * that is {@code null}), or, with neither, {@code list fleets}.
      */
     record Request(String fleet, FleetChange change, Duration waitFor, boolean json, boolean yes, boolean debug, Long pid,
-            String hub, Command read, String node) {
+            String hub, Command read, String node, EveryMode guided, List<String> options) {
 
         Request(String fleet, FleetChange change, Duration waitFor, boolean json, boolean yes, boolean debug, Long pid,
                 String hub) {
-            this(fleet, change, waitFor, json, yes, debug, pid, hub, null, null);
+            this(fleet, change, waitFor, json, yes, debug, pid, hub, null, null, null, List.of());
         }
     }
 
@@ -103,7 +103,7 @@ final class FleetCommand {
         Request request;
         try {
             request = parse(argv, operator(System.getenv("SUDO_USER"), System.getProperty("user.name")),
-                    UUID.randomUUID().toString());
+                    UUID.randomUUID().toString(), interactive);
         } catch (CliError e) {
             err.println(e.getMessage());
             if (e.exitCode() == CliError.USAGE) {
@@ -120,30 +120,32 @@ final class FleetCommand {
         Prompter question = mayAsk ? new Prompter(in, err) : null;
         try (HubConnection connection = connector.connect(request.pid(), request.hub(), question)) {
             HubControlMXBean hub = connection.hub();
-            if (request.change() == null && request.read() == null) {
+            if (request.change() == null && request.read() == null && request.guided() == null) {
                 return listFleets(hub.status(), request.json(), out);
             }
             HubStatusData status = hub.status();
             String fleet = request.fleet() != null ? knownFleet(status, request.fleet()) : askFleet(status, question);
+            if (request.guided() != null) {
+                return guided(hub, status, fleet, request, out, err, in);
+            }
             if (request.read() != null) {
                 return FleetReads.run(hub, fleet, request.read(), request.json(), request.node(),
                         HubNodeControl.READ_LIMIT, out);
             }
-            return change(hub, fleet, request, out);
+            int exitCode = change(hub, fleet, request, out);
+            record(request.change(), exitCode);
+            return exitCode;
         } catch (CliError e) {
             err.println(e.getMessage());
             return e.exitCode();
         } catch (RuntimeException e) {
+            CliError refused = refusal(e);
+            if (refused != null) {
+                err.println(refused.getMessage());
+                return refused.exitCode();
+            }
             Throwable t = e instanceof RuntimeMBeanException wrapped && wrapped.getTargetException() != null
                     ? wrapped.getTargetException() : e;
-            if (t instanceof HubRefusedException refused) {
-                err.println(refused.getMessage());
-                return switch (refused.code()) {
-                    case HubRefusedException.NOT_APPLICABLE -> CliError.USAGE;
-                    case HubRefusedException.NOT_CONFIRMED -> CliError.NOT_CONFIRMED;
-                    default -> CliError.UNAVAILABLE;
-                };
-            }
             if (request.debug()) {
                 e.printStackTrace(err);
             }
@@ -167,10 +169,19 @@ final class FleetCommand {
 
     /** {@code null} for {@code --help}. */
     static Request parse(String[] argv, String operator, String requestId) {
+        return parse(argv, operator, requestId, false);
+    }
+
+    /**
+     * @param interactive whether {@code logctl} runs on a terminal: a command with parts missing is then {@link
+     *                    Request#guided} unless {@code --yes} or {@code --json} is given
+     *                    (doc/specs/guided-commands-every-mode.md)
+     */
+    static Request parse(String[] argv, String operator, String requestId, boolean interactive) {
         List<String> firstWords = words(argv);
         if (!firstWords.isEmpty() && READS.contains(firstWords.get(0))
                 && !(firstWords.size() >= 2 && firstWords.get(0).equals("list") && firstWords.get(1).equals("fleets"))) {
-            return parseRead(argv, firstWords);
+            return parseRead(argv, firstWords, interactive);
         }
         String fleet = null;
         String node = null;
@@ -280,6 +291,15 @@ final class FleetCommand {
         }
         FleetChange change;
         try {
+            EveryMode guided = interactive && !json && !yes ? guidedChange(argv, words, options, operator, requestId)
+                    : null;
+            if (guided != null) {
+                if (node != null) {
+                    throw usage("--node limits a read to one node; a change applies to the whole fleet (#3).");
+                }
+                return new Request(fleet, null, wait, false, false, debug, pid, hub, null, null, guided,
+                        modeOptions(argv));
+            }
             change = change(words, options, operator, requestId);
         } catch (JsonException e) {
             // what the hub would refuse too: a too-long id, a control character in a reason or a matcher
@@ -289,6 +309,156 @@ final class FleetCommand {
             throw usage("--node limits a read to one node; a change applies to the whole fleet (#3).");
         }
         return new Request(fleet, change, wait, json, yes, debug, pid, hub);
+    }
+
+    /** The fleet's own options: what a printed command repeats, and what one JVM's parser doesn't know. */
+    private static final Set<String> MODE_OPTIONS = Set.of("--fleet", "--node", "--wait", "--hub", "--pid");
+
+    private static List<String> modeOptions(String[] argv) {
+        return split(argv, true);
+    }
+
+    /** The command line's mode options with their values, or everything but those. */
+    private static List<String> split(String[] argv, boolean mode) {
+        List<String> taken = new ArrayList<>();
+        for (int i = 0; i < argv.length; i++) {
+            boolean isMode = MODE_OPTIONS.contains(argv[i]);
+            boolean hasValue = isMode || VALUE_OPTIONS.contains(argv[i]) || Parser.VALUE_OPTIONS.contains(argv[i]);
+            if (isMode == mode) {
+                taken.add(argv[i]);
+            }
+            if (hasValue && i + 1 < argv.length) {
+                i++;
+                if (isMode == mode) {
+                    taken.add(argv[i]);
+                }
+            }
+        }
+        return taken;
+    }
+
+    /**
+     * The command that asks for what this change is missing, or {@code null} when it is complete. One JVM's parser makes
+     * it, so it asks the same questions; what a fleet doesn't have was refused before this.
+     */
+    private static EveryMode guidedChange(String[] argv, List<String> words, Options options, String operator,
+            String requestId) {
+        boolean bareSet = words.equals(List.of("set"));
+        boolean setLogger = words.size() >= 2 && words.get(0).equals("set") && words.get(1).equals("logger");
+        if (!bareSet && !setLogger) {
+            return null;
+        }
+        if (words.size() >= 4) {
+            // complete, but for a pattern to pick from (P7): the rest of it is checked as if it named a logger
+            List<String> exact = new ArrayList<>(words);
+            exact.set(2, "logger");
+            change(exact, options, operator, requestId);
+        }
+        Command command = Parser.parse(split(argv, false).toArray(String[]::new), true).command();
+        return command instanceof EveryMode guided && guided.asks() ? guided : null;
+    }
+
+    /** Asks for the missing parts, then changes or reads the fleet as the complete commands would. */
+    private static int guided(HubControlMXBean hub, HubStatusData status, String fleet, Request request,
+            PrintStream out, PrintStream err, InputStream in) {
+        boolean list = request.guided() instanceof GuidedListCommand;
+        for (HubFleetData data : status.getFleets()) {
+            if (!list && data.getName().equals(fleet) && !data.isAvailable()) {
+                // said before the first question, not after the last
+                throw new CliError(CliError.UNAVAILABLE, "Fleet " + fleet + " is unavailable (" + data.getReason()
+                        + "), so nothing can be changed. 'logctl hub status' says more.");
+            }
+        }
+        List<String> options = new ArrayList<>(request.options());
+        int named = options.indexOf("--fleet");
+        if (named >= 0) {
+            options.set(named + 1, fleet);
+        } else {
+            options.addAll(0, List.of("--fleet", fleet));
+        }
+        try (FleetMode mode = new FleetMode(hub, fleet, options, out)) {
+            if (!list) {
+                mode.introduce(out);
+            }
+            return request.guided().run(mode, out, err, in);
+        }
+    }
+
+    /**
+     * Runs complete command lines a guided command has confirmed. Several changes are saved one after another, each as
+     * its own revision; then the nodes are waited for once, at the last (P9). A refused one doesn't stop the others.
+     */
+    static int runConfirmed(HubControlMXBean hub, String fleet, List<String[]> commands, PrintStream out,
+            PrintStream err) {
+        String operator = operator(System.getenv("SUDO_USER"), System.getProperty("user.name"));
+        List<String> refusals = new ArrayList<>();
+        List<FleetChange> saved = new ArrayList<>();
+        int exitCode = CliError.OK;
+        HubChangeData last = null;
+        Request lastRequest = null;
+        for (String[] argv : commands) {
+            try {
+                Request request = parse(argv, operator, UUID.randomUUID().toString());
+                if (request.read() != null) {
+                    return FleetReads.run(hub, fleet, request.read(), request.json(), request.node(),
+                            HubNodeControl.READ_LIMIT, out);
+                }
+                if (commands.size() == 1) {
+                    int code = change(hub, fleet, request, out);
+                    record(request.change(), code);
+                    return code;
+                }
+                HubChangeData done = hub.change(fleet, changeJson(request));
+                saved.add(request.change());
+                if (!done.isSaved()) {
+                    out.print(changeText(done, null, false));
+                    continue;
+                }
+                if (last != null) {
+                    out.print(changeText(last, null, false));
+                }
+                last = done;
+                lastRequest = request;
+            } catch (RuntimeException e) {
+                CliError refused = e instanceof CliError known ? known : refusal(e);
+                if (commands.size() == 1 || refused == null) {
+                    throw e;
+                }
+                refusals.add(String.join(" ", words(argv)) + ": " + refused.getMessage());
+                if (exitCode == CliError.OK) {
+                    exitCode = refused.exitCode();
+                }
+            }
+        }
+        saved.forEach(change -> record(change, CliError.OK));
+        if (last != null) {
+            int code = awaitAndShow(hub, last, lastRequest, out);
+            exitCode = exitCode == CliError.OK ? code : exitCode;
+        }
+        refusals.forEach(err::println);
+        return exitCode;
+    }
+
+    /** The hub's refusal of a change or read, with its exit code, or {@code null} for another failure. */
+    private static CliError refusal(RuntimeException e) {
+        Throwable t = e instanceof RuntimeMBeanException wrapped && wrapped.getTargetException() != null
+                ? wrapped.getTargetException() : e;
+        if (!(t instanceof HubRefusedException refused)) {
+            return null;
+        }
+        return new CliError(switch (refused.code()) {
+            case HubRefusedException.NOT_APPLICABLE -> CliError.USAGE;
+            case HubRefusedException.NOT_CONFIRMED -> CliError.NOT_CONFIRMED;
+            default -> CliError.UNAVAILABLE;
+        }, refused.getMessage());
+    }
+
+    /** P11: a logger set or ruled on is a recent one, whichever way it was reached. */
+    private static void record(FleetChange change, int exitCode) {
+        boolean names = change.kind() == FleetChange.Kind.SET_LEVEL || change.kind() == FleetChange.Kind.ADD_RULE;
+        if (names && (exitCode == CliError.OK || exitCode == CliError.MIXED)) {
+            RecentLoggers.record(change.logger());
+        }
     }
 
     /** The words of the command line, without options and their values. */
@@ -309,7 +479,7 @@ final class FleetCommand {
      * the rest is parsed as {@code logctl} parses it for one JVM, so the read takes the same options. {@code null} for
      * {@code --help}.
      */
-    private static Request parseRead(String[] argv, List<String> words) {
+    private static Request parseRead(String[] argv, List<String> words, boolean interactive) {
         String fleet = null;
         String node = null;
         String hub = null;
@@ -353,9 +523,15 @@ final class FleetCommand {
             throw usage(problem);
         }
         String command = words.get(0);
+        boolean never = yes || rest.contains("--json");
+        if (words.equals(List.of("list")) && interactive && !never
+                && Parser.parse(rest.toArray(String[]::new), true).command() instanceof EveryMode guided) {
+            return new Request(fleet, null, DEFAULT_WAIT, false, false, rest.contains("--debug"), pid, hub, null, node,
+                    guided, modeOptions(argv));
+        }
         if (command.equals("list") && (words.size() < 2 || !LISTS.contains(words.get(1)))) {
             throw usage(words.size() < 2 ? "'list' needs what to list. With --fleet: 'list loggers', 'list handlers' "
-                    + "or 'list rules'." : "'list " + words.get(1) + "' isn't available on managed nodes (#10). "
+                    + "or 'list rules'.\n" + Parser.PROMPT_HINT : "'list " + words.get(1) + "' isn't available on managed nodes (#10). "
                     + "Reads with --fleet: " + READS_AVAILABLE + ".");
         }
         Invocation invocation = Parser.parse(rest.toArray(String[]::new), false);
@@ -368,7 +544,7 @@ final class FleetCommand {
         }
         boolean json = rest.contains("--json");
         return new Request(fleet, null, DEFAULT_WAIT, json, yes, invocation.debug(), pid, hub, invocation.command(),
-                node);
+                node, null, List.of());
     }
 
     private static final Set<String> VALUE_OPTIONS = Set.of("--fleet", "--node", "--wait", "--hub", "--pid",
@@ -411,7 +587,8 @@ final class FleetCommand {
         List<String> rest = words.subList(Math.min(2, words.size()), words.size());
         String key = command + " " + noun;
         if (words.size() < 2 && Set.of("set", "reset", "add", "alter").contains(command)) {
-            throw usage("'" + command + "' needs what to change. With --fleet: " + AVAILABLE + ".");
+            throw usage("'" + command + "' needs what to change. With --fleet: " + AVAILABLE + "."
+                    + (command.equals("set") ? "\n" + Parser.PROMPT_HINT : ""));
         }
         if (!key.equals("set logger") && !key.equals("add rule") && !key.equals("alter rule") && o.anyRulePart()) {
             throw usage("the rule options apply only to 'add rule drop', 'add rule trim' or 'alter rule'.");
@@ -428,7 +605,7 @@ final class FleetCommand {
                     throw usage("the rule options apply only to 'add rule drop', 'add rule trim' or 'alter rule'.");
                 }
                 if (rest.size() < 2) {
-                    throw usage("'set logger' needs <logger> <level> [for <duration> | sticky].");
+                    throw usage("'set logger' needs <logger> <level> [for <duration> | sticky].\n" + Parser.PROMPT_HINT);
                 }
                 String logger = exactLogger(rest.get(0));
                 Parser.TierChoice tier = fleetTier(Parser.resolveTier(rest.subList(2, rest.size())));
@@ -535,7 +712,7 @@ final class FleetCommand {
         return logger;
     }
 
-    private static Parser.TierChoice fleetTier(Parser.TierChoice tier) {
+    static Parser.TierChoice fleetTier(Parser.TierChoice tier) {
         if (tier.tierName().equals("SESSION")) {
             throw usage("A fleet setting is 'for <duration>' or 'sticky', never 'session' (#7): a node's session "
                     + "ends with its JVM, and the hub's settings outlive it.");
@@ -703,14 +880,21 @@ final class FleetCommand {
         return warnings;
     }
 
-    private static int change(HubControlMXBean hub, String fleet, Request request, PrintStream out) {
-        String changeJson;
+    private static String changeJson(Request request) {
         try {
-            changeJson = Json.write(request.change().toJson());
+            return Json.write(request.change().toJson());
         } catch (JsonException e) {
             throw new CliError(CliError.USAGE, "logctl: " + e.getMessage());
         }
-        HubChangeData done = hub.change(fleet, changeJson);
+    }
+
+    private static int change(HubControlMXBean hub, String fleet, Request request, PrintStream out) {
+        return awaitAndShow(hub, hub.change(fleet, changeJson(request)), request, out);
+    }
+
+    /** Waits for the nodes to report {@code done}, if it was saved, and shows how they stand. */
+    private static int awaitAndShow(HubControlMXBean hub, HubChangeData changed, Request request, PrintStream out) {
+        HubChangeData done = changed;
         HubResultsData results;
         try {
             results = done.isSaved() ? awaitNodes(hub, done, request.waitFor())

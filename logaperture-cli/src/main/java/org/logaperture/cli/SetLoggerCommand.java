@@ -32,8 +32,10 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * {@code logctl set logger}. {@code target} is an exact logger name or a leading-star pattern (doc/specs/
@@ -42,7 +44,7 @@ import java.util.Map;
  * level left out on a terminal, it asks for the logger, level, lifetime and reason, prints the equivalent
  * command and confirms (#7).
  */
-final class SetLoggerCommand implements Command {
+final class SetLoggerCommand implements EveryMode {
 
     private static final String INDENT = "  ";
 
@@ -84,7 +86,24 @@ final class SetLoggerCommand implements Command {
     public int run(LevelControlMXBean mbean, PrintStream out, PrintStream err, InputStream in, boolean interactive) {
         Prompter prompter = new Prompter(in, out);
         try {
-            return level != null ? runComplete(mbean, prompter, err, interactive) : runGuided(mbean, prompter, err);
+            return level != null ? runComplete(mbean, prompter, err, interactive)
+                    : runGuided(Mode.oneJvm(mbean), prompter, err);
+        } catch (Prompter.Cancelled cancelled) {
+            out.println("Not applied.");
+            return CliError.OK;
+        }
+    }
+
+    /** Without a level, or with a pattern to pick from (P7). */
+    @Override
+    public boolean asks() {
+        return level == null || (Commands.isPattern(target) && !yes && !Commands.isTrailingWildcard(target));
+    }
+
+    @Override
+    public int run(Mode mode, PrintStream out, PrintStream err, InputStream in) {
+        try {
+            return runGuided(mode, new Prompter(in, out), err);
         } catch (Prompter.Cancelled cancelled) {
             out.println("Not applied.");
             return CliError.OK;
@@ -118,33 +137,47 @@ final class SetLoggerCommand implements Command {
         return apply(mbean, out, err, names, level, tier, reason, force);
     }
 
-    private int runGuided(LevelControlMXBean mbean, Prompter prompter, PrintStream err) {
+    /**
+     * Asks for what is missing. With a pattern and a level (P7, not on one JVM) that is only which of the loggers it
+     * matches.
+     */
+    private int runGuided(Mode mode, Prompter prompter, PrintStream err) {
         PrintStream out = prompter.out();
         // guided-commands.md #7: 'set logger Deployer' with no level has no meaning of its own to keep, so
         // a short name given here is looked up as the short name a log line shows, as a typed one is.
-        String lookup = target == null ? null : Picker.shortNameShorthand(target);
-        List<String> names = Picker.loggers(mbean, prompter, lookup, "set it anyway?", SetLoggerCommand::currently);
+        String lookup = target == null || level != null ? target : Picker.shortNameShorthand(target);
+        mode.readAhead();
+        List<String> names = Picker.loggers(mode, prompter, lookup, target, "set it anyway?",
+                SetLoggerCommand::currently);
         if (names == null) {
             throw new Prompter.Cancelled();
         }
-        String chosenLevel = Questions.askLevel(prompter, "Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF)", false);
-        Parser.TierChoice chosenTier = Questions.askTier(prompter, "How long?");
-        String chosenReason = reason != null ? reason : Questions.askOptional(prompter, "Reason (optional)");
-        boolean chosenForce = force || askForce(mbean, prompter, names, chosenLevel);
+        String chosenLevel = level;
+        Parser.TierChoice chosenTier = tier;
+        String chosenReason = reason;
+        boolean chosenForce = force;
+        if (level == null) {
+            chosenLevel = Questions.askLevel(prompter, "Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF)",
+                    false);
+            chosenTier = Questions.askTier(prompter, "How long?", !mode.isFleet());
+            chosenReason = reason != null ? reason : Questions.askOptional(prompter, "Reason (optional)");
+            chosenForce = force || askForce(mode, prompter, names, chosenLevel);
+        }
 
-        out.println();
-        out.println(names.size() == 1 ? "This is the command:" : "These are the commands:");
+        List<Mode.Line> lines = new ArrayList<>();
         for (String name : names) {
-            out.println(INDENT + commandLine(name, chosenLevel, chosenTier, chosenReason)
-                    + (chosenForce ? " --force" : "") + (keepHandlers ? " --keep-handlers" : ""));
+            lines.add(Mode.Line.of(args(name, chosenLevel, chosenTier, chosenReason, chosenForce, keepHandlers)));
         }
-        if (!keepHandlers) {
-            printWillFollow(out, mbean, chosenLevel);
-        }
-        if (!prompter.askYesNo("", "Apply?", true)) {
-            throw new Prompter.Cancelled();
-        }
-        return apply(mbean, out, err, names, chosenLevel, chosenTier, chosenReason, chosenForce);
+        String setTo = chosenLevel;
+        Runnable willFollow = () -> {
+            if (!keepHandlers) {
+                printWillFollow(out, mode, setTo);
+            }
+        };
+        mode.confirm(prompter, lines, willFollow);
+        return mode.isOneJvm()
+                ? apply(mode.agent(), out, err, names, chosenLevel, chosenTier, chosenReason, chosenForce)
+                : mode.run(lines, out, err);
     }
 
     /**
@@ -152,8 +185,38 @@ final class SetLoggerCommand implements Command {
      * level of their own, or an earlier force's, and asks whether to set them too -- default Yes. Asks
      * nothing when there are none.
      */
-    private static boolean askForce(LevelControlMXBean mbean, Prompter prompter, List<String> names,
-            String chosenLevel) {
+    private static boolean askForce(Mode mode, Prompter prompter, List<String> names, String chosenLevel) {
+        Map<String, List<String>> perInstance = new java.util.TreeMap<>();
+        for (Map<String, String> one : mode.each(mbean -> behind(mbean, names, chosenLevel))) {
+            one.forEach((name, keeps) -> perInstance.computeIfAbsent(name, n -> new ArrayList<>()).add(keeps));
+        }
+        Map<String, String> behind = new java.util.TreeMap<>();
+        perInstance.forEach((name, keeps) -> behind.put(name, Instances.summary(keeps)));
+        if (behind.isEmpty()) {
+            return false;
+        }
+        PrintStream out = prompter.out();
+        String under = names.size() == 1 ? names.get(0) : "them";
+        out.println(behind.size() + " logger" + (behind.size() == 1 ? "" : "s") + " under " + under + " ha"
+                + (behind.size() == 1 ? "s its" : "ve their") + " own level and won't follow " + chosenLevel
+                + (behind.size() > Picker.MAX_LISTED ? "." : ":"));
+        if (behind.size() <= Picker.MAX_LISTED) {
+            int width = behind.keySet().stream().mapToInt(String::length).max().orElse(0);
+            for (Map.Entry<String, String> entry : behind.entrySet()) {
+                out.println(INDENT + String.format("%-" + width + "s", entry.getKey()) + "  " + entry.getValue());
+            }
+        }
+        if (mode.isFleet()) {
+            out.println("Set " + (behind.size() == 1 ? "it" : "them") + " separately if you need to: --force isn't "
+                    + "available with --fleet.");
+            return false;
+        }
+        return prompter.askYesNo("", "Set " + (behind.size() == 1 ? "it" : "them") + " to " + chosenLevel
+                + " too?", true);
+    }
+
+    /** The loggers under {@code names} on one JVM that keep a level other than {@code chosenLevel}, and that level. */
+    private static Map<String, String> behind(LevelControlMXBean mbean, List<String> names, String chosenLevel) {
         Map<String, String> behind = new java.util.TreeMap<>();
         for (String name : names) {
             for (LoggerInfoData row : mbean.listLoggers(DescendantLevel.ROOT.equals(name) ? null : name)) {
@@ -172,22 +235,7 @@ final class SetLoggerCommand implements Command {
                 }
             }
         }
-        if (behind.isEmpty()) {
-            return false;
-        }
-        PrintStream out = prompter.out();
-        String under = names.size() == 1 ? names.get(0) : "them";
-        out.println(behind.size() + " logger" + (behind.size() == 1 ? "" : "s") + " under " + under + " ha"
-                + (behind.size() == 1 ? "s its" : "ve their") + " own level and won't follow " + chosenLevel
-                + (behind.size() > Picker.MAX_LISTED ? "." : ":"));
-        if (behind.size() <= Picker.MAX_LISTED) {
-            int width = behind.keySet().stream().mapToInt(String::length).max().orElse(0);
-            for (Map.Entry<String, String> entry : behind.entrySet()) {
-                out.println(INDENT + String.format("%-" + width + "s", entry.getKey()) + "  " + entry.getValue());
-            }
-        }
-        return prompter.askYesNo("", "Set " + (behind.size() == 1 ? "it" : "them") + " to " + chosenLevel
-                + " too?", true);
+        return behind;
     }
 
     /**
@@ -217,16 +265,28 @@ final class SetLoggerCommand implements Command {
 
     /** The one-line command that sets {@code level} on {@code loggerName} (guided-commands.md #1). */
     static String commandLine(String loggerName, String level, Parser.TierChoice tier, String reason) {
-        StringBuilder line = new StringBuilder("logctl set logger ").append(RuleExpression.quote(loggerName))
-                .append(' ').append(level);
-        String tierWords = Questions.tierWords(tier);
-        if (!tierWords.isEmpty()) {
-            line.append(' ').append(tierWords);
-        }
-        if (reason != null) {
-            line.append(" --reason ").append(RuleExpression.quote(reason));
+        StringBuilder line = new StringBuilder("logctl");
+        for (String word : args(loggerName, level, tier, reason, false, false)) {
+            line.append(' ').append(RuleExpression.quote(word));
         }
         return line.toString();
+    }
+
+    private static List<String> args(String loggerName, String level, Parser.TierChoice tier, String reason,
+            boolean force, boolean keepHandlers) {
+        List<String> args = new ArrayList<>(List.of("set", "logger", loggerName, level));
+        Questions.addTier(args, tier);
+        if (reason != null) {
+            args.add("--reason");
+            args.add(reason);
+        }
+        if (force) {
+            args.add("--force");
+        }
+        if (keepHandlers) {
+            args.add("--keep-handlers");
+        }
+        return args;
     }
 
     /**
@@ -356,13 +416,19 @@ final class SetLoggerCommand implements Command {
      * its own whose level would drop {@code chosenLevel}. The agent decides for certain when it applies
      * (only a handler on the logger's path follows); this is what the catalog shows before then.
      */
-    private static void printWillFollow(PrintStream out, LevelControlMXBean mbean, String chosenLevel) {
-        List<HandlerInfoData> catalog;
+    private static void printWillFollow(PrintStream out, Mode mode, String chosenLevel) {
+        Set<String> willFollow = new LinkedHashSet<>();
         try {
-            catalog = mbean.listHandlers();
+            mode.each(mbean -> willFollow(mbean.listHandlers(), chosenLevel)).forEach(willFollow::addAll);
         } catch (RuntimeException e) {
             return; // only a preview -- never in the way of the change itself
         }
+        if (!willFollow.isEmpty()) {
+            out.println(String.join(" and ", willFollow) + " will follow it (AUTO) until the change ends.");
+        }
+    }
+
+    private static List<String> willFollow(List<HandlerInfoData> catalog, String chosenLevel) {
         List<String> members = List.of();
         for (HandlerInfoData row : catalog) {
             if ("DEFAULT_HANDLERS".equals(row.getRef()) && row.getMembersSummary() != null) {
@@ -377,9 +443,7 @@ final class SetLoggerCommand implements Command {
                 willFollow.add(row.getRef());
             }
         }
-        if (!willFollow.isEmpty()) {
-            out.println(String.join(" and ", willFollow) + " will follow it (AUTO) until the change ends.");
-        }
+        return willFollow;
     }
 
     /** At most this many names in the note after a plain {@code set logger} (F6). */

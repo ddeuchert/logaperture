@@ -28,6 +28,40 @@ lets the records through the default handlers too, such as a console that would 
 setting ends ([Raise a level](../how-to/raise-a-level.md)); `--keep-handlers` isn't available for a fleet.
 Where an instance's handlers can't follow, its row is still `applied`, and its detail says why.
 
+On a terminal, leave parts out of `set logger` and `logctl` asks for them, as on one JVM. The loggers to pick
+from are those of every connected instance:
+
+```
+$ logctl --fleet orders set logger
+Fleet orders: 3 nodes connected.
+Which logger? A name or pattern, e.g. Deployer or *.deployment.* (Enter to cancel, ? for recent)
+> OrderService
+2 loggers match '*.OrderService':
+  1  com.acme.batch.OrderService  (INFO, native)
+  2  com.acme.orders.OrderService (INFO, native)
+Which? (e.g. 1,3 or 1-2 or all, Enter to cancel, or type to narrow)
+> 2
+Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF)
+> d
+How long? for <duration> (e.g. for 30m), or sticky [for 4h]
+> 30m
+Reason (optional)
+> incident 4412
+
+This is the command:
+  logctl --fleet orders set logger com.acme.orders.OrderService DEBUG for 30m --reason "incident 4412"
+console will follow it (AUTO) until the change ends.
+Apply to fleet orders? [Y/n]
+```
+
+Where the instances differ, the list says so: `INFO, native on 2; DEBUG, override on 1`. An instance that
+doesn't answer is named, and the list is made from the others; the change still goes to every instance.
+With a pattern, `logctl --fleet orders set logger '*.OrderService' DEBUG` lists what it matches to pick from;
+each logger you pick is saved as a setting, and a revision, of its own. In a script (with `--yes` or `--json`,
+or without a terminal) nothing is asked: give the command in full, with the logger's exact name.
+
+A complete change shows one row per instance:
+
 ```
 Fleet orders, revision 1 (saved).
   com.acme.orders.Payments → DEBUG (for 30m)
