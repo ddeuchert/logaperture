@@ -116,6 +116,13 @@ final class Instances implements AutoCloseable {
         return ask(read).stream().filter(answer -> answer.failure() == null).map(Answer::value).toList();
     }
 
+    /** {@code read} on each instance, by its name. One that doesn't answer is named once and left out. */
+    <T> Map<String, T> byName(Function<LevelControlMXBean, T> read) {
+        Map<String, T> answers = new LinkedHashMap<>();
+        askFor(read).forEach(answer -> answers.put(answer.instance().name(), answer.value()));
+        return answers;
+    }
+
     private List<LoggerInfoData> listLoggers(String filter) {
         NameFilter.compile(filter); // an invalid pattern is the operator's mistake, not an instance's failure
         Map<String, LoggerInfoData> byName = new LinkedHashMap<>();
@@ -170,8 +177,16 @@ final class Instances implements AutoCloseable {
 
     /** One text when all are the same, else each with its count, the most common first. */
     static String summary(List<String> texts) {
+        return summary(texts, Function.identity());
+    }
+
+    /** As above; texts with the same {@code key} count as the same, shown as the first of them. */
+    static String summary(List<String> texts, Function<String, String> key) {
+        Map<String, String> shown = new LinkedHashMap<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
-        texts.forEach(text -> counts.merge(text, 1, Integer::sum));
+        for (String text : texts) {
+            counts.merge(shown.computeIfAbsent(key.apply(text), unseen -> text), 1, Integer::sum);
+        }
         if (counts.size() == 1) {
             return texts.get(0);
         }

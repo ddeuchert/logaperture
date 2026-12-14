@@ -16,7 +16,6 @@
 package org.logaperture.cli;
 
 import org.logaperture.api.HandlerRef;
-import org.logaperture.api.RuleExpression;
 import org.logaperture.control.jmx.EnvironmentReportData;
 import org.logaperture.control.jmx.HandlerInfoData;
 import org.logaperture.control.jmx.LevelControlMXBean;
@@ -29,6 +28,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * {@code logctl reset} with nothing named, on a terminal (doc/specs/guided-commands.md #11–#15): lists
@@ -36,7 +36,7 @@ import java.util.Map;
  * which to put back; asks once about sticky items and, with a vendor defaults file, whether to go back
  * to the vendor defaults or the native configuration; then prints one command per item and confirms.
  */
-final class GuidedResetCommand implements Command {
+final class GuidedResetCommand implements EveryMode {
 
     static final String LOGGER = "logger";
     static final String HANDLER = "handler";
@@ -63,12 +63,23 @@ final class GuidedResetCommand implements Command {
     /**
      * One thing that can be reset.
      *
-     * @param cells         what the list shows after its number
-     * @param vendorBased   it has a vendor baseline, so {@code --to-native} means something for it (#14)
-     * @param vendorAsIs    an unaltered vendor rule: resetting it to the vendor defaults changes nothing (#15)
+     * @param cells       what the list shows after its number
+     * @param below       a line of its own under that, or {@code null}
+     * @param vendorBased it has a vendor baseline, so {@code --to-native} means something for it (#14)
+     * @param vendorAsIs  an unaltered vendor rule: resetting it to the vendor defaults changes nothing (#15)
+     * @param on          the name each command gives it, and the instances that command is for ({@code null}: all)
      */
-    private record Item(String kind, String name, List<String> cells, boolean sticky, boolean vendorBased,
-            boolean vendorAsIs) {
+    private record Item(String kind, String name, List<String> cells, String below, boolean sticky,
+            boolean vendorBased, boolean vendorAsIs, Map<String, List<String>> on) {
+
+        Item(String kind, String name, List<String> cells, boolean sticky, boolean vendorBased) {
+            this(kind, name, cells, null, sticky, vendorBased, false, null);
+        }
+    }
+
+    @Override
+    public boolean asks() {
+        return true;
     }
 
     @Override
@@ -78,19 +89,23 @@ final class GuidedResetCommand implements Command {
 
     @Override
     public int run(LevelControlMXBean mbean, PrintStream out, PrintStream err, InputStream in, boolean interactive) {
+        return run(Mode.oneJvm(mbean), out, err, in);
+    }
+
+    @Override
+    public int run(Mode mode, PrintStream out, PrintStream err, InputStream in) {
         Prompter prompter = new Prompter(in, out);
         try {
-            return reset(mbean, prompter, err, in, interactive);
+            return reset(mode, prompter, err, in);
         } catch (Prompter.Cancelled cancelled) {
             out.println("Not applied.");
             return CliError.OK;
         }
     }
 
-    private int reset(LevelControlMXBean mbean, Prompter prompter, PrintStream err, InputStream in,
-            boolean interactive) {
+    private int reset(Mode mode, Prompter prompter, PrintStream err, InputStream in) {
         PrintStream out = prompter.out();
-        Map<String, List<Item>> groups = inventory(mbean);
+        Map<String, List<Item>> groups = inventory(mode);
         List<Item> items = new ArrayList<>();
         groups.values().forEach(items::addAll);
         if (items.isEmpty()) {
@@ -106,8 +121,12 @@ final class GuidedResetCommand implements Command {
                 continue;
             }
             out.println(INDENT + group.getKey());
-            for (String row : alignedRows(group.getValue())) {
-                out.println(INDENT + INDENT + String.format("%" + width + "d", ++number) + "  " + row);
+            List<String> rows = alignedRows(group.getValue());
+            for (int i = 0; i < rows.size(); i++) {
+                out.println(INDENT + INDENT + String.format("%" + width + "d", ++number) + "  " + rows.get(i));
+                if (group.getValue().get(i).below() != null) {
+                    out.println(INDENT + INDENT + " ".repeat(width + 4) + group.getValue().get(i).below());
+                }
             }
         }
         List<Integer> chosen = Picker.askSelection(prompter, items.size());
@@ -132,7 +151,7 @@ final class GuidedResetCommand implements Command {
             }
         }
 
-        boolean goNative = toNative || askVendorOrNative(mbean, prompter, picked);
+        boolean goNative = toNative || askVendorOrNative(mode, prompter, picked);
         if (!goNative) {
             List<Item> asIs = picked.stream().filter(Item::vendorAsIs).toList();
             for (Item item : asIs) {
@@ -149,21 +168,24 @@ final class GuidedResetCommand implements Command {
         // line would otherwise report nothing to reset.
         picked.sort(java.util.Comparator.comparing(item -> !item.kind().equals(RULE)));
 
-        out.println();
-        out.println(picked.size() == 1 ? "This is the command:" : "These are the commands:");
+        List<Mode.Line> lines = new ArrayList<>();
         List<Command> commands = new ArrayList<>();
         List<String> names = new ArrayList<>();
         for (Item item : picked) {
             boolean sticky = resetSticky && item.sticky();
             boolean nativeHere = goNative && item.vendorBased();
-            out.println(INDENT + commandLine(item, sticky, nativeHere));
+            if (item.on() == null) {
+                lines.add(Mode.Line.of(args(item.kind(), item.name(), sticky, nativeHere)));
+            } else {
+                item.on().forEach((name, instances) ->
+                        lines.add(new Mode.Line(args(item.kind(), name, sticky, nativeHere), instances)));
+            }
             commands.add(command(item, sticky, nativeHere));
             names.add(item.name());
         }
-        if (!prompter.askYesNo("", "Apply?", true)) {
-            throw new Prompter.Cancelled();
-        }
-        return Commands.runEach(mbean, out, err, in, interactive, names, commands);
+        mode.confirm(prompter, lines, () -> { });
+        return mode.isOneJvm() ? Commands.runEach(mode.agent(), out, err, in, true, names, commands)
+                : mode.run(lines, out, err);
     }
 
     private String nothingChanged() {
@@ -190,13 +212,15 @@ final class GuidedResetCommand implements Command {
     }
 
     /** #14: asked only with a vendor defaults file and a picked item that has a vendor baseline. */
-    private static boolean askVendorOrNative(LevelControlMXBean mbean, Prompter prompter, List<Item> picked) {
+    private static boolean askVendorOrNative(Mode mode, Prompter prompter, List<Item> picked) {
         if (picked.stream().noneMatch(Item::vendorBased)) {
             return false;
         }
-        EnvironmentReportData report = mbean.environmentReport();
-        if (report == null || report.getVendorDefaultsPath() == null) {
-            return false;
+        if (mode.isOneJvm()) { // a target's instances aren't asked once more: the picked item's baseline says enough
+            EnvironmentReportData report = mode.agent().environmentReport();
+            if (report == null || report.getVendorDefaultsPath() == null) {
+                return false;
+            }
         }
         while (true) {
             String answer = prompter.ask("", "Go back to the vendor defaults, or to the application's own "
@@ -215,27 +239,90 @@ final class GuidedResetCommand implements Command {
 
     // --- what is changed (#11, #12, #15) --------------------------------------------------------
 
-    private Map<String, List<Item>> inventory(LevelControlMXBean mbean) {
+    /** What one instance has changed. */
+    private record Changed(List<LoggerInfoData> loggers, List<HandlerInfoData> handlers, List<RuleData> rules) {
+    }
+
+    private Map<String, List<Item>> inventory(Mode mode) {
+        boolean all = kind == null;
+        boolean loggers = all || kind.equals(LOGGER);
+        boolean handlers = all || kind.equals(HANDLER);
+        boolean rules = all || kind.equals(RULE);
+        List<String> lists = new ArrayList<>();
+        if (loggers) {
+            lists.add("loggers");
+        }
+        if (handlers) {
+            lists.add("handlers");
+        }
+        if (rules) {
+            lists.add("rules");
+        }
+        mode.readAhead(lists.toArray(String[]::new));
+        Function<LevelControlMXBean, Changed> changed = mbean -> new Changed(
+                loggers ? mbean.listLoggers(null) : List.of(),
+                handlers ? handlerCatalog(mbean) : List.of(),
+                rules ? mbean.listRules() : List.of());
+        Map<String, Changed> byInstance = mode.changes(changed);
+
         Map<String, List<Item>> groups = new LinkedHashMap<>();
-        if (kind == null || kind.equals(LOGGER)) {
-            groups.put("Loggers", loggers(mbean));
+        if (loggers) {
+            List<Item> items = combined(byInstance, row -> loggers(row.loggers()));
+            items.sort(java.util.Comparator.comparing(Item::name));
+            groups.put("Loggers", items);
         }
-        List<HandlerInfoData> handlers = kind == null || kind.equals(HANDLER) ? handlerCatalog(mbean) : List.of();
-        if (kind == null || kind.equals(HANDLER)) {
-            groups.put("Handlers", handlers(handlers));
+        if (handlers) {
+            groups.put("Handlers", combined(byInstance, row -> handlers(row.handlers())));
         }
-        if (kind == null || kind.equals(RULE)) {
-            groups.put("Rules", rules(mbean));
+        if (rules) {
+            Map<String, List<RuleData>> each = new LinkedHashMap<>();
+            byInstance.forEach((instance, row) -> each.put(instance, row.rules()));
+            groups.put("Rules", rules(mode, RuleChoice.merge(each)));
         }
-        if (kind == null) {
-            groups.put("Default handlers", defaultHandlers(handlers));
+        if (all) {
+            groups.put("Default handlers", combined(byInstance, row -> defaultHandlers(row.handlers())));
         }
         return groups;
     }
 
-    private static List<Item> loggers(LevelControlMXBean mbean) {
+    /**
+     * Each instance's items, those with the same name as one. Where instances differ, a cell says how many have what;
+     * one that only some have changed says so, and its command names them.
+     */
+    private static List<Item> combined(Map<String, Changed> byInstance, Function<Changed, List<Item>> items) {
+        Map<String, Map<String, Item>> byName = new LinkedHashMap<>();
+        byInstance.forEach((instance, changed) -> items.apply(changed).forEach(item ->
+                byName.computeIfAbsent(item.name(), name -> new LinkedHashMap<>()).put(instance, item)));
+        List<Item> combined = new ArrayList<>();
+        byName.forEach((name, rows) -> {
+            List<Item> each = List.copyOf(rows.values());
+            Item first = each.get(0);
+            boolean partly = rows.size() < byInstance.size();
+            List<String> cells = new ArrayList<>();
+            for (int c = 0; c < first.cells().size(); c++) {
+                int column = c;
+                cells.add(Instances.summary(each.stream().map(item -> item.cells().get(column)).toList(),
+                        GuidedResetCommand::withoutTime));
+            }
+            if (partly) {
+                cells.set(cells.size() - 1, cells.get(cells.size() - 1) + ", on " + rows.size() + " of "
+                        + byInstance.size());
+            }
+            combined.add(new Item(first.kind(), name, cells, null, each.stream().anyMatch(Item::sticky),
+                    each.stream().anyMatch(Item::vendorBased), false,
+                    partly ? Map.of(name, List.copyOf(rows.keySet())) : null));
+        });
+        return combined;
+    }
+
+    /** {@code reverts in 12m} on one instance and {@code reverts in 11m} on another is no difference. */
+    private static String withoutTime(String cell) {
+        return cell.replaceAll("reverts (now|in( \\d+[dhms])+)", "reverts");
+    }
+
+    private static List<Item> loggers(List<LoggerInfoData> catalog) {
         Map<String, LoggerInfoData> byName = new java.util.TreeMap<>();
-        for (LoggerInfoData row : mbean.listLoggers(null)) {
+        for (LoggerInfoData row : catalog) {
             if (row.isOverrideActive() || row.isResetToNative()) {
                 byName.putIfAbsent(row.getName(), row);
             }
@@ -247,7 +334,7 @@ final class GuidedResetCommand implements Command {
                             withRecipe(lifetime(row.getTier(), row.getExpiresAt()), row.getOverrideRecipe()))
                     : List.of(row.getName(), orDash(row.getEffectiveLevel()), "native default, until restart");
             items.add(new Item(LOGGER, row.getName(), cells, "STICKY".equals(row.getTier()),
-                    row.getVendorDefaultLevel() != null, false));
+                    row.getVendorDefaultLevel() != null));
         }
         return items;
     }
@@ -273,29 +360,43 @@ final class GuidedResetCommand implements Command {
                                     row.getOverrideRecipe()))
                     : List.of(row.getRef(), orDash(row.getLevel()), "native level, until restart");
             items.add(new Item(HANDLER, row.getRef(), cells, "STICKY".equals(row.getOverrideTier()),
-                    row.getVendorDefault() != null, false));
+                    row.getVendorDefault() != null));
         }
         return items;
     }
 
-    /** #15: every rule, a vendor rule too even when unaltered -- resetting one to native switches it off. */
     /** doc/specs/recipes.md #10: a change a recipe made names the recipe beside it. */
     private static String withRecipe(String lifetime, String recipe) {
         return recipe == null ? lifetime : lifetime + ", recipe " + recipe;
     }
 
-    private static List<Item> rules(LevelControlMXBean mbean) {
+    /**
+     * #15: every rule, a vendor rule too even when unaltered -- resetting one to native switches it off. A target's
+     * rows say what each rule matches: its instances number their own, so an id alone may not tell which it is.
+     */
+    private static List<Item> rules(Mode mode, List<RuleChoice> choices) {
+        boolean target = !mode.isOneJvm() && !mode.isFleet();
         List<Item> items = new ArrayList<>();
-        for (RuleData row : mbean.listRules()) {
+        for (RuleChoice choice : choices) {
+            RuleData row = choice.rule();
             boolean vendor = row.getOrigin() != null;
             String lifetime = !vendor ? lifetime(row.getTier(), row.getExpiresAt())
                     : row.isToNative() ? "vendor, off until restart"
                     : row.isAltered() ? "vendor, altered, " + lifetime(row.getTier(), row.getExpiresAt())
                     : "vendor";
+            lifetime = withRecipe(lifetime, row.getRecipe());
+            if (choice.partly() != null) {
+                lifetime += ", " + choice.partly();
+            }
+            String what = row.getAction() + " " + row.getLoggerName();
+            if (target) {
+                what = (what + " " + RuleExpression.of(row)).stripTrailing();
+            }
             boolean sticky = "STICKY".equals(row.getTier()) && (!vendor || row.isAltered());
-            items.add(new Item(RULE, row.getId(), List.of(row.getId(), row.getAction() + " " + row.getLoggerName(),
-                    withRecipe(lifetime, row.getRecipe())), sticky, vendor,
-                    vendor && !row.isAltered() && !row.isToNative()));
+            Map<String, List<String>> on = new LinkedHashMap<>();
+            choice.instancesById().forEach((id, instances) -> on.put(id, mode.exactly(instances)));
+            items.add(new Item(RULE, choice.idText(), List.of(choice.idText(), what, lifetime), choice.whichIs(),
+                    sticky, vendor, vendor && !row.isAltered() && !row.isToNative(), on));
         }
         return items;
     }
@@ -309,7 +410,7 @@ final class GuidedResetCommand implements Command {
             if (row.getRef().equals(HandlerRef.DEFAULT_HANDLERS.value()) && row.getMembersSummary() != null
                     && !row.getMembersSummary().startsWith("(")) {
                 return List.of(new Item(DEFAULT_HANDLER, HandlerRef.DEFAULT_HANDLERS.value(),
-                        List.of(row.getMembersSummary(), "kept across restarts"), false, false, false));
+                        List.of(row.getMembersSummary(), "kept across restarts"), false, false));
             }
         }
         return List.of();
@@ -353,23 +454,19 @@ final class GuidedResetCommand implements Command {
 
     // --- the commands (#1, #11) -----------------------------------------------------------------
 
-    /** One line per item, never a bulk form: {@code reset loggers} would also reach whatever changes later. */
-    static String commandLine(String kind, String name, boolean includeSticky, boolean toNative) {
-        StringBuilder line = new StringBuilder("logctl reset ").append(kind);
+    /** One command per item, never a bulk form: {@code reset loggers} would also reach whatever changes later. */
+    private static List<String> args(String kind, String name, boolean includeSticky, boolean toNative) {
+        List<String> args = new ArrayList<>(List.of("reset", kind));
         if (!kind.equals(DEFAULT_HANDLER)) {
-            line.append(' ').append(RuleExpression.quote(name));
+            args.add(name);
         }
         if (includeSticky) {
-            line.append(" --include-sticky");
+            args.add("--include-sticky");
         }
         if (toNative) {
-            line.append(" --to-native");
+            args.add("--to-native");
         }
-        return line.toString();
-    }
-
-    private static String commandLine(Item item, boolean includeSticky, boolean toNative) {
-        return commandLine(item.kind(), item.name(), includeSticky, toNative);
+        return args;
     }
 
     private static Command command(Item item, boolean includeSticky, boolean toNative) {

@@ -56,6 +56,16 @@ public interface HubControlMXBean {
     HubChangeData change(String fleet, String change);
 
     /**
+     * The fleet's settings now, for {@code logctl} to choose from (doc/specs/guided-commands-every-mode.md P4). Changes
+     * nothing.
+     *
+     * @return one JSON object: {@code revision}, and {@code settings}, each a {@link
+     *     org.logaperture.hub.protocol.Setting} in its wire form; one that has ended isn't listed
+     * @throws HubRefusedException as {@link #change} does
+     */
+    String settings(String fleet);
+
+    /**
      * How each of the fleet's nodes stands with {@code revision}: connected nodes, and those that disconnected in the
      * last hour.
      *

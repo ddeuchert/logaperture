@@ -200,6 +200,19 @@ class FleetCommandTest {
                     saved ? List.of() : List.of("com.acme has no fleet settings in " + fleet + "."), "");
         }
 
+        /** The fleet's settings, as {@code settings} answers them. */
+        final List<org.logaperture.hub.protocol.Setting> settings = new ArrayList<>();
+        RuntimeException settingsFailure;
+
+        @Override
+        public String settings(String fleet) {
+            if (settingsFailure != null) {
+                throw settingsFailure;
+            }
+            return Json.write(Map.of("revision", 41L, "settings",
+                    settings.stream().map(org.logaperture.hub.protocol.Setting::toJson).toList()));
+        }
+
         @Override
         public HubResultsData results(String fleet, long revision) {
             resultCalls++;

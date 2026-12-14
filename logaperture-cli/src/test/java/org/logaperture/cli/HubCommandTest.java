@@ -98,6 +98,11 @@ class HubCommandTest {
         }
 
         @Override
+        public String settings(String fleet) {
+            throw new UnsupportedOperationException("not a hub command");
+        }
+
+        @Override
         public org.logaperture.hub.control.HubResultsData results(String fleet, long revision) {
             throw new UnsupportedOperationException("not a hub command");
         }

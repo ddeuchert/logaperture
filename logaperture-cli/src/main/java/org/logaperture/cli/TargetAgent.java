@@ -18,12 +18,14 @@ package org.logaperture.cli;
 import org.logaperture.control.jmx.HandlerInfoData;
 import org.logaperture.control.jmx.LevelControlMXBean;
 import org.logaperture.control.jmx.LoggerInfoData;
+import org.logaperture.control.jmx.RuleData;
 import org.logaperture.core.NameFilter;
 import org.logaperture.hub.protocol.Json;
 import org.logaperture.hub.protocol.JsonException;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -48,6 +50,7 @@ final class TargetAgent {
     private final LevelControlMXBean agent;
     private CompletableFuture<List<LoggerInfoData>> loggers;
     private CompletableFuture<List<HandlerInfoData>> handlers;
+    private CompletableFuture<List<RuleData>> rules;
 
     /** @param logctl runs the instance's {@code logctl} with the arguments given */
     TargetAgent(Function<List<String>, FanOutPlatform.Reply> logctl, Executor executor) {
@@ -56,6 +59,7 @@ final class TargetAgent {
         InvocationHandler reads = (proxy, method, args) -> switch (method.getName()) {
             case "listLoggers" -> matching((String) args[0]);
             case "listHandlers" -> await(handlers());
+            case "listRules" -> await(rules());
             default -> throw new UnsupportedOperationException(method.getName() + " through --target");
         };
         this.agent = (LevelControlMXBean) Proxy.newProxyInstance(TargetAgent.class.getClassLoader(),
@@ -66,44 +70,69 @@ final class TargetAgent {
         return agent;
     }
 
-    /** Fetches both lists at once. */
-    void readAhead() {
-        loggers();
-        handlers();
+    /** Fetches these lists at once: {@code loggers}, {@code handlers}, {@code rules}. */
+    void readAhead(String... nouns) {
+        for (String noun : nouns) {
+            switch (noun) {
+                case "loggers" -> loggers();
+                case "handlers" -> handlers();
+                case "rules" -> rules();
+                default -> throw new IllegalArgumentException(noun);
+            }
+        }
     }
 
     private synchronized CompletableFuture<List<LoggerInfoData>> loggers() {
         if (loggers == null) {
-            loggers = fetch("loggers", TargetAgent::logger);
+            loggers = fetch("loggers", TargetAgent::logger, "--show-all");
         }
         return loggers;
     }
 
     private synchronized CompletableFuture<List<HandlerInfoData>> handlers() {
         if (handlers == null) {
-            handlers = fetch("handlers", TargetAgent::handler);
+            handlers = fetch("handlers", TargetAgent::handler, "--show-all");
         }
         return handlers;
     }
 
-    private <T> CompletableFuture<List<T>> fetch(String noun, Function<Map<String, Object>, T> row) {
+    private synchronized CompletableFuture<List<RuleData>> rules() {
+        if (rules == null) {
+            rules = fetch("rules", TargetAgent::rule);
+        }
+        return rules;
+    }
+
+    private <T> CompletableFuture<List<T>> fetch(String noun, Function<Map<String, Object>, T> row,
+            String... options) {
+        List<String> command = new ArrayList<>(List.of("list", noun, "--json"));
+        command.addAll(List.of(options));
         Supplier<List<T>> list = () -> {
-            FanOutPlatform.Reply reply = logctl.apply(List.of("list", noun, "--show-all", "--json"));
-            if (reply.exitCode() == null) {
-                throw new Instances.Unanswered(reply.error(), null);
-            }
-            if (reply.exitCode() != 0) {
-                throw new Instances.Unanswered(reply.stderr().isBlank() ? "exit " + reply.exitCode()
-                        : reply.stderr().strip(), reply.exitCode());
-            }
             try {
-                return Json.list(Json.asObject(Json.parse(reply.stdout(), LIMITS), "the reply"), noun).stream()
-                        .map(value -> row.apply(Json.asObject(value, "a row"))).toList();
-            } catch (JsonException e) {
-                throw new Instances.Unanswered("its list of " + noun + " can't be read: " + e.getMessage(), null);
+                return read(command, noun, row);
+            } catch (JsonException once) {
+                // A logctl before 1.1.0-alpha.2 can print a thread dump first when another runs beside it (#492).
+                try {
+                    return read(command, noun, row);
+                } catch (JsonException e) {
+                    throw new Instances.Unanswered("its list of " + noun + " can't be read: " + e.getMessage(), null);
+                }
             }
         };
         return CompletableFuture.supplyAsync(list, executor);
+    }
+
+    private <T> List<T> read(List<String> command, String noun, Function<Map<String, Object>, T> row) {
+        FanOutPlatform.Reply reply = logctl.apply(command);
+        if (reply.exitCode() == null) {
+            throw new Instances.Unanswered(reply.error(), null);
+        }
+        if (reply.exitCode() != 0) {
+            throw new Instances.Unanswered(reply.stderr().isBlank() ? "exit " + reply.exitCode()
+                    : reply.stderr().strip(), reply.exitCode());
+        }
+        return Json.list(Json.asObject(Json.parse(reply.stdout(), LIMITS), "the reply"), noun).stream()
+                .map(value -> row.apply(Json.asObject(value, "a row"))).toList();
     }
 
     private List<LoggerInfoData> matching(String filter) {
@@ -138,6 +167,23 @@ final class TargetAgent {
                 text(row, "overrideTier"), text(row, "overrideExpiresAt"), text(row, "membersSummary"),
                 text(row, "context"), text(row, "vendorDefault"), Json.boolOr(row, "resetToNative", false),
                 text(row, "recipe"), strings(row, "follows"), strings(row, "thenFollows"));
+    }
+
+    /** A row of {@code list rules --json}. */
+    private static RuleData rule(Map<String, Object> row) {
+        Long frames = Json.numberOrNull(row, "frames");
+        return new RuleData(Json.string(row, "id"), Json.string(row, "loggerName"), Json.string(row, "action"),
+                text(row, "levelAtMost"), text(row, "messageContains"), Json.boolOr(row, "messageIgnoreCase", false),
+                text(row, "throwableType"), text(row, "throwableMessageContains"), Json.boolOr(row, "anyCause", false),
+                text(row, "reason"), text(row, "tier"), text(row, "expiresAt"), text(row, "createdAt"),
+                text(row, "context"), Json.number(row, "hitCount"), frames == null ? null : frames.intValue(),
+                flag(row, "collapseCauses"), text(row, "origin"), Json.boolOr(row, "toNative", false),
+                flag(row, "sampleFullEnabled"), Json.numberOrNull(row, "sampleFullEveryMillis"),
+                Json.boolOr(row, "altered", false), text(row, "recipe"));
+    }
+
+    private static Boolean flag(Map<String, Object> row, String key) {
+        return row.get(key) instanceof Boolean value ? value : null;
     }
 
     private static String text(Map<String, Object> row, String key) {

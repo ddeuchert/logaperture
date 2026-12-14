@@ -28,7 +28,7 @@ lets the records through the default handlers too, such as a console that would 
 setting ends ([Raise a level](../how-to/raise-a-level.md)); `--keep-handlers` isn't available for a fleet.
 Where an instance's handlers can't follow, its row is still `applied`, and its detail says why.
 
-On a terminal, leave parts out of `set logger` or `add rule` and `logctl` asks for them, as on one JVM. The loggers to pick
+On a terminal, leave parts out of any of them and `logctl` asks for them, as on one JVM. The loggers to pick
 from are those of every connected instance:
 
 ```
@@ -103,6 +103,29 @@ NODE      STATE    DETAIL
 orders-1  applied
 orders-2  applied
 2 of 2 connected nodes applied it.
+```
+
+On a terminal, `logctl --fleet orders reset` lists what the fleet has set, to pick from, and
+`logctl --fleet orders alter rule` lists its rules. Both lists are the hub's own, so they are complete even when
+no instance is connected:
+
+```
+$ logctl --fleet orders reset
+Fleet orders: 3 nodes connected.
+Currently changed:
+  Loggers
+    1  com.acme.orders.OrderService  DEBUG  reverts in 15m
+  Rules
+    2  r-f155e8fe  drop com.acme.orders.Payments  sticky
+Which? (e.g. 1,3 or 1-2 or all; Enter to cancel)
+> all
+1 of these is sticky -- it is kept across restarts. Reset it too? [y/N]
+> y
+
+These are the commands:
+  logctl --fleet orders reset rule r-f155e8fe --include-sticky
+  logctl --fleet orders reset logger com.acme.orders.OrderService
+Apply to fleet orders? [Y/n]
 ```
 
 Every change is recorded on the hub, in the fleet's audit file, and on each instance

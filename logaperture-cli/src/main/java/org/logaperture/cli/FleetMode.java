@@ -79,6 +79,11 @@ final class FleetMode extends Mode implements AutoCloseable {
     }
 
     @Override
+    <T> Map<String, T> changes(Function<LevelControlMXBean, T> read) {
+        return Map.of("", read.apply(FleetSettings.agent(hub, fleet)));
+    }
+
+    @Override
     String describe(LoggerInfoData row, Function<LoggerInfoData, String> detail) {
         return nodes.describe(row, detail);
     }

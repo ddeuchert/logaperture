@@ -25,6 +25,8 @@ import org.logaperture.hub.control.HubProblemData;
 import org.logaperture.hub.control.HubRefusedException;
 import org.logaperture.hub.control.HubSetupData;
 import org.logaperture.hub.control.HubStatusData;
+import org.logaperture.hub.protocol.Json;
+import org.logaperture.hub.protocol.Setting;
 
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -648,6 +650,29 @@ class HubTest {
         assertTrue(next.isSaved(), "any failure: never a saved change that looks failed");
         assertTrue(next.getNotes().get(0).contains("no write access to audit/"), next.getNotes().toString());
         assertEquals(3, new Storage(dir).readFleet("Orders").revision());
+    }
+
+    @Test
+    void settingsListsWhatTheFleetHasNow() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 1, 0));
+        Hub hub = hub(dir);
+        hub.change("Orders", setLevel("com.acme", "DEBUG", "req-1"));
+
+        Map<String, Object> answer = Json.parseObject(hub.settings("orders"));
+        assertEquals(2L, Json.number(answer, "revision"));
+        List<Object> settings = Json.list(answer, "settings");
+        assertEquals(1, settings.size());
+        Setting setting = Setting.read(Json.asObject(settings.get(0), "a setting"));
+        assertEquals("com.acme", setting.logger());
+        assertEquals("DEBUG", setting.level());
+        assertTrue(setting.timeLeftMillis() == null || setting.timeLeftMillis() > 0);
+
+        assertEquals(HubRefusedException.NOT_APPLICABLE,
+                assertThrows(HubRefusedException.class, () -> hub.settings("Billing")).code());
+        hub.close();
+        Hub inMaintenance = hub(dir, new FaultyOps(), true);
+        assertEquals(HubRefusedException.UNAVAILABLE,
+                assertThrows(HubRefusedException.class, () -> inMaintenance.settings("Orders")).code());
     }
 
     @Test
