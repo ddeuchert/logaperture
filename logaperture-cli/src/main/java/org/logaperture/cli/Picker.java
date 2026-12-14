@@ -55,6 +55,47 @@ final class Picker {
      */
     static List<String> loggers(LevelControlMXBean mbean, Prompter prompter, String target, String absentQuestion,
             Function<LoggerInfoData, String> detail) {
+        return loggers(Mode.oneJvm(mbean), prompter, target, target, absentQuestion, detail);
+    }
+
+    /**
+     * As above, in any mode. With no instance to read from, a fleet takes an exact name: the hub keeps the change for
+     * the nodes that connect later (guided-commands-every-mode.md P3).
+     *
+     * @param given the command line's name before any shorthand, or {@code null}
+     */
+    static List<String> loggers(Mode mode, Prompter prompter, String target, String given, String absentQuestion,
+            Function<LoggerInfoData, String> detail) {
+        Function<LoggerInfoData, String> described = detail == null ? null : row -> mode.describe(row, detail);
+        try {
+            return pickLoggers(mode.agent(), prompter, target, absentQuestion, described);
+        } catch (Instances.NoneAnswered none) {
+            if (!mode.isFleet()) {
+                throw none;
+            }
+            prompter.out().println(none.getMessage());
+            prompter.out().println("There are no loggers to choose from, but the hub keeps the change for the nodes "
+                    + "that connect later.");
+            return exactName(prompter, given);
+        }
+    }
+
+    private static List<String> exactName(Prompter prompter, String given) {
+        String name = given;
+        while (name == null || Commands.isPattern(name) || name.equals(RECENT_KEY)) {
+            if (name != null) {
+                prompter.out().println("Type the logger's exact name.");
+            }
+            name = prompter.ask("", "Which logger? Its exact name (Enter to cancel)");
+            if (name.isEmpty()) {
+                return null;
+            }
+        }
+        return List.of(name);
+    }
+
+    private static List<String> pickLoggers(LevelControlMXBean mbean, Prompter prompter, String target,
+            String absentQuestion, Function<LoggerInfoData, String> detail) {
         PrintStream out = prompter.out();
         String current = target;
         // Whether current was typed at the prompt: an invalid one is explained and asked again, while
@@ -91,6 +132,16 @@ final class Picker {
             try {
                 known = Commands.isPattern(current) ? List.of() : atOrUnder(mbean, current);
                 matches = Commands.isPattern(current) ? matching(mbean, current) : new TreeMap<>();
+            } catch (Instances.TooMany tooMany) {
+                if (!Commands.isPattern(current) && prompter.askYesNo("", "Too many loggers start with " + current
+                        + " to list them; use that name as it is?", false)) {
+                    return List.of(current);
+                }
+                if (Commands.isPattern(current)) {
+                    out.println(tooMany.getMessage() + " Type a narrower name.");
+                }
+                current = null;
+                continue;
             } catch (IllegalArgumentException invalid) {
                 if (!typed) {
                     throw invalid;
@@ -347,6 +398,11 @@ final class Picker {
                     prefixes.add(secondDot < 0 ? name : name.substring(0, secondDot));
                 }
             }
+        } catch (Instances.NoneAnswered none) {
+            throw none;
+        } catch (Instances.TooMany tooMany) {
+            out.println("There are too many loggers to list. Type a part of the name, e.g. the class.");
+            return;
         } catch (RuntimeException e) {
             out.println("Could not list loggers: " + e);
             return;

@@ -45,7 +45,8 @@ import java.util.Set;
  */
 record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, Duration timeout, String timeoutText,
         String container, String remoteLogctl, boolean yes, boolean json, String reason, List<String> commandArgs,
-        Kind kind, boolean takesYes, boolean takesReason, boolean reasonPatches) {
+        Kind kind, boolean takesYes, boolean takesReason, boolean reasonPatches, List<String> modeOptions,
+        EveryMode guided) {
 
     static final int DEFAULT_PARALLEL = 8;
     static final String DEFAULT_TIMEOUT = "2m";
@@ -75,6 +76,15 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
     }
 
     static FanOutRequest parse(String[] argv) {
+        return parse(argv, false);
+    }
+
+    /**
+     * @param interactive whether {@code logctl} runs on a terminal: a command with parts missing is then {@link #guided}
+     *                    unless {@code --yes} or {@code --json} is given (doc/specs/guided-commands-every-mode.md)
+     */
+    static FanOutRequest parse(String[] argv, boolean interactive) {
+        List<String> modeOptions = new ArrayList<>();
         FanOutTarget target = null;
         Set<String> instances = new LinkedHashSet<>();
         Integer parallel = null;
@@ -92,6 +102,10 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
                     throw usage(arg + " needs a value.");
                 }
                 String value = argv[++i];
+                if (!arg.equals("--reason") && !arg.equals("--instance")) {
+                    modeOptions.add(arg);
+                    modeOptions.add(value);
+                }
                 switch (arg) {
                     case "--target" -> {
                         if (target != null) {
@@ -157,9 +171,15 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
             case "" -> throw usage("No command given.");
             default -> null;
         };
-        // Parsed as on a machine with no terminal, so an incomplete command is a usage error here rather than a
-        // question on each instance (E3), and a wrong command line fails before anything runs (exit 2).
-        Parser.parse(validationArgs(commandArgs, first, second, yes, reason), false);
+        // Parsed first as on a terminal, for a command that asks here; any other is parsed as on a machine with no
+        // terminal, so an incomplete one is a usage error rather than a question on each instance, and a wrong command
+        // line fails before anything runs (exit 2).
+        String[] toParse = validationArgs(commandArgs, first, second, yes, reason);
+        EveryMode guided = interactive && !yes && !json
+                && Parser.parse(toParse, true).command() instanceof EveryMode command && command.asks() ? command : null;
+        if (guided == null) {
+            Parser.parse(toParse, false);
+        }
         if (kind == null) {
             throw usage("'" + first + "' can't be used with --target.");
         }
@@ -178,7 +198,7 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
         return new FanOutRequest(target, Set.copyOf(instances), parallel == null ? DEFAULT_PARALLEL : parallel,
                 Durations.parse(timeoutText), timeoutText, container, remoteLogctl, yes, json, reason,
                 List.copyOf(commandArgs), kind, takesYes, takesReason,
-                first.equals("alter") && second.equals("rule"));
+                first.equals("alter") && second.equals("rule"), List.copyOf(modeOptions), guided);
     }
 
     /** The command line {@link Parser} checks: {@code --yes} and {@code --reason} only where the command takes them. */
@@ -217,6 +237,15 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
             args.add(reason == null ? suffix : reason + " (" + suffix + ")");
         }
         return args;
+    }
+
+    /** The logger a {@code set logger} or {@code add rule} names, for the recent loggers; {@code null} for others. */
+    String setLogger() {
+        List<String> words = Parser.commandWords(commandArgs.toArray(String[]::new));
+        if (words.size() > 2 && words.get(0).equals("set") && words.get(1).equals("logger")) {
+            return words.get(2);
+        }
+        return words.size() > 3 && words.get(0).equals("add") && words.get(1).equals("rule") ? words.get(3) : null;
     }
 
     /** The command as the confirmation names it: the command words and options, without {@code --json}. */

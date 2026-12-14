@@ -44,7 +44,7 @@ import java.util.regex.Pattern;
  * {@link org.logaperture.core.spi.UnknownHandlerException} surfaces a bad
  * handler name — left to propagate, JMX wraps it for the remote caller.
  */
-final class NameFilter {
+public final class NameFilter {
 
     private NameFilter() {
     }
@@ -89,7 +89,7 @@ final class NameFilter {
      * (e.g. {@code listLoggers}) should use instead of {@link #matches}, so
      * validation and regex compilation happen once rather than once per name.
      */
-    static Predicate<String> compile(String filter) {
+    public static Predicate<String> compile(String filter) {
         if (filter == null || filter.isEmpty()) {
             return name -> true;
         }

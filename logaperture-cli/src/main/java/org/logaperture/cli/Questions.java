@@ -66,10 +66,17 @@ final class Questions {
 
     /** {@code session}, {@code for <duration>} (or a bare duration), or {@code sticky}; Enter is {@code for 4h}. */
     static Parser.TierChoice askTier(Prompter prompter, String question) {
+        return askTier(prompter, question, true);
+    }
+
+    /** @param sessions whether {@code session} is offered: a fleet has none, and says why when it is typed (P8) */
+    static Parser.TierChoice askTier(Prompter prompter, String question, boolean sessions) {
         while (true) {
-            String answer = prompter.ask("", question + " session, for <duration> (e.g. for 30m), or sticky [for 4h]");
+            String answer = prompter.ask("", question + (sessions ? " session, for" : " for")
+                    + " <duration> (e.g. for 30m), or sticky [for 4h]");
             try {
-                return answer.isEmpty() ? DEFAULT_TIER : parseTierAnswer(answer);
+                Parser.TierChoice tier = answer.isEmpty() ? DEFAULT_TIER : parseTierAnswer(answer);
+                return sessions ? tier : FleetCommand.fleetTier(tier);
             } catch (CliError invalid) {
                 prompter.out().println(invalid.getMessage());
             }
@@ -116,6 +123,14 @@ final class Questions {
             }
             prompter.out().println("Answer " + String.join(", ", choices.subList(0, choices.size() - 1)) + " or "
                     + choices.get(choices.size() - 1) + ".");
+        }
+    }
+
+    /** Adds {@link #tierWords} to a command line's words. */
+    static void addTier(List<String> args, Parser.TierChoice tier) {
+        String words = tierWords(tier);
+        if (!words.isEmpty()) {
+            args.addAll(List.of(words.split(" ")));
         }
     }
 

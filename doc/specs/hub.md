@@ -217,6 +217,8 @@ logctl --fleet KeywordService doctor --node orders-7d9f-x2lqp
 - **`--fleet <name>`** is required for every command except `list fleets` and the administration
   commands (#17). On a terminal, `logctl` lists the fleets and asks; with `--json` or `--yes`, leaving
   it out is exit 2. An unknown name is exit 2 and suggests similar ones.
+- **Missing parts** of a command are asked for on a terminal, as on one JVM
+  ([`guided-commands-every-mode.md`](guided-commands-every-mode.md), #485).
 - **`--node <name or id>`** limits a read to one node (#3). It is refused for a change. A name shared by
   two nodes is ambiguous (exit 2), listing their ids.
 - **Changes** are saved as the fleet's next revision, then `logctl` waits for the connected nodes to
