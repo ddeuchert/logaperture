@@ -238,13 +238,20 @@ final class HubEngine implements NodeEngine {
                 // As set default-handler on one JVM (M10), with the names this node has; then the loggers the fleet
                 // raises are followed by the new default handlers, and no longer by those that left (M5).
                 case DEFAULT_HANDLERS -> {
-                    engine.setDefaultHandlerMembers(presentDefaults);
+                    List<String> unchanged = engine.setDefaultHandlerMembersWhereKnown(presentDefaults);
                     followAgain();
+                    List<String> notes = new ArrayList<>();
                     if (!missingDefaults.isEmpty()) {
-                        return Outcome.appliedWithNote(SettingResult.HANDLERS_MISSING, "this node has no handler "
-                                + String.join(", ", missingDefaults) + ", so its default handlers are "
-                                + presentDefaults.stream().map(HandlerRef::value)
+                        notes.add("this node has no handler " + String.join(", ", missingDefaults)
+                                + ", so its default handlers are " + presentDefaults.stream().map(HandlerRef::value)
                                         .collect(java.util.stream.Collectors.joining(", ")) + ".");
+                    }
+                    if (!unchanged.isEmpty()) {
+                        notes.add("logging context " + String.join(", ", unchanged) + " has none of them and keeps "
+                                + "its own.");
+                    }
+                    if (!notes.isEmpty()) {
+                        return Outcome.appliedWithNote(SettingResult.HANDLERS_MISSING, String.join(" ", notes));
                     }
                 }
                 case DROP -> {

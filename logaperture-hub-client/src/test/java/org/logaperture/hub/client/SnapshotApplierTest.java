@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Applying snapshots (doc/specs/hub.md "Settings on a managed node", #4, #6, #9, C22). */
@@ -141,6 +142,33 @@ class SnapshotApplierTest {
         apply("s1", 2, level("l-1", "com.acme", "DEBUG", null), handler("h-1", "CONSOLE", "WARN", null),
                 Setting.defaultHandlers("d-2", List.of("FILE", "CONSOLE"), "alice", 1L, null));
         assertEquals(List.of("apply d-2"), engine.calls, "removing d-1 would reset the new members");
+    }
+
+    @Test
+    void defaultHandlersWithSomeNamesMissingAreAppliedAgainInTheFirstMinute() {
+        engine.outcomes.put("d-1", NodeEngine.Outcome.appliedWithNote(Messages.SettingResult.HANDLERS_MISSING,
+                "this node has no handler FILE"));
+        applier.newSession("s1");
+        apply("s1", 1, Setting.defaultHandlers("d-1", List.of("CONSOLE", "FILE"), "alice", 1L, null));
+        assertEquals(Result.APPLIED, applier.status().results().get(0).result());
+        assertTrue(applier.wantsSoon(), "FILE may still get its name");
+
+        engine.outcomes.remove("d-1"); // FILE has its name now
+        engine.calls.clear();
+        assertTrue(applier.retrySoon());
+        assertEquals(List.of("apply d-1"), engine.calls);
+        assertNull(applier.status().results().get(0).code());
+        assertFalse(applier.wantsSoon());
+    }
+
+    @Test
+    void aLevelDroppedUnderAForcedOneGoesFirstSoTheForceReachesIt() {
+        applier.newSession("s1");
+        apply("s1", 1, level("l-1", "com.acme.Svc", "INFO", null));
+        engine.calls.clear();
+        apply("s1", 2, level("l-2", "com.acme", "DEBUG", null).withForce(true));
+        assertEquals(List.of("remove l-1", "apply l-2"), engine.calls,
+                "as on a node that joined now, where nothing holds com.acme.Svc when the force comes");
     }
 
     @Test

@@ -355,11 +355,12 @@ final class FleetCommand {
         boolean bareSet = words.equals(List.of("set"));
         boolean setLogger = words.size() >= 2 && words.get(0).equals("set") && words.get(1).equals("logger");
         boolean setHandler = words.size() >= 2 && words.get(0).equals("set") && words.get(1).equals("handler");
+        boolean setDefaultHandler = words.equals(List.of("set", "default-handler")); // no names: the member picker
         boolean addRule = words.size() >= 2 && words.get(0).equals("add") && words.get(1).equals("rule");
         boolean alterRule = words.size() >= 2 && words.get(0).equals("alter") && words.get(1).equals("rule");
         boolean reset = words.equals(List.of("reset")) || words.equals(List.of("reset", "logger"))
                 || words.equals(List.of("reset", "rule")) || words.equals(List.of("reset", "handler"));
-        if (!bareSet && !setLogger && !setHandler && !addRule && !alterRule && !reset) {
+        if (!bareSet && !setLogger && !setHandler && !setDefaultHandler && !addRule && !alterRule && !reset) {
             return null;
         }
         Command command = Parser.parse(split(argv, false).toArray(String[]::new), true).command();
@@ -1090,6 +1091,11 @@ final class FleetCommand {
         String pattern = change.logger();
         if (pattern == null || !Commands.isPattern(pattern)) {
             return change;
+        }
+        try {
+            org.logaperture.core.NameFilter.compile(pattern); // the operator's mistake, not the nodes' (Instances)
+        } catch (IllegalArgumentException e) {
+            throw usage(e.getMessage());
         }
         List<String> matches;
         try (FleetMode mode = new FleetMode(hub, fleet, List.of(), new PrintStream(PrintStream.nullOutputStream()))) {

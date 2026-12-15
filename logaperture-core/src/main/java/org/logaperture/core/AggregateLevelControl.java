@@ -1519,6 +1519,41 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
     }
 
     /**
+     * A fleet's default handlers on this JVM (doc/specs/hub-more-commands.md M10): each context gets the names it has,
+     * where {@link #setDefaultHandlerMembers} leaves a context that lacks any one of them unchanged. A context that has
+     * none of them, or refuses them, keeps its members.
+     *
+     * @return the contexts left unchanged, by their stable key
+     * @throws IllegalStateException if no logging context is registered yet
+     */
+    public List<String> setDefaultHandlerMembersWhereKnown(List<HandlerRef> names) {
+        List<ContextControl> contexts = sortedByKey();
+        if (contexts.isEmpty()) {
+            throw new IllegalStateException("no logging context is registered yet");
+        }
+        List<String> unchanged = new ArrayList<>();
+        for (ContextControl context : contexts) {
+            try {
+                java.util.Set<String> here = new java.util.HashSet<>();
+                for (HandlerInfo info : context.handlerService().listHandlers()) {
+                    here.add(info.ref());
+                }
+                List<HandlerRef> known = names.stream().filter(name -> here.contains(name.value())).toList();
+                if (known.isEmpty()) {
+                    unchanged.add(context.stableKey());
+                } else {
+                    context.handlerService().setDefaultHandlerMembers(known);
+                }
+            } catch (RuntimeException e) {
+                Diagnostics.warn("setDefaultHandlerMembers failed in context '" + context.stableKey()
+                        + "', that context is unchanged: " + e);
+                unchanged.add(context.stableKey());
+            }
+        }
+        return List.copyOf(unchanged);
+    }
+
+    /**
      * {@code logctl reset default-handler [--to-native]}'s broadcast (doc/specs/
      * reset-to-native.md) -- the same per-context fault isolation and representative answer as
      * {@link #setDefaultHandlerMembers}.

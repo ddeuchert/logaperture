@@ -172,6 +172,28 @@ final class SnapshotApplier {
                 }
             }
         }
+        // A forced level finds the loggers under it that keep a level of their own (M6), the fleet's included: a level
+        // this snapshot drops under it goes first, or the force would skip it and its removal then leave it unforced,
+        // unlike a node that joined now.
+        Set<String> levelsWanted = new HashSet<>();
+        for (Setting wanted : snapshot.settings()) {
+            if (wanted.kind() == Setting.Kind.LEVEL) {
+                levelsWanted.add(wanted.logger());
+            }
+        }
+        for (Setting wanted : toApply) {
+            if (wanted.kind() != Setting.Kind.LEVEL || !wanted.force()) {
+                continue;
+            }
+            for (Held gone : held.values()) {
+                if (!kept.contains(gone) && !removedFirst.contains(gone) && gone.outcome.ok()
+                        && gone.applied.kind() == Setting.Kind.LEVEL && !levelsWanted.contains(gone.applied.logger())
+                        && isUnder(wanted.logger(), gone.applied.logger())) {
+                    engine.remove(gone.applied, snapshot.revision(), snapshot.request(), snapshot.operator());
+                    removedFirst.add(gone);
+                }
+            }
+        }
         Set<String> replacedLoggers = new HashSet<>();
         Set<String> replacedHandlers = new HashSet<>();
         boolean replacedDefaultHandlers = false;
@@ -233,11 +255,20 @@ final class SnapshotApplier {
             return false;
         }
         for (Held entry : held.values()) {
-            if (!entry.outcome.ok() && entry.outcome.result() != Result.UNSUPPORTED) {
+            if (!entry.outcome.ok() && entry.outcome.result() != Result.UNSUPPORTED || partlyThere(entry)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Default handlers applied with only some of their names (M10): in the node's first minute the others may still
+     * get their names, as a missing handler may (M4), so the setting is applied again until then.
+     */
+    private boolean partlyThere(Held entry) {
+        return entry.outcome.ok() && Messages.SettingResult.HANDLERS_MISSING.equals(entry.outcome.code())
+                && firstSnapshotNanos != 0 && nanoTime.getAsLong() - firstSnapshotNanos < HANDLER_GRACE_NANOS;
     }
 
     private boolean retry(boolean soon) {
@@ -248,7 +279,7 @@ final class SnapshotApplier {
             return false;
         }
         for (Held entry : held.values()) {
-            if (entry.outcome.ok() || entry.outcome.result() == Result.UNSUPPORTED) {
+            if ((entry.outcome.ok() && !partlyThere(entry)) || entry.outcome.result() == Result.UNSUPPORTED) {
                 continue;
             }
             if (entry.endNanos != Long.MAX_VALUE && now - entry.endNanos >= 0) {
@@ -283,6 +314,14 @@ final class SnapshotApplier {
                 }
             }
         }
+    }
+
+    /** Whether {@code name} is a logger under {@code parent}, as the API's DescendantLevel.isUnder decides it. */
+    private static boolean isUnder(String parent, String name) {
+        if (name.equals(parent)) {
+            return false;
+        }
+        return "ROOT".equals(parent) || parent.isEmpty() || name.startsWith(parent + ".");
     }
 
     /** What the next poll reports. */

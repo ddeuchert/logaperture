@@ -294,6 +294,21 @@ class GuidedEveryModeTest {
     }
 
     @Test
+    void fleet_anInvalidPatternIsTheOperatorsMistakeNotTheNodes() {
+        assertEquals(CliError.USAGE, fleet(answers(), false, "set", "logger", "com.*.Svc", "DEBUG", "--yes"));
+        assertTrue(err().contains("invalid filter 'com.*.Svc'"), err());
+        assertEquals(List.of(), hub.changes);
+    }
+
+    @Test
+    void fleet_setDefaultHandlerWithoutNamesOpensThePicker() {
+        hub.results.add(List.of());
+        assertEquals(CliError.OK, fleet(answers("1", ""), true, "set", "default-handler"), err());
+        assertTrue(out().contains("Choose its members:"), out());
+        assertEquals(List.of("CONSOLE"), sent(0).handlers());
+    }
+
+    @Test
     void fleet_aPatternIsNotMatchedWhenANodeDoesntAnswer() {
         hub.silent.add("n2");
         assertEquals(CliError.MIXED, fleet(answers(), false, "set", "logger", "*.OrderService", "DEBUG", "--yes"));
