@@ -1530,6 +1530,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Change a fleet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#quiet-or-open-a-handler" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quiet or open a handler
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2414,6 +2431,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Change a fleet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#quiet-or-open-a-handler" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quiet or open a handler
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2472,11 +2506,12 @@ orders  0         0         2      available
 <p><code>REVISION</code> counts the fleet's saved changes; <code>NODES</code> is how many instances are connected now.</p>
 <h2 id="change-a-fleet">Change a fleet<a class="headerlink" href="#change-a-fleet" title="Permanent link">&para;</a></h2>
 <p>The changes are the ones you make on one JVM: <code>set logger</code>, <code>reset logger</code>, <code>reset loggers</code>,
-<code>add rule drop|trim</code>, <code>alter rule</code>, <code>reset rule</code> and <code>reset rules</code>. A tier is <code>for &lt;duration&gt;</code> or
-<code>sticky</code>; without one it is <code>for 4h</code>. <code>session</code> doesn't exist for a fleet. As on one JVM, <code>set logger</code>
-lets the records through the default handlers too, such as a console that would drop them, until the
-setting ends (<a href="../../how-to/raise-a-level/">Raise a level</a>); <code>--keep-handlers</code> isn't available for a fleet.
-Where an instance's handlers can't follow, its row is still <code>applied</code>, and its detail says why.</p>
+<code>set handler</code>, <code>reset handler</code>, <code>reset handlers</code>, <code>add rule drop|trim</code>, <code>alter rule</code>, <code>reset rule</code> and
+<code>reset rules</code>. A tier is <code>for &lt;duration&gt;</code> or <code>sticky</code>; without one it is <code>for 4h</code>. <code>session</code> doesn't exist
+for a fleet. As on one JVM, <code>set logger</code> lets the records through the default handlers too, such as a
+console that would drop them, until the setting ends (<a href="../../how-to/raise-a-level/">Raise a level</a>);
+<code>--keep-handlers</code> changes only the logger. Where an instance's handlers can't follow, its row is still
+<code>applied</code>, and its detail says why.</p>
 <p>On a terminal, leave parts out of any of them and <code>logctl</code> asks for them, as on one JVM. The loggers to pick
 from are those of every connected instance:</p>
 <div class="highlight"><pre><span></span><code>$ logctl --fleet orders set logger
@@ -2560,6 +2595,52 @@ These are the commands:
   logctl --fleet orders reset logger com.acme.orders.OrderService
 Apply to fleet orders? [Y/n]
 </code></pre></div>
+<h3 id="quiet-or-open-a-handler">Quiet or open a handler<a class="headerlink" href="#quiet-or-open-a-handler" title="Permanent link">&para;</a></h3>
+<p><code>set handler</code> sets a handler's own level on every instance, as on one JVM: name it as <code>list handlers</code> names
+it. Quieting it warns about the levels the fleet sets that it will now drop:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop set handler console INFO for 2h
+Fleet shop, revision 11 (saved).
+  handler console → INFO (for 2h)
+WARN: handler console is now INFO and will drop DEBUG records from com.acme.shop.
+      To keep seeing them: logctl --fleet shop set handler console DEBUG
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied
+3 of 3 connected nodes applied it.
+</code></pre></div>
+<p>A name no connected instance has is a mistake, and nothing is saved (exit 2):</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop set handler CONSOLE INFO for 2h
+No node of fleet shop has a handler named 'CONSOLE'. Its handlers: console, file (2 of 3 nodes). Nothing was changed.
+</code></pre></div>
+<p>A handler only some instances have is set on those, and the others say so; the command exits 8:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop set handler file DEBUG for 30m
+Fleet shop, revision 12 (saved).
+  handler file → DEBUG (for 30m)
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  partly   handler file: failed (no-such-handler), this node has no handler file; it has console.
+2 of 3 connected nodes applied it.
+The change is saved: the nodes that didn't apply it say why above.
+</code></pre></div>
+<p>Later changes don't fail on that instance again: its row is <code>applied</code>, with the missing handler as a
+note. An instance that has just started waits up to a minute for a handler that its application sets up
+late, and applies it then; until it does, its row says <code>handler-not-yet</code>.</p>
+<p><code>reset handler &lt;name&gt;</code> removes the fleet's setting, and <code>reset handlers</code> all of them. The handler then
+follows the loggers the fleet raises again, as on one JVM:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop reset handler console
+Fleet shop, revision 13 (saved).
+  Removed level INFO on handler console (for 1h 59m).
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied  handler file: no-such-handler, this node has no handler file; it has console.
+3 of 3 connected nodes applied it.
+</code></pre></div>
+<p>The same happens when a handler setting ends. A handler that only follows a raised logger has no setting
+of its own to reset: <code>reset handler</code> says so, and to keep the handlers as they are, set the logger again
+with <code>--keep-handlers</code>.</p>
 <p>Every change is recorded on the hub, in the fleet's audit file, and on each instance
 (<a href="../../reference/audit-log/">Audit log</a>). The operator is the account that ran <code>logctl</code>, or the user
 behind <code>sudo -u</code>. Where several people share one account, as with <code>kubectl exec</code>, put a name in
