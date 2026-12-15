@@ -50,8 +50,8 @@ one record of who changed what across the fleet, or when you can't open a shell 
 In 1.1.0: plain JVMs (`java.util.logging`, Logback, Log4j 2), standalone WildFly servers, and Quarkus in
 JVM mode, with the agent or the Quarkus extension.
 
-Logger levels and `drop` and `trim` [rules](../concepts/rules.md) can be set for a fleet, `for` a while
-or `sticky`. Handler levels and `session` changes can't.
+Logger levels, handler levels and `drop` and `trim` [rules](../concepts/rules.md) can be set for a
+fleet, `for` a while or `sticky`. `session` changes can't.
 
 ## In this section
 

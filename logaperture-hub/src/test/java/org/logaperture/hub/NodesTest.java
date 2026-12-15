@@ -517,6 +517,28 @@ class NodesTest {
                 + "handler.lower.", row.getDetail());
     }
 
+    /** doc/specs/hub-more-commands.md M3: a lasting failure counts only against the change that made it. */
+    @Test
+    void aLastingFailureCountsOnlyAgainstTheChangeThatMadeIt() {
+        build();
+        setFleet("KeywordService", 5, level("s1", "com.acme", "DEBUG", null), level("s2", "org.x", "WARN", null));
+        Session a = joinOk("KeywordService", "n-a");
+        poll(a, "KeywordService", "n-a", reported(5, new SettingResult("s1", Result.FAILED,
+                SettingResult.NO_SUCH_HANDLER, "this node has no handler FILE; it has CONSOLE."),
+                new SettingResult("s2", Result.APPLIED, null, null)));
+        java.util.function.Function<String, String> label = id -> id.equals("s1") ? "handler FILE" : "level on org.x";
+
+        HubNodeResultData made = nodes.results("keywordservice", 5, label, java.util.Set.of("s1")).get(0);
+        assertEquals(HubNodeResultData.PARTLY, made.getState());
+
+        HubNodeResultData later = nodes.results("keywordservice", 5, label, java.util.Set.of("s2")).get(0);
+        assertEquals(HubNodeResultData.APPLIED, later.getState());
+        assertTrue(later.getDetail().startsWith("handler FILE: "), later.getDetail());
+
+        HubNodeResultData unknown = nodes.results("keywordservice", 5, label, null).get(0);
+        assertEquals(HubNodeResultData.PARTLY, unknown.getState(), "not known which change made it: as before");
+    }
+
     @Test
     void aNodeThatLeftIsNamedForAnHour() {
         setFleet("KeywordService", 4);

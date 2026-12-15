@@ -368,8 +368,10 @@ class GuidedEveryModeTest {
 
     @Test
     void fleet_bareSetGoesToTheLogger() {
-        assertEquals(CliError.OK, fleet(answers(""), true, "set"), err());
-        assertTrue(out().contains("This sets a logger: handlers can't be set with --fleet.\nWhich logger?"), out());
+        assertEquals(CliError.OK, fleet(answers("l", ""), true, "set"), err());
+        assertTrue(out().contains("Set a logger or a handler? [logger/handler]"), out());
+        assertTrue(out().contains("Which logger?"), out());
+        assertFalse(out().contains("default"), "the default handlers come later (M10)");
     }
 
     @Test
@@ -526,6 +528,62 @@ class GuidedEveryModeTest {
     }
 
     @Test
+    void fleet_setHandlerPicksFromEveryNodeAndAsksNoSession() {
+        hub.agents.get("n2").handlerCatalog.add(0, handler("FILE", "INFO", null));
+        hub.results.add(List.of());
+
+        int exit = fleet(answers("h", "4", "w", "session", "", "", ""), true, "set");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("  4  FILE              INFO, on 1 of 2\n"), out());
+        assertTrue(out().contains("never 'session'"), out());
+        assertTrue(out().contains("  logctl --fleet KeywordService set handler FILE WARN\n"), out());
+        FleetChange change = sent(0);
+        assertEquals(FleetChange.Kind.SET_HANDLER, change.kind());
+        assertEquals("FILE", change.handler());
+        assertEquals("WARN", change.level());
+    }
+
+    @Test
+    void fleet_severalHandlersAreCheckedAndWarnedAboutEach() {
+        for (FakeLevelControlMXBean agent : hub.agents.values()) {
+            agent.handlerCatalog.set(0, handler("CONSOLE", "DEBUG", null));
+            agent.handlerCatalog.add(handler("FILE", "DEBUG", null));
+        }
+        hub.settings.add(new org.logaperture.hub.protocol.Setting("l-1",
+                org.logaperture.hub.protocol.Setting.Kind.LEVEL, "com.acme.Worker", "DEBUG", null, null, 0, false,
+                org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L));
+        hub.results.add(List.of());
+
+        int exit = fleet(answers("h", "1,4", "w", "", "", ""), true, "set");
+
+        assertEquals(CliError.OK, exit, err());
+        assertEquals(2, hub.changes.size(), out());
+        assertTrue(out().contains("WARN: handler CONSOLE is now WARN and will drop DEBUG records from "
+                + "com.acme.Worker."), out());
+        assertTrue(out().contains("WARN: handler FILE is now WARN and will drop DEBUG records from "
+                + "com.acme.Worker."), out());
+    }
+
+    @Test
+    void fleet_resetOffersTheFleetsHandlerSettings() {
+        hub.settings.add(org.logaperture.hub.protocol.Setting.handler("h-1", "CONSOLE", "WARN",
+                org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L, null));
+        hub.saved = true;
+        hub.results.add(List.of());
+
+        int exit = fleet(answers("1", "y", ""), true, "reset", "handler");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("CONSOLE  WARN  sticky"), out());
+        assertEquals(1, hub.changes.size(), out());
+        FleetChange change = sent(0);
+        assertEquals(FleetChange.Kind.RESET_HANDLER, change.kind());
+        assertEquals("CONSOLE", change.handler());
+        assertTrue(change.includeSticky(), "a sticky one is picked on purpose");
+    }
+
+    @Test
     void target_defaultHandlersAreChosenFromEveryInstance() {
         int exit = target(answers("d", "1", ""), true, "set");
 
@@ -652,8 +710,8 @@ class GuidedEveryModeTest {
     void fleet_resetWithNothingSetSaysSo() {
         assertEquals(CliError.OK, fleet(answers(), true, "reset", "rule"), err());
         assertTrue(out().contains("No rules are attached; nothing to reset.\n"), out());
-        assertEquals(CliError.USAGE, fleet(answers(), true, "reset", "handler"));
-        assertTrue(err().contains("'reset handler' isn't available on managed nodes"), err());
+        assertEquals(CliError.OK, fleet(answers(), true, "reset", "handler"), err());
+        assertTrue(out().contains("No handler is overridden; nothing to reset.\n"), out());
     }
 
     @Test

@@ -131,11 +131,26 @@ public final class Messages {
      * <p>{@code request} and {@code operator} name the change that made the revision, when there was one (C17): a
      * node audits the settings it removes under them.
      */
-    public record Snapshot(long sequence, long revision, List<Setting> settings, String request, String operator) {
+    public record Snapshot(long sequence, long revision, List<Setting> settings, String request, String operator,
+            List<Unknown> unknown) {
+
+        /**
+         * A setting in a snapshot that this node can't apply, because a later version made it (doc/specs/
+         * hub-more-commands.md M13): reported as unsupported, while the rest are applied.
+         *
+         * @param what what it doesn't know, such as {@code 'storms' settings}
+         */
+        public record Unknown(String id, String what) {
+        }
 
         /** A snapshot of a revision no {@code logctl} change made (the empty fleet a join created). */
         public Snapshot(long sequence, long revision, List<Setting> settings) {
             this(sequence, revision, settings, null, null);
+        }
+
+        /** A snapshot of settings this node knows. */
+        public Snapshot(long sequence, long revision, List<Setting> settings, String request, String operator) {
+            this(sequence, revision, settings, request, operator, List.of());
         }
 
         public Snapshot {
@@ -146,7 +161,8 @@ public final class Messages {
                 throw new JsonException("a snapshot's revision must not be negative");
             }
             settings = List.copyOf(settings);
-            if (settings.size() > Protocol.MAX_SETTINGS) {
+            unknown = List.copyOf(unknown);
+            if (settings.size() + unknown.size() > Protocol.MAX_SETTINGS) {
                 throw new JsonException("a snapshot holds more than " + Protocol.MAX_SETTINGS + " settings");
             }
             if (request != null) {
@@ -171,11 +187,20 @@ public final class Messages {
 
         public static Snapshot read(Map<String, Object> json) {
             List<Setting> settings = new ArrayList<>();
+            List<Unknown> unknown = new ArrayList<>();
             for (Object item : Json.list(json, "settings")) {
-                settings.add(Setting.read(Json.asObject(item, "a setting")));
+                Map<String, Object> setting = Json.asObject(item, "a setting");
+                String what = Setting.unknownTo(setting);
+                if (what != null) {
+                    String id = Json.string(setting, "id");
+                    requireId(id, "setting");
+                    unknown.add(new Unknown(id, what));
+                } else {
+                    settings.add(Setting.read(setting));
+                }
             }
             return new Snapshot(Json.number(json, "sequence"), Json.number(json, "revision"), settings,
-                    Json.stringOr(json, "request", null), Json.stringOr(json, "operator", null));
+                    Json.stringOr(json, "request", null), Json.stringOr(json, "operator", null), unknown);
         }
     }
 
@@ -191,6 +216,15 @@ public final class Messages {
      * @param message for people, or {@code null}
      */
     public record SettingResult(String id, Result result, String code, String message) {
+
+        /** The node has no handler of the setting's name (doc/specs/hub-more-commands.md M2). */
+        public static final String NO_SUCH_HANDLER = "no-such-handler";
+        /** In the node's first minute: the handler may yet be set up, and is waited for (M4). */
+        public static final String HANDLER_NOT_YET = "handler-not-yet";
+        /** The setting is of a kind, or needs a member, that the node's version doesn't know (M13). */
+        public static final String UNKNOWN_SETTING = "unknown-setting";
+        /** The node's logging framework has no handler levels: Logback, say. */
+        public static final String NO_HANDLER_LEVELS = "no-handler-levels";
 
         public SettingResult {
             requireId(id, "setting");

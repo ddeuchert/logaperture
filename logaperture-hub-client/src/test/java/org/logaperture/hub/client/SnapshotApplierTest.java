@@ -16,6 +16,7 @@
 package org.logaperture.hub.client;
 
 import org.junit.jupiter.api.Test;
+import org.logaperture.hub.protocol.Messages;
 import org.logaperture.hub.protocol.Messages.Result;
 import org.logaperture.hub.protocol.Messages.SettingResult;
 import org.logaperture.hub.protocol.Messages.Snapshot;
@@ -43,6 +44,8 @@ class SnapshotApplierTest {
         final Map<String, Setting> rules = new LinkedHashMap<>();
         final Map<String, Outcome> outcomes = new LinkedHashMap<>();
         final List<String> removedBy = new ArrayList<>();
+        final Map<String, String> handlers = new LinkedHashMap<>();
+        final List<String> ended = new ArrayList<>();
 
         @Override
         public Identity identity() {
@@ -56,6 +59,8 @@ class SnapshotApplierTest {
             if (outcome.ok()) {
                 if (setting.kind() == Setting.Kind.LEVEL) {
                     levels.put(setting.logger(), setting.level());
+                } else if (setting.kind() == Setting.Kind.HANDLER) {
+                    handlers.put(setting.handler(), setting.level());
                 } else {
                     rules.put(setting.id(), setting);
                 }
@@ -69,10 +74,17 @@ class SnapshotApplierTest {
             removedBy.add(request + "/" + operator);
             if (setting.kind() == Setting.Kind.LEVEL) {
                 levels.remove(setting.logger());
+            } else if (setting.kind() == Setting.Kind.HANDLER) {
+                handlers.remove(setting.handler());
             } else {
                 rules.remove(setting.id());
             }
             return Outcome.applied();
+        }
+
+        @Override
+        public void ended(Setting setting, long revision) {
+            ended.add(setting.id() + "@" + revision);
         }
 
         @Override
@@ -94,6 +106,105 @@ class SnapshotApplierTest {
         return new Setting(id, Setting.Kind.DROP, "com.acme", null,
                 new Setting.Match(text, false, null, null, false, null), null, 0, false, Setting.Tier.STICKY, null,
                 null, "alice", 1L);
+    }
+
+    static Setting handler(String id, String name, String level, Long timeLeft) {
+        return Setting.handler(id, name, level, timeLeft == null ? Setting.Tier.STICKY : Setting.Tier.FOR, timeLeft,
+                null, "alice", 1L, null);
+    }
+
+    // --- doc/specs/hub-more-commands.md -------------------------------------------------------------------------
+
+    @Test
+    void handlersAreAppliedBeforeLoggers() {
+        applier.newSession("s1");
+        apply("s1", 1, level("l-1", "com.acme", "DEBUG", null), handler("h-1", "CONSOLE", "WARN", null));
+        assertEquals(List.of("apply h-1", "apply l-1"), engine.calls, "M5: as on a node that saw both, in any order");
+    }
+
+    @Test
+    void aHandlersNewSettingReplacesTheOldWithoutResettingIt() {
+        applier.newSession("s1");
+        apply("s1", 1, handler("h-1", "CONSOLE", "WARN", null));
+        apply("s1", 2, handler("h-2", "CONSOLE", "ERROR", null));
+        assertEquals(List.of("apply h-1", "apply h-2"), engine.calls, "removing h-1 would reset the new level");
+        assertEquals("ERROR", engine.handlers.get("CONSOLE"));
+    }
+
+    @Test
+    void aMissingHandlerWaitsInTheFirstMinuteThenIsReportedMissing() {
+        engine.outcomes.put("h-1", NodeEngine.Outcome.failed(Messages.SettingResult.NO_SUCH_HANDLER, "no FILE"));
+        applier.newSession("s1");
+        apply("s1", 1, handler("h-1", "FILE", "DEBUG", null));
+        SettingResult waiting = applier.status().results().get(0);
+        assertEquals(Result.WAITING, waiting.result(), "M4");
+        assertEquals(SnapshotApplier.HANDLER_NOT_YET, waiting.code());
+        assertTrue(applier.wantsSoon());
+
+        nanos.addAndGet(SnapshotApplier.HANDLER_GRACE_NANOS);
+        assertFalse(applier.wantsSoon(), "after a minute, only the 30 s retry");
+        applier.retry();
+        SettingResult missing = applier.status().results().get(0);
+        assertEquals(Result.FAILED, missing.result());
+        assertEquals(Messages.SettingResult.NO_SUCH_HANDLER, missing.code());
+
+        engine.outcomes.remove("h-1"); // the handler appeared
+        applier.retry();
+        assertEquals(Result.APPLIED, applier.status().results().get(0).result(), "still tried, in case it appears");
+    }
+
+    @Test
+    void aHandlerThatAppearsInTheFirstMinuteIsAppliedAtTheNextQuickRetry() {
+        engine.outcomes.put("h-1", NodeEngine.Outcome.failed(Messages.SettingResult.NO_SUCH_HANDLER, "no FILE"));
+        applier.newSession("s1");
+        apply("s1", 1, handler("h-1", "FILE", "DEBUG", null));
+        engine.outcomes.remove("h-1");
+        nanos.addAndGet(2_000_000_000L);
+        applier.retrySoon();
+        assertEquals(Result.APPLIED, applier.status().results().get(0).result());
+        assertFalse(applier.wantsSoon(), "nothing waits now");
+    }
+
+    @Test
+    void aNodeThatHasRunAMinuteReportsAMissingHandlerAtOnce() {
+        applier.newSession("s1");
+        apply("s1", 1);
+        nanos.addAndGet(SnapshotApplier.HANDLER_GRACE_NANOS);
+        engine.outcomes.put("h-1", NodeEngine.Outcome.failed(Messages.SettingResult.NO_SUCH_HANDLER, "no FILE"));
+        apply("s1", 2, handler("h-1", "FILE", "DEBUG", null));
+        assertEquals(Messages.SettingResult.NO_SUCH_HANDLER, applier.status().results().get(0).code());
+    }
+
+    @Test
+    void anEndedHandlerSettingIsToldOnce() {
+        applier.newSession("s1");
+        apply("s1", 1, handler("h-1", "CONSOLE", "WARN", 60_000L), level("l-1", "com.acme", "DEBUG", 60_000L));
+        applier.retrySoon();
+        assertEquals(List.of(), engine.ended);
+        nanos.addAndGet(60_000_000_000L);
+        applier.retrySoon();
+        applier.retry();
+        assertEquals(List.of("h-1@10"), engine.ended, "M5: the engine lets the handlers follow again; levels aren't told");
+    }
+
+    @Test
+    void aSettingOfAKindThisNodeDoesntKnowIsUnsupportedAndTheRestApply() {
+        applier.newSession("s1");
+        Snapshot snapshot = Snapshot.read(org.logaperture.hub.protocol.Json.parseObject("{\"sequence\":1,"
+                + "\"revision\":7,\"settings\":[{\"id\":\"s-1\",\"kind\":\"storms\",\"tier\":\"sticky\"},"
+                + "{\"id\":\"l-1\",\"kind\":\"level\",\"logger\":\"com.acme\",\"level\":\"DEBUG\","
+                + "\"tier\":\"sticky\",\"operator\":\"alice\",\"setAtMillis\":1},"
+                + "{\"id\":\"l-2\",\"kind\":\"level\",\"logger\":\"com.b\",\"level\":\"DEBUG\","
+                + "\"tier\":\"sticky\",\"operator\":\"alice\",\"setAtMillis\":1,\"needs\":[\"spread\"]}]}"));
+        assertTrue(applier.apply("s1", snapshot));
+        assertEquals(List.of("apply l-1"), engine.calls, "M13");
+        Map<String, SettingResult> byId = new LinkedHashMap<>();
+        applier.status().results().forEach(result -> byId.put(result.id(), result));
+        assertEquals(Result.APPLIED, byId.get("l-1").result());
+        assertEquals(Result.UNSUPPORTED, byId.get("s-1").result());
+        assertEquals(Messages.SettingResult.UNKNOWN_SETTING, byId.get("s-1").code());
+        assertEquals("This node's version doesn't know 'storms' settings.", byId.get("s-1").message());
+        assertEquals("This node's version doesn't know 'spread' in a setting.", byId.get("l-2").message());
     }
 
     private boolean apply(String session, long sequence, Setting... settings) {

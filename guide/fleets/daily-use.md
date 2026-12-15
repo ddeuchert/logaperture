@@ -22,11 +22,12 @@ orders  0         0         2      available
 ## Change a fleet
 
 The changes are the ones you make on one JVM: `set logger`, `reset logger`, `reset loggers`,
-`add rule drop|trim`, `alter rule`, `reset rule` and `reset rules`. A tier is `for <duration>` or
-`sticky`; without one it is `for 4h`. `session` doesn't exist for a fleet. As on one JVM, `set logger`
-lets the records through the default handlers too, such as a console that would drop them, until the
-setting ends ([Raise a level](../how-to/raise-a-level.md)); `--keep-handlers` isn't available for a fleet.
-Where an instance's handlers can't follow, its row is still `applied`, and its detail says why.
+`set handler`, `reset handler`, `reset handlers`, `add rule drop|trim`, `alter rule`, `reset rule` and
+`reset rules`. A tier is `for <duration>` or `sticky`; without one it is `for 4h`. `session` doesn't exist
+for a fleet. As on one JVM, `set logger` lets the records through the default handlers too, such as a
+console that would drop them, until the setting ends ([Raise a level](../how-to/raise-a-level.md));
+`--keep-handlers` changes only the logger. Where an instance's handlers can't follow, its row is still
+`applied`, and its detail says why.
 
 On a terminal, leave parts out of any of them and `logctl` asks for them, as on one JVM. The loggers to pick
 from are those of every connected instance:
@@ -127,6 +128,67 @@ These are the commands:
   logctl --fleet orders reset logger com.acme.orders.OrderService
 Apply to fleet orders? [Y/n]
 ```
+
+### Quiet or open a handler
+
+`set handler` sets a handler's own level on every instance, as on one JVM: name it as `list handlers` names
+it. Quieting it warns about the levels the fleet sets that it will now drop:
+
+```
+$ logctl --fleet shop set handler console INFO for 2h
+Fleet shop, revision 11 (saved).
+  handler console → INFO (for 2h)
+WARN: handler console is now INFO and will drop DEBUG records from com.acme.shop.
+      To keep seeing them: logctl --fleet shop set handler console DEBUG
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied
+3 of 3 connected nodes applied it.
+```
+
+A name no connected instance has is a mistake, and nothing is saved (exit 2):
+
+```
+$ logctl --fleet shop set handler CONSOLE INFO for 2h
+No node of fleet shop has a handler named 'CONSOLE'. Its handlers: console, file (2 of 3 nodes). Nothing was changed.
+```
+
+A handler only some instances have is set on those, and the others say so; the command exits 8:
+
+```
+$ logctl --fleet shop set handler file DEBUG for 30m
+Fleet shop, revision 12 (saved).
+  handler file → DEBUG (for 30m)
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  partly   handler file: failed (no-such-handler), this node has no handler file; it has console.
+2 of 3 connected nodes applied it.
+The change is saved: the nodes that didn't apply it say why above.
+```
+
+Later changes don't fail on that instance again: its row is `applied`, with the missing handler as a
+note. An instance that has just started waits up to a minute for a handler that its application sets up
+late, and applies it then; until it does, its row says `handler-not-yet`.
+
+`reset handler <name>` removes the fleet's setting, and `reset handlers` all of them. The handler then
+follows the loggers the fleet raises again, as on one JVM:
+
+```
+$ logctl --fleet shop reset handler console
+Fleet shop, revision 13 (saved).
+  Removed level INFO on handler console (for 1h 59m).
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied  handler file: no-such-handler, this node has no handler file; it has console.
+3 of 3 connected nodes applied it.
+```
+
+The same happens when a handler setting ends. A handler that only follows a raised logger has no setting
+of its own to reset: `reset handler` says so, and to keep the handlers as they are, set the logger again
+with `--keep-handlers`.
 
 Every change is recorded on the hub, in the fleet's audit file, and on each instance
 ([Audit log](../reference/audit-log.md)). The operator is the account that ran `logctl`, or the user

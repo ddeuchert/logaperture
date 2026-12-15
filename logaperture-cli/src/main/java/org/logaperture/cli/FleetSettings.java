@@ -15,6 +15,7 @@
  */
 package org.logaperture.cli;
 
+import org.logaperture.control.jmx.HandlerInfoData;
 import org.logaperture.control.jmx.LevelControlMXBean;
 import org.logaperture.control.jmx.LoggerInfoData;
 import org.logaperture.control.jmx.RuleData;
@@ -42,9 +43,10 @@ final class FleetSettings {
     private FleetSettings() {
     }
 
-    /** An agent that lists the settings as its changes: loggers and rules; a fleet has no handlers or vendor files. */
+    /** An agent that lists the settings as its changes: loggers, handlers and rules; a fleet has no vendor files. */
     static LevelControlMXBean agent(HubControlMXBean hub, String fleet) {
         List<LoggerInfoData> loggers = new ArrayList<>();
+        List<HandlerInfoData> handlers = new ArrayList<>();
         List<RuleData> rules = new ArrayList<>();
         Instant now = Instant.now();
         for (Setting setting : read(hub, fleet)) {
@@ -53,6 +55,11 @@ final class FleetSettings {
             if (setting.kind() == Setting.Kind.LEVEL) {
                 loggers.add(new LoggerInfoData(setting.logger(), null, setting.level(), true, "hub",
                         setting.reason(), setting.tier().name(), expiresAt));
+            } else if (setting.kind() == Setting.Kind.HANDLER) {
+                boolean auto = setting.level().equals("AUTO");
+                handlers.add(new HandlerInfoData(setting.handler(), null, false, null, null, true,
+                        auto ? null : setting.level(), auto ? "AUTO" : "FIXED", setting.tier().name(), expiresAt, null,
+                        null, null));
             } else {
                 rules.add(rule(setting, expiresAt));
             }
@@ -60,7 +67,7 @@ final class FleetSettings {
         InvocationHandler lists = (proxy, method, args) -> switch (method.getName()) {
             case "listLoggers" -> loggers;
             case "listRules" -> rules;
-            case "listHandlers" -> List.of();
+            case "listHandlers" -> handlers;
             case "environmentReport" -> null;
             default -> throw new UnsupportedOperationException(method.getName() + " of a fleet's settings");
         };

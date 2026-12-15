@@ -441,11 +441,18 @@ final class HelpTopics {
                                     + "`applied`, `partly` (with what didn't apply), or `out of date`. For "
                                     + "example: `logctl --fleet orders set logger com.acme DEBUG for 30m`.",
                             "The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset "
-                                    + "loggers`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule "
+                                    + "loggers`, `set handler <name> <level>|AUTO`, `reset handler <name>`, `reset "
+                                    + "handlers`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule "
                                     + "<id>` and `reset rules`, with the options they take on one JVM. A logger is "
-                                    + "named exactly; only on a terminal can it be a pattern. A tier is `for <duration>` or `sticky`, never "
-                                    + "`session`; without one it is `for 4h`. A reset leaves `sticky` settings "
-                                    + "unless `--include-sticky` is given.",
+                                    + "named exactly; only on a terminal can it be a pattern. A tier is `for "
+                                    + "<duration>` or `sticky`, never `session`; without one it is `for 4h`. A "
+                                    + "reset leaves `sticky` settings unless `--include-sticky` is given.",
+                            "A handler is named as `list handlers` names it. A name no connected node has is "
+                                    + "exit 2, listing the names they have; one only some have is saved, and the "
+                                    + "nodes without it say so. A node that starts within a minute waits for a "
+                                    + "handler that is set up late. As on one JVM, the default handlers follow a "
+                                    + "raised logger unless `--keep-handlers` is given, and follow again when the "
+                                    + "fleet's handler setting ends.",
                             "On a terminal, every change and `list` ask for anything left out, as on one JVM, "
                                     + "and a pattern lists the loggers it matches to pick from. The lists cover "
                                     + "every connected node and say where they differ.",

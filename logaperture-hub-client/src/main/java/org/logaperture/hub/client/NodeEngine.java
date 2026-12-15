@@ -76,6 +76,11 @@ public interface NodeEngine {
             return new Outcome(Result.WAITING, "no-context", message);
         }
 
+        /** Waiting for something else, named by {@code code}: applied at a retry once it is there. */
+        public static Outcome waiting(String code, String message) {
+            return new Outcome(Result.WAITING, code, message);
+        }
+
         public static Outcome unsupported(String code, String message) {
             return new Outcome(Result.UNSUPPORTED, code, message);
         }
@@ -104,6 +109,15 @@ public interface NodeEngine {
      *                 audited then
      */
     Outcome remove(Setting setting, long revision, String request, String operator);
+
+    /**
+     * A handler setting this node applied has ended by itself, its time being up (doc/specs/hub-more-commands.md M5):
+     * the engine has already put the handler back. Called once per setting.
+     *
+     * @param revision the fleet revision the node holds now, for the audit record
+     */
+    default void ended(Setting setting, long revision) {
+    }
 
     /** The logger's effective level now, or {@code null} when it can't be read. */
     String effectiveLevel(String logger);

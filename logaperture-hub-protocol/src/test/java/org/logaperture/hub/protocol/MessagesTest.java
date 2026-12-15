@@ -155,6 +155,49 @@ class MessagesTest {
         assertThrows(JsonException.class, () -> Setting.read(emptyDrop), "a drop must match something");
     }
 
+    /** doc/specs/hub-more-commands.md: a handler setting names a handler and no logger. */
+    @Test
+    void aHandlerSettingSurvivesTheWireAndIsChecked() {
+        Setting handler = Setting.handler("h-1", "CONSOLE", "AUTO", Setting.Tier.FOR, 60_000L, "noisy", "alice", 5L,
+                "req-1");
+        assertEquals(handler, Setting.read(handler.toJson()));
+        assertFalse(handler.toJson().containsKey("logger"));
+        assertFalse(handler.sameAs(Setting.handler("h-2", "FILE", "AUTO", Setting.Tier.FOR, 60_000L, "noisy", "alice",
+                5L, "req-1")));
+        Setting kept = level("s1", "com.acme", "DEBUG", null).withKeepHandlers(true);
+        assertEquals(kept, Setting.read(kept.toJson()));
+        assertFalse(kept.sameAs(level("s1", "com.acme", "DEBUG", null)), "--keep-handlers changes what it does");
+
+        for (Object[] change : new Object[][] {{"handler", null}, {"level", "LOUD"}, {"logger", "com.acme"}}) {
+            Map<String, Object> copy = new java.util.LinkedHashMap<>(handler.toJson());
+            copy.put((String) change[0], change[1]);
+            assertThrows(JsonException.class, () -> Setting.read(copy), copy.toString());
+        }
+        Map<String, Object> keptHandler = new java.util.LinkedHashMap<>(handler.toJson());
+        keptHandler.put("keepHandlers", true);
+        assertThrows(JsonException.class, () -> Setting.read(keptHandler), "only a level keeps handlers");
+    }
+
+    /** M13: a node reports what it doesn't know rather than refusing the whole snapshot. */
+    @Test
+    void aSnapshotKeepsWhatThisVersionDoesntKnowApart() {
+        Map<String, Object> json = new Snapshot(3, 30, List.of(level("s1", "com.acme", "DEBUG", null))).toJson();
+        @SuppressWarnings("unchecked")
+        List<Object> settings = new ArrayList<>((List<Object>) json.get("settings"));
+        settings.add(Map.of("id", "s-9", "kind", "storms", "tier", "sticky"));
+        Map<String, Object> needs = new java.util.LinkedHashMap<>(level("s2", "org.x", "WARN", null).toJson());
+        needs.put("needs", List.of("spread"));
+        settings.add(needs);
+        json.put("settings", settings);
+
+        Snapshot read = Snapshot.read(json);
+
+        assertEquals(List.of("s1"), read.settings().stream().map(Setting::id).toList());
+        assertEquals(List.of(new Snapshot.Unknown("s-9", "'storms' settings"),
+                new Snapshot.Unknown("s2", "'spread' in a setting")), read.unknown());
+        assertNull(Setting.unknownTo(level("s1", "com.acme", "DEBUG", null).toJson()));
+    }
+
     @Test
     void badEnvelopesAreRefused() {
         Map<String, Object> json = new Join("KeywordService", "n-1", "r-1", "orders-0", "1.1.0", "21", "agent",

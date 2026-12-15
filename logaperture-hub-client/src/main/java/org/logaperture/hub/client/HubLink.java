@@ -96,6 +96,12 @@ public final class HubLink {
     private final HttpClient http;
     private final Thread thread;
     private final ExecutorService readThread;
+    /**
+     * Every 2 s: retries what waits for a handler's name in the node's first minute, and notices handler settings that
+     * ended (doc/specs/hub-more-commands.md M4, M5).
+     */
+    private final java.util.concurrent.ScheduledExecutorService soonThread;
+    static final Duration SOON_EVERY = Duration.ofSeconds(2);
 
     private volatile boolean stopped;
     private volatile String hubName;
@@ -133,6 +139,13 @@ public final class HubLink {
             return thread;
         };
         this.readThread = Executors.newSingleThreadExecutor(reader);
+        ThreadFactory soon = runnable -> {
+            Thread thread = new Thread(runnable, "logaperture-hub-retry");
+            thread.setDaemon(true);
+            thread.setContextClassLoader(null);
+            return thread;
+        };
+        this.soonThread = Executors.newSingleThreadScheduledExecutor(soon);
         Runnable connectForever = this::run;
         this.thread = new Thread(connectForever, "logaperture-hub-client");
         this.thread.setDaemon(true);
@@ -152,6 +165,18 @@ public final class HubLink {
         }
         HubLink link = new HubLink(settings, engine, report, environment);
         link.thread.start();
+        Runnable retrySoon = () -> {
+            if (link.stopped) {
+                return; // stop() promises the engine is left alone once it returns
+            }
+            try {
+                link.applier.retrySoon(); // also notices handler settings that ended (M5)
+            } catch (RuntimeException e) {
+                // never stop the schedule: the 30 s retry still runs
+            }
+        };
+        link.soonThread.scheduleWithFixedDelay(retrySoon, SOON_EVERY.toMillis(), SOON_EVERY.toMillis(),
+                TimeUnit.MILLISECONDS);
         return link;
     }
 
@@ -189,10 +214,13 @@ public final class HubLink {
             }
         }
         readThread.shutdownNow();
+        soonThread.shutdownNow();
         httpThreads.shutdownNow();
         closeHttpClient(deadline);
         try {
             thread.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(left(deadline))));
+            // a retry already under way when stopped was set finishes before stop() returns, as the link thread does
+            soonThread.awaitTermination(left(deadline), TimeUnit.NANOSECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

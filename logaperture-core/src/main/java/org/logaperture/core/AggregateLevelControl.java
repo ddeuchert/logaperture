@@ -1463,6 +1463,32 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
      * contexts is two real handlers). {@code logctl list handlers} shows the
      * {@code [context]} prefix only when the result spans more than one.
      */
+    /**
+     * Lets the default handlers follow the active changes to {@code loggers} again, in every context, as {@code set
+     * logger} does when it makes them: for a fleet whose handler setting ended or was removed while those loggers are
+     * still raised (doc/specs/hub-more-commands.md M5). A logger with no active change is skipped.
+     *
+     * @return the handlers that follow now, once each by name
+     */
+    public List<org.logaperture.api.FollowedHandler> followAgain(java.util.Collection<String> loggers) {
+        Map<HandlerRef, org.logaperture.api.FollowedHandler> following = new LinkedHashMap<>();
+        for (ContextControl context : sortedByKey()) {
+            List<LevelOverride> changes = new ArrayList<>();
+            for (LevelOverride override : context.service().activeOverrides()) {
+                if (loggers.contains(override.loggerName())) {
+                    changes.add(override);
+                }
+            }
+            if (!changes.isEmpty()) {
+                for (org.logaperture.api.FollowedHandler followed : context.handlerService().follow(changes, true)
+                        .following()) {
+                    following.putIfAbsent(followed.handlerRef(), followed);
+                }
+            }
+        }
+        return List.copyOf(following.values());
+    }
+
     @Override
     public List<HandlerInfo> listHandlers() {
         List<HandlerInfo> rows = new ArrayList<>();

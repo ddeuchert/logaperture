@@ -21,6 +21,12 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   in the release zip (also on Maven Central); one hub serves many fleets, keeps their settings on disk, and
   is set up, backed up, restored and repaired with `logctl hub …`. See the guide's new **Manage a fleet**
   section, with setup on a Linux host and on AKS (issue #448; `doc/specs/hub.md`).
+- **Handler levels on a fleet.** `logctl --fleet <name> set handler <name> <level>|AUTO`, `reset handler`
+  and `reset handlers` quiet or open a handler on every instance, as on one JVM, and `set logger
+  --keep-handlers` raises a logger without the handlers following. A handler name no connected instance has
+  is refused before anything is saved; an instance without it says so in its row, once. An instance that has
+  just started waits up to a minute for a handler its application sets up late (issue #474;
+  `doc/specs/hub-more-commands.md`).
 - **`logctl` asks for missing parts with `--fleet` and `--target` too.** On a terminal, `set`, `reset`,
   `add rule`, `alter rule` and `list` ask the same questions as on one JVM. The loggers and handlers to pick
   from are those of every instance, saying where they differ; the complete command is shown and confirmed once.

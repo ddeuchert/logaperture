@@ -22,8 +22,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * One fleet setting (doc/specs/hub.md "Settings on a managed node"): a logger's level, or a {@code drop} or {@code
- * trim} rule on a logger, with its tier and who set it and why.
+ * One fleet setting (doc/specs/hub.md "Settings on a managed node"): a logger's level, a {@code drop} or {@code trim}
+ * rule on a logger, or a handler's level (doc/specs/hub-more-commands.md), with its tier and who set it and why.
  *
  * <p>On the wire a {@code for} setting carries the time it has left, not when it ends, so the node and hub clocks
  * needn't agree (#6); the hub keeps when it ends ({@link #toStored}, {@link #fromStored}). The {@link #id} is random
@@ -32,8 +32,9 @@ import java.util.Set;
  *
  * @param id               random; names one level or rule, and stays with a rule through {@code alter rule}
  * @param kind             what it sets
- * @param logger           the exact logger name (patterns are not in 1.1.0)
- * @param level            {@link Kind#LEVEL}: the level; otherwise {@code null}
+ * @param logger           the exact logger name; {@code null} for {@link Kind#HANDLER}
+ * @param level            {@link Kind#LEVEL}: the level; {@link Kind#HANDLER}: the level or {@code AUTO}; otherwise
+ *                         {@code null}
  * @param match            {@link Kind#DROP} and {@link Kind#TRIM}: which records; otherwise {@code null}
  * @param sampleEveryMillis {@link Kind#DROP}: keep one full record this often, or {@code null} for none
  * @param frames           {@link Kind#TRIM}: frames kept per trace
@@ -44,10 +45,34 @@ import java.util.Set;
  * @param operator         who set it, as claimed by {@code logctl} (C17)
  * @param setAtMillis      when the hub saved it, epoch milliseconds
  * @param request          the id of the {@code logctl} request that made it, or {@code null} (C17)
+ * @param handler          {@link Kind#HANDLER}: the handler's name, as {@code logctl list handlers} shows it, or {@code
+ *                         ALL_HANDLERS} or {@code DEFAULT_HANDLERS}; otherwise {@code null}
+ * @param keepHandlers     {@link Kind#LEVEL}: the default handlers don't follow it ({@code --keep-handlers})
  */
 public record Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
         int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
-        long setAtMillis, String request) {
+        long setAtMillis, String request, String handler, boolean keepHandlers) {
+
+    /** A logger's level or a rule. */
+    public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
+            int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
+            long setAtMillis, String request) {
+        this(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier, timeLeftMillis, reason,
+                operator, setAtMillis, request, null, false);
+    }
+
+    /** A handler's level, or {@code AUTO}. */
+    public static Setting handler(String id, String handler, String level, Tier tier, Long timeLeftMillis,
+            String reason, String operator, long setAtMillis, String request) {
+        return new Setting(id, Kind.HANDLER, null, level, null, null, 0, false, tier, timeLeftMillis, reason, operator,
+                setAtMillis, request, handler, false);
+    }
+
+    /** This level setting, with {@code --keep-handlers} or without. */
+    public Setting withKeepHandlers(boolean keepHandlers) {
+        return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers);
+    }
 
     /** A setting with no request id. */
     public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
@@ -60,9 +85,16 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     /** The levels a setting may set: the engine's own. */
     public static final Set<String> LEVELS = Set.of("ALL", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF");
 
-    /** What a setting sets. */
+    /** The levels a handler setting may set: the engine's own, and {@code AUTO}. */
+    public static final Set<String> HANDLER_LEVELS = Set.of("ALL", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF",
+            "AUTO");
+
+    /**
+     * What a setting sets. A node that meets a kind it doesn't know reports that setting as unsupported and applies the
+     * rest (doc/specs/hub-more-commands.md M13): see {@link Messages.Snapshot#unknown}.
+     */
     public enum Kind {
-        LEVEL, DROP, TRIM;
+        LEVEL, DROP, TRIM, HANDLER;
 
         String wire() {
             return name().toLowerCase(Locale.ROOT);
@@ -126,7 +158,20 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     public Setting {
         text(id, "the setting id", 64);
         Objects.requireNonNull(kind, "kind");
-        Protocol.text(logger, "the logger name", Protocol.MAX_LOGGER_CHARS);
+        if (kind == Kind.HANDLER) {
+            if (logger != null) {
+                throw new JsonException("a handler setting has no logger");
+            }
+            Protocol.text(handler, "the handler name", Protocol.MAX_LOGGER_CHARS);
+        } else {
+            Protocol.text(logger, "the logger name", Protocol.MAX_LOGGER_CHARS);
+            if (handler != null) {
+                throw new JsonException("only a handler setting names a handler");
+            }
+        }
+        if (keepHandlers && kind != Kind.LEVEL) {
+            throw new JsonException("only a level setting keeps the handlers");
+        }
         Objects.requireNonNull(tier, "tier");
         switch (kind) {
             case LEVEL -> {
@@ -147,6 +192,14 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 }
                 if (frames != 0 || collapseCauses) {
                     throw new JsonException("a drop rule has no trim members");
+                }
+            }
+            case HANDLER -> {
+                if (level == null || !HANDLER_LEVELS.contains(level)) {
+                    throw new JsonException("a handler setting needs a level, one of " + HANDLER_LEVELS);
+                }
+                if (match != null || sampleEveryMillis != null || frames != 0 || collapseCauses) {
+                    throw new JsonException("a handler setting has no rule members");
                 }
             }
             case TRIM -> {
@@ -195,7 +248,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     /** This setting with {@code timeLeftMillis}, as the hub sends it after counting down. */
     public Setting withTimeLeft(Long timeLeftMillis) {
         return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
-                timeLeftMillis, reason, operator, setAtMillis, request);
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers);
     }
 
     /**
@@ -204,7 +257,8 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
      * own copy has left.
      */
     public boolean sameAs(Setting other) {
-        return other != null && kind == other.kind && logger.equals(other.logger)
+        return other != null && kind == other.kind && Objects.equals(logger, other.logger)
+                && Objects.equals(handler, other.handler) && keepHandlers == other.keepHandlers
                 && Objects.equals(level, other.level) && Objects.equals(match, other.match)
                 && Objects.equals(sampleEveryMillis, other.sampleEveryMillis) && frames == other.frames
                 && collapseCauses == other.collapseCauses && tier == other.tier
@@ -233,8 +287,12 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("id", id);
         json.put("kind", kind.wire());
-        json.put("logger", logger);
+        putIfPresent(json, "logger", logger);
+        putIfPresent(json, "handler", handler);
         putIfPresent(json, "level", level);
+        if (keepHandlers) {
+            json.put("keepHandlers", true);
+        }
         if (match != null) {
             json.put("match", match.toJson());
         }
@@ -279,13 +337,45 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
             throw new JsonException("frames is out of range");
         }
         return new Setting(Json.string(json, "id"), enumValue(Kind.class, Json.string(json, "kind"), "kind"),
-                Json.string(json, "logger"), Json.stringOr(json, "level", null),
+                Json.stringOr(json, "logger", null), Json.stringOr(json, "level", null),
                 match == null ? null : Match.read(match), Json.numberOrNull(json, "sampleEveryMillis"),
                 frames == null ? 0 : frames.intValue(), Json.boolOr(json, "collapseCauses", false),
                 enumValue(Tier.class, Json.string(json, "tier"), "tier"), timeLeftMillis,
                 Json.stringOr(json, "reason", null), Json.string(json, "operator"), Json.number(json, "setAtMillis"),
-                Json.stringOr(json, "request", null));
+                Json.stringOr(json, "request", null), Json.stringOr(json, "handler", null),
+                Json.boolOr(json, "keepHandlers", false));
     }
+
+    /**
+     * What a node that reads {@code json} can't apply, or {@code null} when it can (doc/specs/hub-more-commands.md M13):
+     * a kind it doesn't know, or a member listed in {@code needs} that it doesn't know. A later version that changes
+     * what a known kind means lists the member that changes it in {@code needs}, so that an older node doesn't apply
+     * the setting as if it meant what it used to.
+     */
+    public static String unknownTo(Map<String, Object> json) {
+        String kind = Json.stringOr(json, "kind", null);
+        if (kind != null) {
+            boolean known = false;
+            for (Kind candidate : Kind.values()) {
+                known |= candidate.wire().equals(kind);
+            }
+            if (!known) {
+                return "'" + kind + "' settings";
+            }
+        }
+        Object needs = json.get("needs");
+        if (needs instanceof java.util.List<?> list) {
+            for (Object need : list) {
+                if (!(need instanceof String name) || !KNOWN_NEEDS.contains(name)) {
+                    return "'" + need + "' in a setting";
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The members a setting's {@code needs} may list that this version knows: none yet. */
+    static final Set<String> KNOWN_NEEDS = Set.of();
 
     static <E extends Enum<E>> E enumValue(Class<E> type, String wire, String what) {
         for (E value : type.getEnumConstants()) {

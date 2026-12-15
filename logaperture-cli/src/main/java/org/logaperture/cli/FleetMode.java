@@ -61,6 +61,11 @@ final class FleetMode extends Mode implements AutoCloseable {
         this.nodes = new Instances(each, "node", notes, FleetReads.PARALLEL);
     }
 
+    /** How many nodes were connected when this was made. */
+    int connected() {
+        return connected;
+    }
+
     /** {@code Fleet shop: 3 nodes connected.}, shown before the first question; none is said when it matters. */
     void introduce(PrintStream out) {
         if (connected > 0) {
