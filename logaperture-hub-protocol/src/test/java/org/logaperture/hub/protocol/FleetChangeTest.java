@@ -59,6 +59,25 @@ class FleetChangeTest {
     }
 
     @Test
+    void severalLoggersForceAndTheDefaultHandlersSurviveTheWire() {
+        List<FleetChange> changes = List.of(
+                FleetChange.setLevels(List.of("a.One", "b.Two"), "DEBUG", Setting.Tier.FOR, 60_000L, false, true, null,
+                        "alice", REQUEST),
+                FleetChange.resetLoggers(List.of("a.One", "b.Two"), true, "alice", REQUEST),
+                FleetChange.setDefaultHandlers(List.of("FILE", "CONSOLE"), "alice", REQUEST),
+                FleetChange.resetDefaultHandlers("alice", REQUEST));
+        for (FleetChange change : changes) {
+            assertEquals(change, roundTrip(change), change.kind().toString());
+        }
+        assertEquals("a.One", FleetChange.setLevels(List.of("a.One"), "DEBUG", Setting.Tier.STICKY, null, false,
+                false, null, "alice", REQUEST).logger(), "one logger is sent as before");
+        List<String> tooMany = java.util.stream.IntStream.rangeClosed(0, FleetChange.MAX_LOGGERS)
+                .mapToObj(i -> "l" + i).toList();
+        assertThrows(JsonException.class, () -> FleetChange.setLevels(tooMany, "DEBUG", Setting.Tier.STICKY, null,
+                false, false, null, "alice", REQUEST));
+    }
+
+    @Test
     void aFleetSettingIsNeverForTheSession() {
         assertThrows(JsonException.class, () -> FleetChange.setLevel("com.acme", "DEBUG", null, null, null, "alice",
                 REQUEST), "#7: a tier is required, and 'session' has no wire form");

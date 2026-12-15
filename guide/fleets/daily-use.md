@@ -22,8 +22,8 @@ orders  0         0         2      available
 ## Change a fleet
 
 The changes are the ones you make on one JVM: `set logger`, `reset logger`, `reset loggers`,
-`set handler`, `reset handler`, `reset handlers`, `add rule drop|trim`, `alter rule`, `reset rule` and
-`reset rules`. A tier is `for <duration>` or `sticky`; without one it is `for 4h`. `session` doesn't exist
+`set handler`, `reset handler`, `reset handlers`, `set default-handler`, `reset default-handler`,
+`add rule drop|trim`, `alter rule`, `reset rule` and `reset rules`. A tier is `for <duration>` or `sticky`; without one it is `for 4h`. `session` doesn't exist
 for a fleet. As on one JVM, `set logger` lets the records through the default handlers too, such as a
 console that would drop them, until the setting ends ([Raise a level](../how-to/raise-a-level.md));
 `--keep-handlers` changes only the logger. Where an instance's handlers can't follow, its row is still
@@ -59,7 +59,52 @@ Where the instances differ, the list says so: `INFO, native on 2; DEBUG, overrid
 doesn't answer is named, and the list is made from the others; the change still goes to every instance.
 With a pattern, `logctl --fleet orders set logger '*.OrderService' DEBUG` lists what it matches to pick from;
 each logger you pick is saved as a setting, and a revision, of its own. In a script (with `--yes` or `--json`,
-or without a terminal) nothing is asked: give the command in full, with the logger's exact name.
+or without a terminal) nothing is asked: give the command in full. A pattern there needs `--yes`, as on one
+JVM, and is matched against the loggers of every connected instance; every match is saved by its exact name,
+in one revision:
+
+```
+$ logctl --fleet shop set logger '*.OrderService' TRACE for 10m --yes
+Fleet shop, revision 21 (saved).
+  com.acme.shop.OrderService → TRACE (for 10m)
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied
+3 of 3 connected nodes applied it.
+```
+
+If an instance doesn't answer, what the pattern matches isn't known, and nothing is changed (exit 8). At most
+100 loggers can match. `reset logger` takes a pattern too, matched against the fleet's own settings, so it
+needs no instance:
+
+```
+$ logctl --fleet shop reset logger 'com.acme.shop.*'
+Fleet shop, revision 25 (saved).
+  Removed level DEBUG on com.acme.shop (for 59m 52s).
+  Removed level TRACE on com.acme.shop.OrderService (for 9m 51s).
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied
+3 of 3 connected nodes applied it.
+```
+
+`--force` sets the loggers under the logger that have a level of their own too, as on one JVM. Each instance
+finds its own, also one that starts later, and says how many it set:
+
+```
+$ logctl --fleet shop set logger com.acme.shop DEBUG for 1h --force
+Fleet shop, revision 20 (saved).
+  com.acme.shop → DEBUG (for 1h), and the loggers under it
+NODE    STATE    DETAIL
+shop-1  applied  level on com.acme.shop: also set 2 loggers under it.
+shop-2  applied  level on com.acme.shop: also set 2 loggers under it.
+shop-3  applied  level on com.acme.shop: also set 2 loggers under it.
+3 of 3 connected nodes applied it.
+```
+
+Resetting the logger, or setting it again without `--force`, puts the loggers under it back.
 
 A complete change shows one row per instance:
 
@@ -189,6 +234,28 @@ shop-3  applied  handler file: no-such-handler, this node has no handler file; i
 The same happens when a handler setting ends. A handler that only follows a raised logger has no setting
 of its own to reset: `reset handler` says so, and to keep the handlers as they are, set the logger again
 with `--keep-handlers`.
+
+### Choose the default handlers
+
+`set default-handler <name>...` chooses which handlers follow a raised logger on every instance, as on one
+JVM, and `reset default-handler` goes back to the automatic choice. It is kept until it is reset. The names are
+checked as for `set handler`. An instance that has some of the names uses those, and its row names the
+others; one that has none of them says so, as for a handler it hasn't got:
+
+```
+$ logctl --fleet shop set default-handler file
+Fleet shop, revision 23 (saved).
+  default handlers → file
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  partly   default handlers: waiting (handler-not-yet), none of the handlers file is there yet; waiting for their names.
+2 of 3 connected nodes applied it.
+The change is saved: the nodes that didn't apply it say why above.
+```
+
+The handlers that follow the loggers the fleet raises change with it: those that left stop following, and the
+new ones follow.
 
 Every change is recorded on the hub, in the fleet's audit file, and on each instance
 ([Audit log](../reference/audit-log.md)). The operator is the account that ran `logctl`, or the user

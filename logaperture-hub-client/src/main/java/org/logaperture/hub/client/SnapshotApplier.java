@@ -135,14 +135,17 @@ final class SnapshotApplier {
         }
         // Handlers before loggers (M5): a logger raised in the same snapshot then finds the fleet's handler setting in
         // place, as on a node that saw the two changes one after the other, so every node ends up the same.
+        // The default handlers go first of all: they decide which handlers follow a raised logger (M10).
         List<Setting> handlersFirst = new ArrayList<>();
-        for (Setting wanted : toApply) {
-            if (wanted.kind() == Setting.Kind.HANDLER) {
-                handlersFirst.add(wanted);
+        for (Setting.Kind first : List.of(Setting.Kind.DEFAULT_HANDLERS, Setting.Kind.HANDLER)) {
+            for (Setting wanted : toApply) {
+                if (wanted.kind() == first) {
+                    handlersFirst.add(wanted);
+                }
             }
         }
         for (Setting wanted : toApply) {
-            if (wanted.kind() != Setting.Kind.HANDLER) {
+            if (wanted.kind() != Setting.Kind.DEFAULT_HANDLERS && wanted.kind() != Setting.Kind.HANDLER) {
                 handlersFirst.add(wanted);
             }
         }
@@ -157,9 +160,21 @@ final class SnapshotApplier {
                 engine.remove(old.applied, snapshot.revision(), wanted.request(), wanted.operator());
                 removedFirst.add(old);
             }
+            // A forced level replaced by one without --force: the loggers it forced go back first, as the new level
+            // won't (M6). Replacing in place would leave them forced, unlike a node that joined now.
+            if (wanted.kind() == Setting.Kind.LEVEL && !wanted.force()) {
+                for (Held earlier : held.values()) {
+                    if (!kept.contains(earlier) && earlier.outcome.ok() && earlier.applied.kind() == Setting.Kind.LEVEL
+                            && earlier.applied.force() && earlier.applied.logger().equals(wanted.logger())) {
+                        engine.remove(earlier.applied, snapshot.revision(), wanted.request(), wanted.operator());
+                        removedFirst.add(earlier);
+                    }
+                }
+            }
         }
         Set<String> replacedLoggers = new HashSet<>();
         Set<String> replacedHandlers = new HashSet<>();
+        boolean replacedDefaultHandlers = false;
         for (Setting wanted : toApply) {
             Held added = new Held(wanted, end(now, wanted), applyOne(wanted, now, snapshot.revision()));
             next.put(wanted.id(), added);
@@ -167,6 +182,8 @@ final class SnapshotApplier {
                 replacedLoggers.add(wanted.logger());
             } else if (wanted.kind() == Setting.Kind.HANDLER && added.outcome.ok()) {
                 replacedHandlers.add(wanted.handler());
+            } else if (wanted.kind() == Setting.Kind.DEFAULT_HANDLERS && added.outcome.ok()) {
+                replacedDefaultHandlers = true;
             }
         }
         for (Held gone : held.values()) {
@@ -178,6 +195,9 @@ final class SnapshotApplier {
             }
             if (gone.applied.kind() == Setting.Kind.HANDLER && replacedHandlers.contains(gone.applied.handler())) {
                 continue; // likewise for a handler: removing the old one would reset the new one
+            }
+            if (gone.applied.kind() == Setting.Kind.DEFAULT_HANDLERS && replacedDefaultHandlers) {
+                continue; // and for the default handlers
             }
             boolean removedByThisRevision = snapshot.revision() == revision + 1 && gone.endNanos - now > 0;
             engine.remove(gone.applied, snapshot.revision(), removedByThisRevision ? snapshot.request() : null,
@@ -281,8 +301,10 @@ final class SnapshotApplier {
         if (Messages.SettingResult.NO_SUCH_HANDLER.equals(outcome.code()) && firstSnapshotNanos != 0
                 && now - firstSnapshotNanos < HANDLER_GRACE_NANOS) {
             // M4: in the node's first minute, its handlers may not have their names yet
-            return NodeEngine.Outcome.waiting(HANDLER_NOT_YET, "handler " + setting.handler()
-                    + " isn't there yet; waiting for its name.");
+            return NodeEngine.Outcome.waiting(HANDLER_NOT_YET, setting.handler() != null
+                    ? "handler " + setting.handler() + " isn't there yet; waiting for its name."
+                    : "none of the handlers " + String.join(", ", setting.handlers())
+                            + " is there yet; waiting for their names.");
         }
         return outcome;
     }

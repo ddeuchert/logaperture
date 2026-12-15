@@ -59,8 +59,10 @@ final class FleetChanges {
         try {
             return switch (change.kind()) {
                 case SET_LEVEL -> setLevel(current, change, nowMillis, newId);
-                case RESET_LOGGER -> remove(fleet, current, change, setting -> change.logger().equals(setting.logger()),
-                        change.logger() + " has no fleet settings in " + fleet + ".");
+                case RESET_LOGGER -> remove(fleet, current, change,
+                        setting -> setting.logger() != null && change.loggerNames().contains(setting.logger()),
+                        String.join(", ", change.loggerNames()) + (change.loggerNames().size() == 1 ? " has" : " have")
+                                + " no fleet settings in " + fleet + ".");
                 case RESET_LOGGERS -> remove(fleet, current, change, setting -> setting.kind() == Setting.Kind.LEVEL,
                         "Fleet " + fleet + " sets no logger levels.");
                 case ADD_RULE -> addRule(current, change, nowMillis, newId);
@@ -77,30 +79,47 @@ final class FleetChanges {
                         + change.handler() + ".");
                 case RESET_HANDLERS -> remove(fleet, current, change,
                         setting -> setting.kind() == Setting.Kind.HANDLER, "Fleet " + fleet + " sets no handlers.");
+                case SET_DEFAULT_HANDLERS -> setDefaultHandlers(current, change, nowMillis, newId);
+                // As on one JVM, the default handlers are reset without --include-sticky, though they are kept
+                case RESET_DEFAULT_HANDLERS -> remove(fleet, current, change.withIncludeSticky(),
+                        setting -> setting.kind() == Setting.Kind.DEFAULT_HANDLERS,
+                        "Fleet " + fleet + " doesn't set the default handlers.");
             };
         } catch (JsonException e) {
             throw notApplicable(e.getMessage() + ".");
         }
     }
 
+    /** {@code set logger}, on one logger or on each of a pattern's matches, all in one revision (M7). */
     private static Result setLevel(List<Setting> current, FleetChange change, long nowMillis, Supplier<String> newId) {
+        List<Setting> next = current;
+        List<String> changes = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        for (String logger : change.loggerNames()) {
+            next = setOneLevel(next, logger, change, nowMillis, newId, changes, notes);
+        }
+        return new Result(next, !changes.isEmpty(), changes, notes, null);
+    }
+
+    private static List<Setting> setOneLevel(List<Setting> current, String logger, FleetChange change,
+            long nowMillis, Supplier<String> newId, List<String> changes, List<String> notes) {
         for (Setting setting : current) {
             // Set again as it is: nothing to save. ('for' again restarts its time, which is a change.)
-            if (setting.kind() == Setting.Kind.LEVEL && setting.logger().equals(change.logger())
+            if (setting.kind() == Setting.Kind.LEVEL && setting.logger().equals(logger)
                     && setting.level().equals(change.level()) && setting.tier() == Setting.Tier.STICKY
                     && change.tier() == Setting.Tier.STICKY && Objects.equals(setting.reason(), change.reason())
-                    && setting.keepHandlers() == change.keepHandlers()) {
-                return new Result(current, false, List.of(), List.of(change.logger() + " already is "
-                        + change.level() + " (sticky)."), null);
+                    && setting.keepHandlers() == change.keepHandlers() && setting.force() == change.force()) {
+                notes.add(logger + " already is " + change.level() + " (sticky).");
+                return current;
             }
         }
-        Setting level = new Setting(newId.get(), Setting.Kind.LEVEL, change.logger(), change.level(), null, null, 0,
+        Setting level = new Setting(newId.get(), Setting.Kind.LEVEL, logger, change.level(), null, null, 0,
                 false, change.tier(), change.forMillis(), change.reason(), change.operator(), nowMillis,
-                change.request()).withKeepHandlers(change.keepHandlers());
+                change.request()).withKeepHandlers(change.keepHandlers()).withForce(change.force());
         List<Setting> next = new ArrayList<>();
         String replaced = null;
         for (Setting setting : current) {
-            if (setting.kind() == Setting.Kind.LEVEL && setting.logger().equals(change.logger())) {
+            if (setting.kind() == Setting.Kind.LEVEL && setting.logger().equals(logger)) {
                 next.add(level); // in its place, so the order of the others doesn't change
                 replaced = setting.level() + " " + tier(setting);
             } else {
@@ -110,9 +129,39 @@ final class FleetChanges {
         if (replaced == null) {
             next.add(level);
         }
-        String line = change.logger() + " → " + change.level() + " (" + tier(level) + ")"
-                + (replaced == null ? "" : ", was " + replaced) + (change.keepHandlers() ? ", handlers kept" : "");
-        return new Result(next, true, List.of(line), List.of(), null);
+        changes.add(logger + " → " + change.level() + " (" + tier(level) + ")"
+                + (replaced == null ? "" : ", was " + replaced) + (change.keepHandlers() ? ", handlers kept" : "")
+                + (change.force() ? ", and the loggers under it" : ""));
+        return next;
+    }
+
+    /**
+     * {@code set default-handler}: one setting, kept until reset, as on one JVM (M10). Setting the same list again
+     * saves nothing.
+     */
+    private static Result setDefaultHandlers(List<Setting> current, FleetChange change, long nowMillis,
+            Supplier<String> newId) {
+        Setting chosen = Setting.defaultHandlers(newId.get(), change.handlers(), change.operator(), nowMillis,
+                change.request());
+        List<Setting> next = new ArrayList<>();
+        String replaced = null;
+        for (Setting setting : current) {
+            if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
+                if (setting.handlers().equals(change.handlers())) {
+                    return new Result(current, false, List.of(), List.of("The default handlers already are "
+                            + String.join(", ", change.handlers()) + "."), null);
+                }
+                next.add(chosen);
+                replaced = String.join(", ", setting.handlers());
+            } else {
+                next.add(setting);
+            }
+        }
+        if (replaced == null) {
+            next.add(chosen);
+        }
+        return new Result(next, true, List.of("default handlers → " + String.join(", ", change.handlers())
+                + (replaced == null ? "" : ", was " + replaced)), List.of(), null);
     }
 
     /**
@@ -256,7 +305,10 @@ final class FleetChanges {
     static String describe(Setting setting) {
         if (setting.kind() == Setting.Kind.LEVEL) {
             return "level " + setting.level() + " on " + setting.logger() + " (" + tier(setting)
-                    + (setting.keepHandlers() ? ", handlers kept" : "") + ")";
+                    + (setting.keepHandlers() ? ", handlers kept" : "") + (setting.force() ? ", forced" : "") + ")";
+        }
+        if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
+            return "the default handlers " + String.join(", ", setting.handlers());
         }
         if (setting.kind() == Setting.Kind.HANDLER) {
             return "level " + setting.level() + " on handler " + setting.handler() + " (" + tier(setting) + ")";

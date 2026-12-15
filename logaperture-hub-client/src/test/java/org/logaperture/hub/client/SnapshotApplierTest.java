@@ -132,6 +132,30 @@ class SnapshotApplierTest {
     }
 
     @Test
+    void theDefaultHandlersGoFirstAndAreReplacedWithoutAReset() {
+        applier.newSession("s1");
+        apply("s1", 1, level("l-1", "com.acme", "DEBUG", null), handler("h-1", "CONSOLE", "WARN", null),
+                Setting.defaultHandlers("d-1", List.of("FILE"), "alice", 1L, null));
+        assertEquals(List.of("apply d-1", "apply h-1", "apply l-1"), engine.calls, "M10: they decide who follows");
+        engine.calls.clear();
+        apply("s1", 2, level("l-1", "com.acme", "DEBUG", null), handler("h-1", "CONSOLE", "WARN", null),
+                Setting.defaultHandlers("d-2", List.of("FILE", "CONSOLE"), "alice", 1L, null));
+        assertEquals(List.of("apply d-2"), engine.calls, "removing d-1 would reset the new members");
+    }
+
+    @Test
+    void aForcedLevelGoesBeforeALevelWithoutForceTakesItsPlace() {
+        applier.newSession("s1");
+        apply("s1", 1, level("l-1", "com.acme", "DEBUG", null).withForce(true));
+        engine.calls.clear();
+        apply("s1", 2, level("l-2", "com.acme", "INFO", null));
+        assertEquals(List.of("remove l-1", "apply l-2"), engine.calls, "M6: the loggers it forced go back");
+        engine.calls.clear();
+        apply("s1", 3, level("l-3", "com.acme", "WARN", null).withForce(true));
+        assertEquals(List.of("apply l-3"), engine.calls, "replaced in place, as any level");
+    }
+
+    @Test
     void aMissingHandlerWaitsInTheFirstMinuteThenIsReportedMissing() {
         engine.outcomes.put("h-1", NodeEngine.Outcome.failed(Messages.SettingResult.NO_SUCH_HANDLER, "no FILE"));
         applier.newSession("s1");

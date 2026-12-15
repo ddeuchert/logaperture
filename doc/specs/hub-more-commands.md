@@ -307,6 +307,29 @@ Slice 1 (handlers):
   `unsupported` with code `unknown-setting`, and never stop the rest from applying. A setting lists in `needs`
   any member it adds that changes what an older node would do with it; none does yet.
 
+Slice 2 (`--force`, patterns, the default handlers):
+
+- **`--force` (M6)** is a member of the level setting, listed in the setting's `needs`, so a node too old to know it
+  reports the setting unsupported rather than setting the logger alone (M13). Each node reports how many loggers
+  it forced, as a note on the change that made the setting only. A forced level replaced by one without `--force`
+  is removed first, so the loggers it forced go back, as on a node that joined then.
+- **Patterns in scripts (M7)** are matched by `logctl` with the nodes' own `list loggers <pattern>`, and saved as
+  one change naming every match, so they make one revision. A pattern that matches nothing is exit 2 ("matches no
+  logger"), where one JVM with `--yes` saves nothing and exits 0: a fleet change has no "nothing happened" to
+  report from `logctl`'s side. No connected node is exit 3, as for the reads. `com.acme.*` is refused with one
+  JVM's words. A rule still names its logger exactly.
+- **On a terminal**, a pattern opens the picker, as before; the loggers picked are saved one revision each, as
+  any guided command that confirms several lines (P9).
+- **`reset logger <pattern>`** is matched against the loggers of the fleet's level settings and rules. No match
+  is the hub's "has no fleet settings", exit 0.
+- **The default handlers (M10)** are one setting of their own kind, always `sticky`, reset without
+  `--include-sticky` as on one JVM. Names are checked as in M2; `ALL_HANDLERS` and `DEFAULT_HANDLERS` aren't
+  members, as on one JVM. A node with some of the names uses those, and its row is `applied` with a note naming
+  the others (`handlers-missing`); a node with none of them fails as for a missing handler, waiting in its first
+  minute (M4). After the members change, the node lets its raised loggers be followed again, so the handlers
+  that left stop following and the new members follow (M5). In a snapshot the default handlers are applied
+  first, then handler settings, then the rest.
+
 ## Testing
 
 - Unit tests of the hub's changes, the node's diffing and each refusal above. For M5: a node that saw every change

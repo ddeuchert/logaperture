@@ -54,6 +54,7 @@ import javax.management.openmbean.OpenType;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** {@code logctl --fleet} and {@code logctl list fleets} against a fake hub (doc/specs/hub.md, #3, #7, #17, C7, C17). */
@@ -293,6 +294,39 @@ class FleetCommandTest {
     }
 
     @Test
+    void forceAndTheDefaultHandlersAreWhatOneJvmWouldTake() {
+        FleetChange forced = parsed("--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--force");
+        assertTrue(forced.force());
+        assertEquals(List.of("com.acme"), forced.loggerNames());
+        assertThrows(CliError.class, () -> parsed("--fleet", "k", "set", "handler", "CONSOLE", "WARN", "--force"));
+
+        FleetChange members = parsed("--fleet", "k", "set", "default-handler", "FILE", "CONSOLE", "FILE");
+        assertEquals(FleetChange.Kind.SET_DEFAULT_HANDLERS, members.kind());
+        assertEquals(List.of("FILE", "CONSOLE"), members.handlers(), "in the order given, each once");
+        assertNull(members.tier(), "kept until reset");
+        assertEquals(FleetChange.Kind.RESET_DEFAULT_HANDLERS,
+                parsed("--fleet", "k", "reset", "default-handler").kind());
+    }
+
+    @Test
+    void aDefaultHandlerNoNodeHasIsRefused() {
+        hub.connect("shop-1", "n1");
+        hub.agents.get("n1").handlerCatalog = new ArrayList<>(List.of(handler("CONSOLE"), handler("FILE"),
+                handler("ALL_HANDLERS")));
+
+        assertEquals(CliError.USAGE, run("", false, "--fleet", "KeywordService", "set", "default-handler", "FILE",
+                "AUDIT", "ALL_HANDLERS"));
+        assertTrue(err().contains("No node of fleet KeywordService has a handler named 'AUDIT', 'ALL_HANDLERS'. "
+                + "Its handlers: CONSOLE, FILE."), err());
+        assertEquals(List.of(), hub.changes);
+
+        hub.results.add(List.of());
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "set", "default-handler", "FILE",
+                "CONSOLE"));
+        assertEquals(List.of("FILE", "CONSOLE"), sent().handlers());
+    }
+
+    @Test
     void aHandlerNoNodeHasIsRefusedListingTheirs() {
         hub.connect("shop-1", "n1");
         hub.connect("shop-2", "n2");
@@ -433,8 +467,8 @@ class FleetCommandTest {
     void whatAFleetCantTakeIsExit2BeforeAnythingIsSent() {
         String[][] refused = {
             {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "session"},
-            {"--fleet", "k", "set", "logger", "*.Worker", "DEBUG"},
-            {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--force"},
+            {"--fleet", "k", "reset", "logger", "com.acme", "--force"},
+            {"--fleet", "k", "add", "rule", "drop", "*.Worker", "--message-contains", "x"},
             {"--fleet", "k", "set", "handler", "CONSOLE", "DEBUG", "session"},
             {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--keep-handlers", "--to-native"},
             {"--fleet", "k", "reset", "loggers", "--keep-handlers"},

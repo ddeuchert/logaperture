@@ -221,6 +221,10 @@ public final class Messages {
         public static final String NO_SUCH_HANDLER = "no-such-handler";
         /** In the node's first minute: the handler may yet be set up, and is waited for (M4). */
         public static final String HANDLER_NOT_YET = "handler-not-yet";
+        /** Applied with a note: how many loggers under it a forced level set too (M6). */
+        public static final String FORCED = "forced";
+        /** Applied with a note: some of the default handlers' names aren't on this node (M10). */
+        public static final String HANDLERS_MISSING = "handlers-missing";
         /** The setting is of a kind, or needs a member, that the node's version doesn't know (M13). */
         public static final String UNKNOWN_SETTING = "unknown-setting";
         /** The node's logging framework has no handler levels: Logback, say. */

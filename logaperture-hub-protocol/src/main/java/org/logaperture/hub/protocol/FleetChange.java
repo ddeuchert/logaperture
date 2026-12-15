@@ -16,6 +16,7 @@
 package org.logaperture.hub.protocol;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -47,12 +48,19 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
         boolean ignoreCase, boolean clearMessage, String throwable, boolean clearThrowable, String throwableMessage,
         boolean clearThrowableMessage, Boolean anyCause, String below, Boolean sampleFull, Long sampleEveryMillis,
         Integer frames, Boolean collapseCauses, Setting.Tier tier, Long forMillis, boolean includeSticky,
-        String reason, String operator, String request, String handler, boolean keepHandlers) {
+        String reason, String operator, String request, String handler, boolean keepHandlers, boolean force,
+        List<String> loggers, List<String> handlers) {
+
+    /**
+     * The most loggers one change sets or resets: a pattern that matches more is refused (doc/specs/
+     * hub-more-commands.md M7).
+     */
+    public static final int MAX_LOGGERS = 100;
 
     /** What a change does. */
     public enum Kind {
         SET_LEVEL, RESET_LOGGER, RESET_LOGGERS, ADD_RULE, ALTER_RULE, RESET_RULE, RESET_RULES, SET_HANDLER,
-        RESET_HANDLER, RESET_HANDLERS;
+        RESET_HANDLER, RESET_HANDLERS, SET_DEFAULT_HANDLERS, RESET_DEFAULT_HANDLERS;
 
         String wire() {
             return name().toLowerCase(Locale.ROOT).replace('_', '-');
@@ -70,17 +78,35 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
                 collapseCauses, tier, forMillis, includeSticky, reason, operator, request, null, false);
     }
 
+    /** As before {@code --force}, patterns and the default handlers (doc/specs/hub-more-commands.md slice 2). */
+    public FleetChange(Kind kind, String logger, String level, String ruleId, Setting.Kind rule, String message,
+            boolean ignoreCase, boolean clearMessage, String throwable, boolean clearThrowable, String throwableMessage,
+            boolean clearThrowableMessage, Boolean anyCause, String below, Boolean sampleFull, Long sampleEveryMillis,
+            Integer frames, Boolean collapseCauses, Setting.Tier tier, Long forMillis, boolean includeSticky,
+            String reason, String operator, String request, String handler, boolean keepHandlers) {
+        this(kind, logger, level, ruleId, rule, message, ignoreCase, clearMessage, throwable, clearThrowable,
+                throwableMessage, clearThrowableMessage, anyCause, below, sampleFull, sampleEveryMillis, frames,
+                collapseCauses, tier, forMillis, includeSticky, reason, operator, request, handler, keepHandlers, false,
+                null, null);
+    }
+
     public FleetChange {
         Objects.requireNonNull(kind, "kind");
+        if (loggers != null) {
+            loggers = List.copyOf(loggers);
+        }
+        if (handlers != null) {
+            handlers = List.copyOf(handlers);
+        }
         switch (kind) {
             case SET_LEVEL -> {
-                Protocol.text(logger, "the logger name", Protocol.MAX_LOGGER_CHARS);
+                requireLoggers(logger, loggers);
                 if (level == null || !Setting.LEVELS.contains(level)) {
                     throw new JsonException("a level change needs a level, one of " + Setting.LEVELS);
                 }
                 requireTier(tier, forMillis);
             }
-            case RESET_LOGGER -> Protocol.text(logger, "the logger name", Protocol.MAX_LOGGER_CHARS);
+            case RESET_LOGGER -> requireLoggers(logger, loggers);
             case ADD_RULE -> {
                 Protocol.text(logger, "the logger name", Protocol.MAX_LOGGER_CHARS);
                 if (rule != Setting.Kind.DROP && rule != Setting.Kind.TRIM) {
@@ -97,9 +123,29 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
                 requireTier(tier, forMillis);
             }
             case RESET_HANDLER -> Protocol.text(handler, "the handler name", Protocol.MAX_LOGGER_CHARS);
-            case RESET_LOGGERS, RESET_RULES, RESET_HANDLERS -> {
+            case SET_DEFAULT_HANDLERS -> {
+                if (handlers == null || handlers.isEmpty() || handlers.size() > Setting.MAX_HANDLERS) {
+                    throw new JsonException("'set default-handler' names 1 to " + Setting.MAX_HANDLERS + " handlers");
+                }
+                for (String name : handlers) {
+                    Protocol.text(name, "a handler name", Protocol.MAX_LOGGER_CHARS);
+                }
+                if (tier != null || forMillis != null) {
+                    throw new JsonException("the default handlers are kept until reset: they take no tier");
+                }
+            }
+            case RESET_LOGGERS, RESET_RULES, RESET_HANDLERS, RESET_DEFAULT_HANDLERS -> {
                 // nothing more to name
             }
+        }
+        if (loggers != null && kind != Kind.SET_LEVEL && kind != Kind.RESET_LOGGER) {
+            throw new JsonException("only 'set logger' and 'reset logger' name several loggers");
+        }
+        if (handlers != null && kind != Kind.SET_DEFAULT_HANDLERS) {
+            throw new JsonException("only 'set default-handler' lists handlers");
+        }
+        if (force && kind != Kind.SET_LEVEL) {
+            throw new JsonException("only 'set logger' takes --force");
         }
         if (keepHandlers && kind != Kind.SET_LEVEL) {
             throw new JsonException("only 'set logger' keeps the handlers");
@@ -130,6 +176,36 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
         }
     }
 
+    /** One logger by name, or several (a pattern's matches, M7): never both. */
+    private static void requireLoggers(String logger, List<String> loggers) {
+        if (loggers == null) {
+            Protocol.text(logger, "the logger name", Protocol.MAX_LOGGER_CHARS);
+            return;
+        }
+        if (logger != null) {
+            throw new JsonException("a change names one logger or several, not both");
+        }
+        if (loggers.isEmpty() || loggers.size() > MAX_LOGGERS) {
+            throw new JsonException("a change names 1 to " + MAX_LOGGERS + " loggers");
+        }
+        for (String name : loggers) {
+            Protocol.text(name, "a logger name", Protocol.MAX_LOGGER_CHARS);
+        }
+    }
+
+    /** This change, removing sticky settings too. */
+    public FleetChange withIncludeSticky() {
+        return new FleetChange(kind, logger, level, ruleId, rule, message, ignoreCase, clearMessage, throwable,
+                clearThrowable, throwableMessage, clearThrowableMessage, anyCause, below, sampleFull, sampleEveryMillis,
+                frames, collapseCauses, tier, forMillis, true, reason, operator, request, handler, keepHandlers, force,
+                loggers, handlers);
+    }
+
+    /** The loggers this change sets or resets: its one logger, or its several. */
+    public List<String> loggerNames() {
+        return loggers != null ? loggers : logger == null ? List.of() : List.of(logger);
+    }
+
     private static void requireTier(Setting.Tier tier, Long forMillis) {
         if (tier == null) {
             throw new JsonException("a fleet setting needs a tier: 'for' or 'sticky' (#7)");
@@ -152,6 +228,38 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
         return new FleetChange(Kind.SET_LEVEL, logger, level, null, null, null, false, false, null, false, null, false,
                 null, null, null, null, null, null, tier, forMillis, false, reason, operator, request, null,
                 keepHandlers);
+    }
+
+    /** {@code set logger} with every option: several loggers (a pattern's matches), {@code --force}. */
+    public static FleetChange setLevels(List<String> loggers, String level, Setting.Tier tier, Long forMillis,
+            boolean keepHandlers, boolean force, String reason, String operator, String request) {
+        boolean one = loggers.size() == 1;
+        return new FleetChange(Kind.SET_LEVEL, one ? loggers.get(0) : null, level, null, null, null, false, false,
+                null, false, null, false, null, null, null, null, null, null, tier, forMillis, false, reason, operator,
+                request, null, keepHandlers, force, one ? null : loggers, null);
+    }
+
+    /** {@code reset logger} on several loggers: a pattern's matches among the fleet's settings (M7). */
+    public static FleetChange resetLoggers(List<String> loggers, boolean includeSticky, String operator,
+            String request) {
+        boolean one = loggers.size() == 1;
+        return new FleetChange(Kind.RESET_LOGGER, one ? loggers.get(0) : null, null, null, null, null, false, false,
+                null, false, null, false, null, null, null, null, null, null, null, null, includeSticky, null,
+                operator, request, null, false, false, one ? null : loggers, null);
+    }
+
+    /** {@code set default-handler <name>...}. */
+    public static FleetChange setDefaultHandlers(List<String> handlers, String operator, String request) {
+        return new FleetChange(Kind.SET_DEFAULT_HANDLERS, null, null, null, null, null, false, false, null, false,
+                null, false, null, null, null, null, null, null, null, null, false, null, operator, request, null,
+                false, false, null, handlers);
+    }
+
+    /** {@code reset default-handler}. */
+    public static FleetChange resetDefaultHandlers(String operator, String request) {
+        return new FleetChange(Kind.RESET_DEFAULT_HANDLERS, null, null, null, null, null, false, false, null, false,
+                null, false, null, null, null, null, null, null, null, null, false, null, operator, request, null,
+                false, false, null, null);
     }
 
     /** {@code set handler <name> <level>|AUTO for|sticky}. */
@@ -219,6 +327,13 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
         flag(json, "includeSticky", includeSticky);
         Setting.putIfPresent(json, "handler", handler);
         flag(json, "keepHandlers", keepHandlers);
+        flag(json, "force", force);
+        if (loggers != null) {
+            json.put("loggers", new java.util.ArrayList<Object>(loggers));
+        }
+        if (handlers != null) {
+            json.put("handlers", new java.util.ArrayList<Object>(handlers));
+        }
         Setting.putIfPresent(json, "reason", reason);
         json.put("operator", operator);
         json.put("request", request);
@@ -262,7 +377,22 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
                 tier == null ? null : Setting.enumValue(Setting.Tier.class, tier, "tier"),
                 Json.numberOrNull(json, "forMillis"), Json.boolOr(json, "includeSticky", false),
                 Json.stringOr(json, "reason", null), Json.string(json, "operator"), Json.string(json, "request"),
-                Json.stringOr(json, "handler", null), Json.boolOr(json, "keepHandlers", false));
+                Json.stringOr(json, "handler", null), Json.boolOr(json, "keepHandlers", false),
+                Json.boolOr(json, "force", false), names(json, "loggers"), names(json, "handlers"));
+    }
+
+    private static List<String> names(Map<String, Object> json, String key) {
+        if (!json.containsKey(key)) {
+            return null;
+        }
+        List<String> names = new java.util.ArrayList<>();
+        for (Object name : Json.list(json, key)) {
+            if (!(name instanceof String text)) {
+                throw new JsonException("each of " + key + " must be text");
+            }
+            names.add(text);
+        }
+        return names;
     }
 
     private static Boolean optionalBool(Map<String, Object> json, String key) {

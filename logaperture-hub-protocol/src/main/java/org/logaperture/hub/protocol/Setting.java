@@ -16,6 +16,7 @@
 package org.logaperture.hub.protocol;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -51,7 +52,16 @@ import java.util.Set;
  */
 public record Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
         int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
-        long setAtMillis, String request, String handler, boolean keepHandlers) {
+        long setAtMillis, String request, String handler, boolean keepHandlers, boolean force,
+        List<String> handlers) {
+
+    /** As before {@code --force} and the default handlers (doc/specs/hub-more-commands.md slice 2). */
+    public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
+            int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
+            long setAtMillis, String request, String handler, boolean keepHandlers) {
+        this(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier, timeLeftMillis, reason,
+                operator, setAtMillis, request, handler, keepHandlers, false, null);
+    }
 
     /** A logger's level or a rule. */
     public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
@@ -68,11 +78,27 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 setAtMillis, request, handler, false);
     }
 
+    /** The handlers that follow a raised logger ({@code set default-handler}): kept until reset, as on one JVM. */
+    public static Setting defaultHandlers(String id, List<String> handlers, String operator, long setAtMillis,
+            String request) {
+        return new Setting(id, Kind.DEFAULT_HANDLERS, null, null, null, null, 0, false, Tier.STICKY, null, null,
+                operator, setAtMillis, request, null, false, false, handlers);
+    }
+
     /** This level setting, with {@code --keep-handlers} or without. */
     public Setting withKeepHandlers(boolean keepHandlers) {
         return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
-                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers);
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers);
     }
+
+    /** This level setting, with {@code --force} or without: the loggers under it with a level of their own too. */
+    public Setting withForce(boolean force) {
+        return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers);
+    }
+
+    /** The most names a default handlers setting may list. */
+    public static final int MAX_HANDLERS = 64;
 
     /** A setting with no request id. */
     public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
@@ -94,7 +120,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
      * rest (doc/specs/hub-more-commands.md M13): see {@link Messages.Snapshot#unknown}.
      */
     public enum Kind {
-        LEVEL, DROP, TRIM, HANDLER;
+        LEVEL, DROP, TRIM, HANDLER, DEFAULT_HANDLERS;
 
         String wire() {
             return name().toLowerCase(Locale.ROOT);
@@ -163,6 +189,20 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 throw new JsonException("a handler setting has no logger");
             }
             Protocol.text(handler, "the handler name", Protocol.MAX_LOGGER_CHARS);
+        } else if (kind == Kind.DEFAULT_HANDLERS) {
+            if (logger != null || handler != null || level != null) {
+                throw new JsonException("a default handlers setting has only its handlers");
+            }
+            if (handlers == null || handlers.isEmpty() || handlers.size() > MAX_HANDLERS) {
+                throw new JsonException("a default handlers setting names 1 to " + MAX_HANDLERS + " handlers");
+            }
+            for (String name : handlers) {
+                Protocol.text(name, "a handler name", Protocol.MAX_LOGGER_CHARS);
+            }
+            handlers = List.copyOf(handlers);
+            if (tier != Tier.STICKY) {
+                throw new JsonException("a default handlers setting is sticky");
+            }
         } else {
             Protocol.text(logger, "the logger name", Protocol.MAX_LOGGER_CHARS);
             if (handler != null) {
@@ -171,6 +211,12 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         }
         if (keepHandlers && kind != Kind.LEVEL) {
             throw new JsonException("only a level setting keeps the handlers");
+        }
+        if (force && kind != Kind.LEVEL) {
+            throw new JsonException("only a level setting is forced");
+        }
+        if (handlers != null && kind != Kind.DEFAULT_HANDLERS) {
+            throw new JsonException("only a default handlers setting lists handlers");
         }
         Objects.requireNonNull(tier, "tier");
         switch (kind) {
@@ -192,6 +238,11 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 }
                 if (frames != 0 || collapseCauses) {
                     throw new JsonException("a drop rule has no trim members");
+                }
+            }
+            case DEFAULT_HANDLERS -> {
+                if (match != null || sampleEveryMillis != null || frames != 0 || collapseCauses) {
+                    throw new JsonException("a default handlers setting has no rule members");
                 }
             }
             case HANDLER -> {
@@ -248,7 +299,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     /** This setting with {@code timeLeftMillis}, as the hub sends it after counting down. */
     public Setting withTimeLeft(Long timeLeftMillis) {
         return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
-                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers);
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers);
     }
 
     /**
@@ -259,6 +310,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     public boolean sameAs(Setting other) {
         return other != null && kind == other.kind && Objects.equals(logger, other.logger)
                 && Objects.equals(handler, other.handler) && keepHandlers == other.keepHandlers
+                && force == other.force && Objects.equals(handlers, other.handlers)
                 && Objects.equals(level, other.level) && Objects.equals(match, other.match)
                 && Objects.equals(sampleEveryMillis, other.sampleEveryMillis) && frames == other.frames
                 && collapseCauses == other.collapseCauses && tier == other.tier
@@ -292,6 +344,14 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         putIfPresent(json, "level", level);
         if (keepHandlers) {
             json.put("keepHandlers", true);
+        }
+        if (force) {
+            json.put("force", true);
+            // an older node would set the logger alone, as if this were a plain level (M13)
+            json.put("needs", List.of("force"));
+        }
+        if (handlers != null) {
+            json.put("handlers", new java.util.ArrayList<Object>(handlers));
         }
         if (match != null) {
             json.put("match", match.toJson());
@@ -343,7 +403,21 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 enumValue(Tier.class, Json.string(json, "tier"), "tier"), timeLeftMillis,
                 Json.stringOr(json, "reason", null), Json.string(json, "operator"), Json.number(json, "setAtMillis"),
                 Json.stringOr(json, "request", null), Json.stringOr(json, "handler", null),
-                Json.boolOr(json, "keepHandlers", false));
+                Json.boolOr(json, "keepHandlers", false), Json.boolOr(json, "force", false), handlers(json));
+    }
+
+    private static List<String> handlers(Map<String, Object> json) {
+        if (!json.containsKey("handlers")) {
+            return null;
+        }
+        List<String> names = new java.util.ArrayList<>();
+        for (Object name : Json.list(json, "handlers")) {
+            if (!(name instanceof String text)) {
+                throw new JsonException("a handler name must be text");
+            }
+            names.add(text);
+        }
+        return names;
     }
 
     /**
@@ -374,12 +448,12 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         return null;
     }
 
-    /** The members a setting's {@code needs} may list that this version knows: none yet. */
-    static final Set<String> KNOWN_NEEDS = Set.of();
+    /** The members a setting's {@code needs} may list that this version knows. */
+    static final Set<String> KNOWN_NEEDS = Set.of("force");
 
     static <E extends Enum<E>> E enumValue(Class<E> type, String wire, String what) {
         for (E value : type.getEnumConstants()) {
-            if (value.name().toLowerCase(Locale.ROOT).equals(wire)) {
+            if (value.name().toLowerCase(Locale.ROOT).equals(wire)) { // DEFAULT_HANDLERS is default_handlers
                 return value;
             }
         }

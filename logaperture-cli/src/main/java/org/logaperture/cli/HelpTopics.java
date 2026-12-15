@@ -442,11 +442,18 @@ final class HelpTopics {
                                     + "example: `logctl --fleet orders set logger com.acme DEBUG for 30m`.",
                             "The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset "
                                     + "loggers`, `set handler <name> <level>|AUTO`, `reset handler <name>`, `reset "
-                                    + "handlers`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule "
-                                    + "<id>` and `reset rules`, with the options they take on one JVM. A logger is "
-                                    + "named exactly; only on a terminal can it be a pattern. A tier is `for "
-                                    + "<duration>` or `sticky`, never `session`; without one it is `for 4h`. A "
-                                    + "reset leaves `sticky` settings unless `--include-sticky` is given.",
+                                    + "handlers`, `set default-handler <name>...`, `reset default-handler`, `add rule "
+                                    + "drop|trim <logger>`, `alter rule <id>`, `reset rule <id>` and `reset rules`, "
+                                    + "with the options they take on one JVM, `--force` and `--keep-handlers` "
+                                    + "included. A tier is `for <duration>` or `sticky`, never `session`; without one "
+                                    + "it is `for 4h`. A reset leaves `sticky` settings unless `--include-sticky` is "
+                                    + "given; the default handlers are kept until `reset default-handler`.",
+                            "A logger pattern in `set logger` is matched against the loggers of every connected "
+                                    + "node, and each match is saved by its exact name, all in one revision. On a "
+                                    + "terminal you pick from the matches; in a script it needs `--yes`, as on one "
+                                    + "JVM, and when a node doesn't answer nothing is changed (exit 8). At most 100 "
+                                    + "loggers match. A pattern in `reset logger` is matched against the fleet's own "
+                                    + "settings. A rule names its logger exactly.",
                             "A handler is named as `list handlers` names it. A name no connected node has is "
                                     + "exit 2, listing the names they have; one only some have is saved, and the "
                                     + "nodes without it say so. A node that starts within a minute waits for a "

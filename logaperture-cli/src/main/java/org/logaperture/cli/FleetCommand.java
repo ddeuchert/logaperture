@@ -57,8 +57,8 @@ final class FleetCommand {
 
     /** The changes a fleet takes in this release (#10), as the message refusing anything else lists them. */
     static final String AVAILABLE = "'set logger', 'reset logger', 'reset loggers', 'set handler', 'reset handler', "
-            + "'reset handlers', 'add rule drop', 'add rule trim', 'alter rule', 'reset rule', 'reset rules', and "
-            + "'list fleets'";
+            + "'reset handlers', 'set default-handler', 'reset default-handler', 'add rule drop', 'add rule trim', "
+            + "'alter rule', 'reset rule', 'reset rules', and 'list fleets'";
 
     /** The reads a fleet's nodes answer (#10): the first word, and for {@code list} what it lists. */
     private static final Set<String> READS = Set.of("status", "doctor", "top", "env", "list");
@@ -218,7 +218,7 @@ final class FleetCommand {
                 case "--no-throwable" -> options.clearThrowable = true;
                 case "--no-throwable-message-contains" -> options.clearThrowableMessage = true;
                 case "--keep-handlers" -> options.keepHandlers = true;
-                case "--force" -> throw usage("--force isn't available with --fleet yet.");
+                case "--force" -> options.force = true;
                 // doc/specs/hub-more-commands.md M9
                 case "--to-native" -> throw usage("--to-native isn't available with --fleet: it lasts until the JVM "
                         + "restarts, and a fleet's settings outlive restarts. To hold a logger at its configured "
@@ -606,6 +606,7 @@ final class FleetCommand {
         Boolean collapseCauses;
         boolean includeSticky;
         boolean keepHandlers;
+        boolean force;
 
         boolean anyRulePart() {
             return message != null || clearMessage || throwable != null || clearThrowable || throwableMessage != null
@@ -637,6 +638,9 @@ final class FleetCommand {
         if (o.keepHandlers && !key.equals("set logger")) {
             throw usage("--keep-handlers applies only to 'set logger'.");
         }
+        if (o.force && !key.equals("set logger")) {
+            throw usage("--force applies only to 'set logger'.");
+        }
         if (o.reason != null && !(key.equals("set logger") || key.equals("set handler") || key.equals("add rule")
                 || key.equals("alter rule"))) {
             throw usage("--reason applies only to 'set logger', 'set handler', 'add rule' or 'alter rule'.");
@@ -649,10 +653,15 @@ final class FleetCommand {
                 if (rest.size() < 2) {
                     throw usage("'set logger' needs <logger> <level> [for <duration> | sticky].\n" + Parser.PROMPT_HINT);
                 }
-                String logger = exactLogger(rest.get(0));
+                String logger = rest.get(0);
+                String level = Parser.parseLevel(rest.get(1));
+                if (Commands.isTrailingWildcard(logger)) {
+                    throw usage(trailingWildcard(logger, level));
+                }
                 Parser.TierChoice tier = fleetTier(Parser.resolveTier(rest.subList(2, rest.size())));
-                return FleetChange.setLevel(logger, Parser.parseLevel(rest.get(1)), tierOf(tier), forMillis(tier),
-                        o.keepHandlers, o.reason, operator, requestId);
+                // a pattern is matched against the nodes' loggers before saving (M7), in save()
+                return FleetChange.setLevels(List.of(logger), level, tierOf(tier), forMillis(tier), o.keepHandlers,
+                        o.force, o.reason, operator, requestId);
             }
             case "set handler" -> {
                 if (rest.size() < 2) {
@@ -676,7 +685,21 @@ final class FleetCommand {
                     throw usage("'reset logger' needs exactly one logger."
                             + (rest.isEmpty() ? "\n" + Parser.PROMPT_HINT : ""));
                 }
-                return FleetChange.resetLogger(exactLogger(rest.get(0)), o.includeSticky, operator, requestId);
+                // a pattern is matched against the fleet's own settings before saving (M7), in save()
+                return FleetChange.resetLogger(rest.get(0), o.includeSticky, operator, requestId);
+            }
+            case "set default-handler" -> {
+                if (rest.isEmpty()) {
+                    throw usage("'set default-handler' needs one or more handler names.\n" + Parser.PROMPT_HINT);
+                }
+                return FleetChange.setDefaultHandlers(List.copyOf(new java.util.LinkedHashSet<>(rest)), operator,
+                        requestId);
+            }
+            case "reset default-handler" -> {
+                if (!rest.isEmpty()) {
+                    throw usage("'reset default-handler' takes no arguments.");
+                }
+                return FleetChange.resetDefaultHandlers(operator, requestId);
             }
             case "reset loggers", "reset rules", "reset handlers" -> {
                 if (!rest.isEmpty()) {
@@ -767,13 +790,24 @@ final class FleetCommand {
         }
     }
 
-    /** Patterns aren't in 1.1.0 (#10): a fleet setting names one logger exactly. */
+    /** A rule names its logger exactly, with --fleet as in this release's M7, which takes patterns for levels only. */
     private static String exactLogger(String logger) {
-        if (logger.contains("*")) {
-            throw usage("'" + logger + "' is a pattern, and a fleet setting names one logger exactly in this "
-                    + "release (#10).");
+        if (Commands.isPattern(logger)) {
+            throw usage("'" + logger + "' is a pattern, and a fleet's rule names one logger exactly.");
         }
         return logger;
+    }
+
+    /** One JVM's refusal of {@code com.acme.*} (pattern-selection-semantics.md Decision #5), in its words. */
+    private static String trailingWildcard(String target, String level) {
+        String ancestor = target.substring(0, target.length() - 2);
+        String header = "'" + target + "': a trailing wildcard isn't accepted for a level-setting command.";
+        if (Commands.isPattern(ancestor)) {
+            return header + " '" + ancestor + "' still matches more than one logger with no common ancestor to set "
+                    + "instead: set the ones you want by their own exact names.";
+        }
+        return header + " Every descendant of '" + ancestor + "' already inherits its level: set '" + ancestor + "' "
+                + "instead, e.g. 'set logger " + ancestor + " " + level + "'.";
     }
 
     static Parser.TierChoice fleetTier(Parser.TierChoice tier) {
@@ -945,8 +979,12 @@ final class FleetCommand {
     }
 
     private static String changeJson(Request request) {
+        return changeJson(request.change());
+    }
+
+    private static String changeJson(FleetChange change) {
         try {
-            return Json.write(request.change().toJson());
+            return Json.write(change.toJson());
         } catch (JsonException e) {
             throw new CliError(CliError.USAGE, "logctl: " + e.getMessage());
         }
@@ -962,10 +1000,17 @@ final class FleetCommand {
      */
     private static HubChangeData save(HubControlMXBean hub, String fleet, Request request) {
         List<String> notes = List.of();
-        if (request.change().kind() == FleetChange.Kind.SET_HANDLER) {
-            notes = checkHandler(hub, fleet, request.change().handler(), request.change().level());
+        FleetChange change = request.change();
+        switch (change.kind()) {
+            case SET_HANDLER -> notes = checkHandlers(hub, fleet, List.of(change.handler()), change.level());
+            case SET_DEFAULT_HANDLERS -> notes = checkHandlers(hub, fleet, change.handlers(), null);
+            case SET_LEVEL -> change = matchOnNodes(hub, fleet, change, request.yes());
+            case RESET_LOGGER -> change = matchInSettings(hub, fleet, change);
+            default -> {
+                // saved as given
+            }
         }
-        HubChangeData done = hub.change(fleet, changeJson(request));
+        HubChangeData done = hub.change(fleet, changeJson(change));
         if (done.isSaved() && !notes.isEmpty()) {
             List<String> all = new ArrayList<>(done.getNotes());
             all.addAll(notes);
@@ -986,7 +1031,7 @@ final class FleetCommand {
      *         quieted (#16), for the fleet as a whole: a managed node's logger levels are the fleet's, so they are
      *         read from the hub
      */
-    static List<String> checkHandler(HubControlMXBean hub, String fleet, String handler, String level) {
+    static List<String> checkHandlers(HubControlMXBean hub, String fleet, List<String> handlers, String level) {
         List<List<HandlerInfoData>> answers;
         int connected;
         try (FleetMode mode = new FleetMode(hub, fleet, List.of(), new PrintStream(PrintStream.nullOutputStream()))) {
@@ -995,7 +1040,9 @@ final class FleetCommand {
         }
         if (answers.isEmpty()) {
             return List.of((connected == 0 ? "No node of fleet " + fleet + " is connected"
-                    : "No node of fleet " + fleet + " answered") + ", so the name " + handler + " wasn't checked.");
+                    : "No node of fleet " + fleet + " answered") + ", so " + (handlers.size() == 1 ? "the name "
+                    + handlers.get(0) + " wasn't" : "the names " + String.join(", ", handlers) + " weren't")
+                    + " checked.");
         }
         java.util.Map<String, Integer> names = new java.util.TreeMap<>();
         boolean levels = false;
@@ -1011,8 +1058,18 @@ final class FleetCommand {
             throw usage("The handlers of fleet " + fleet + " have no level of their own, so there is nothing to set. "
                     + "Nothing was changed.");
         }
-        if (names.containsKey(handler)) {
-            return squelched(hub, fleet, handler, level, answers);
+        // ALL_HANDLERS and DEFAULT_HANDLERS can be set, but aren't members of the default handlers, as on one JVM
+        boolean groups = level != null;
+        List<String> unknown = new ArrayList<>();
+        for (String handler : handlers) {
+            boolean group = handler.equals(HandlerRef.ALL_HANDLERS.value())
+                    || handler.equals(HandlerRef.DEFAULT_HANDLERS.value());
+            if (!names.containsKey(handler) || group && !groups) {
+                unknown.add(handler);
+            }
+        }
+        if (unknown.isEmpty()) {
+            return level == null ? List.of() : squelched(hub, fleet, handlers.get(0), level, answers);
         }
         List<String> listed = new ArrayList<>();
         names.forEach((name, count) -> {
@@ -1020,8 +1077,82 @@ final class FleetCommand {
                 listed.add(count == answers.size() ? name : name + " (" + count + " of " + answers.size() + " nodes)");
             }
         });
-        throw usage("No node of fleet " + fleet + " has a handler named '" + handler + "'. Its handlers: "
-                + String.join(", ", listed) + ". Nothing was changed.");
+        throw usage("No node of fleet " + fleet + " has a handler named '" + String.join("', '", unknown)
+                + "'. Its handlers: " + String.join(", ", listed) + ". Nothing was changed.");
+    }
+
+    /**
+     * A pattern in {@code set logger}, matched against the loggers of every connected node and saved as their exact
+     * names, in one revision (doc/specs/hub-more-commands.md M7): what a pattern means on one JVM. In a script it needs
+     * {@code --yes}, as there; a node that doesn't answer leaves the match unknown, so nothing is changed.
+     */
+    private static FleetChange matchOnNodes(HubControlMXBean hub, String fleet, FleetChange change, boolean yes) {
+        String pattern = change.logger();
+        if (pattern == null || !Commands.isPattern(pattern)) {
+            return change;
+        }
+        List<String> matches;
+        try (FleetMode mode = new FleetMode(hub, fleet, List.of(), new PrintStream(PrintStream.nullOutputStream()))) {
+            int connected = mode.connected();
+            if (connected == 0) {
+                throw new CliError(CliError.NO_JVM, "No node of fleet " + fleet + " is connected, so '" + pattern
+                        + "' matches nothing yet. Nothing was changed; name the loggers exactly to set them now.");
+            }
+            List<List<LoggerInfoData>> answers = mode.each(agent -> agent.listLoggers(pattern));
+            if (answers.size() < connected) {
+                throw new CliError(CliError.MIXED, (connected - answers.size()) + " of " + connected + " nodes of "
+                        + "fleet " + fleet + " didn't answer, so what '" + pattern + "' matches isn't known. Nothing "
+                        + "was changed; try again, or name the loggers exactly.");
+            }
+            java.util.Set<String> names = new java.util.TreeSet<>();
+            answers.forEach(rows -> rows.forEach(row -> names.add(row.getName())));
+            matches = List.copyOf(names);
+        }
+        if (matches.isEmpty()) {
+            throw usage("'" + pattern + "' matches no logger on the nodes of fleet " + fleet + ". Nothing was changed.");
+        }
+        if (matches.size() > FleetChange.MAX_LOGGERS) {
+            throw usage("'" + pattern + "' matches " + matches.size() + " loggers; one change sets at most "
+                    + FleetChange.MAX_LOGGERS + ". Nothing was changed: narrow the pattern.");
+        }
+        if (!yes) {
+            throw usage("'" + pattern + "' matches " + matches.size() + " currently-known logger"
+                    + (matches.size() == 1 ? "" : "s") + ". Pass --yes to apply " + change.level() + " to all of them "
+                    + "non-interactively (this affects only loggers that exist right now).");
+        }
+        return FleetChange.setLevels(matches, change.level(), change.tier(), change.forMillis(), change.keepHandlers(),
+                change.force(), change.reason(), change.operator(), change.request());
+    }
+
+    /**
+     * A pattern in {@code reset logger}, matched against the fleet's own settings on the hub (M7): no node is needed.
+     * No match is the hub's "has no fleet settings", as for an exact name.
+     */
+    private static FleetChange matchInSettings(HubControlMXBean hub, String fleet, FleetChange change) {
+        String pattern = change.logger();
+        if (pattern == null || !Commands.isPattern(pattern)) {
+            return change;
+        }
+        java.util.function.Predicate<String> matches;
+        try {
+            matches = org.logaperture.core.NameFilter.compile(pattern);
+        } catch (IllegalArgumentException e) {
+            throw usage(e.getMessage());
+        }
+        LevelControlMXBean settings = FleetSettings.agent(hub, fleet);
+        java.util.Set<String> names = new java.util.TreeSet<>();
+        settings.listLoggers(null).forEach(row -> names.add(row.getName()));
+        settings.listRules().forEach(rule -> names.add(rule.getLoggerName()));
+        names.removeIf(matches.negate());
+        if (names.isEmpty()) {
+            return change;
+        }
+        if (names.size() > FleetChange.MAX_LOGGERS) {
+            throw usage("'" + pattern + "' matches " + names.size() + " loggers the fleet sets; one change resets at "
+                    + "most " + FleetChange.MAX_LOGGERS + ". Nothing was changed: narrow the pattern.");
+        }
+        return FleetChange.resetLoggers(List.copyOf(names), change.includeSticky(), change.operator(),
+                change.request());
     }
 
     /**
