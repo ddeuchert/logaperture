@@ -427,7 +427,7 @@ final class FleetCommand {
                     record(request.change(), code);
                     return code;
                 }
-                HubChangeData done = hub.change(fleet, changeJson(request));
+                HubChangeData done = save(hub, fleet, request);
                 saved.add(request.change());
                 if (!done.isSaved()) {
                     out.print(changeText(done, null, false));
@@ -953,32 +953,40 @@ final class FleetCommand {
     }
 
     private static int change(HubControlMXBean hub, String fleet, Request request, PrintStream out) {
-        List<String> warnings = List.of();
+        return awaitAndShow(hub, save(hub, fleet, request), request, out);
+    }
+
+    /**
+     * Saves one change on the hub, with what {@code logctl} adds around a handler's: the name checked first (M2), and
+     * the quieting warning or the follow note among the change's notes, so that {@code --json} carries them too.
+     */
+    private static HubChangeData save(HubControlMXBean hub, String fleet, Request request) {
+        List<String> notes = List.of();
         if (request.change().kind() == FleetChange.Kind.SET_HANDLER) {
-            warnings = checkHandler(hub, fleet, request.change().handler(), request.change().level(), out);
+            notes = checkHandler(hub, fleet, request.change().handler(), request.change().level());
         }
         HubChangeData done = hub.change(fleet, changeJson(request));
-        if (done.isSaved() && !warnings.isEmpty()) {
-            List<String> notes = new ArrayList<>(done.getNotes());
-            notes.addAll(warnings);
+        if (done.isSaved() && !notes.isEmpty()) {
+            List<String> all = new ArrayList<>(done.getNotes());
+            all.addAll(notes);
             done = new HubChangeData(done.getFleet(), done.getRevision(), true, done.getRequest(), done.getChanges(),
-                    notes, done.getRuleId());
+                    all, done.getRuleId());
         }
         if (!done.isSaved() && request.change().kind() == FleetChange.Kind.RESET_HANDLER) {
             done = withFollowNote(hub, fleet, done, request.change().handler());
         }
-        return awaitAndShow(hub, done, request, out);
+        return done;
     }
 
     /**
      * Refuses a handler no connected node has (doc/specs/hub-more-commands.md M2): a typing mistake never reaches the
      * fleet. With no node to ask, or none answering, the change is saved, and that is said.
      *
-     * @return the warning one JVM gives when a handler is quieted (#16), for the fleet as a whole: a managed node's
-     *         logger levels are the fleet's, so they are read from the hub
+     * @return notes for the change: that the name wasn't checked, or the warning one JVM gives when a handler is
+     *         quieted (#16), for the fleet as a whole: a managed node's logger levels are the fleet's, so they are
+     *         read from the hub
      */
-    static List<String> checkHandler(HubControlMXBean hub, String fleet, String handler, String level,
-            PrintStream out) {
+    static List<String> checkHandler(HubControlMXBean hub, String fleet, String handler, String level) {
         List<List<HandlerInfoData>> answers;
         int connected;
         try (FleetMode mode = new FleetMode(hub, fleet, List.of(), new PrintStream(PrintStream.nullOutputStream()))) {
@@ -986,9 +994,8 @@ final class FleetCommand {
             answers = connected == 0 ? List.of() : mode.each(LevelControlMXBean::listHandlers);
         }
         if (answers.isEmpty()) {
-            out.println((connected == 0 ? "No node of fleet " + fleet + " is connected"
+            return List.of((connected == 0 ? "No node of fleet " + fleet + " is connected"
                     : "No node of fleet " + fleet + " answered") + ", so the name " + handler + " wasn't checked.");
-            return List.of();
         }
         java.util.Map<String, Integer> names = new java.util.TreeMap<>();
         boolean levels = false;

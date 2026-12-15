@@ -545,6 +545,27 @@ class GuidedEveryModeTest {
     }
 
     @Test
+    void fleet_severalHandlersAreCheckedAndWarnedAboutEach() {
+        for (FakeLevelControlMXBean agent : hub.agents.values()) {
+            agent.handlerCatalog.set(0, handler("CONSOLE", "DEBUG", null));
+            agent.handlerCatalog.add(handler("FILE", "DEBUG", null));
+        }
+        hub.settings.add(new org.logaperture.hub.protocol.Setting("l-1",
+                org.logaperture.hub.protocol.Setting.Kind.LEVEL, "com.acme.Worker", "DEBUG", null, null, 0, false,
+                org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L));
+        hub.results.add(List.of());
+
+        int exit = fleet(answers("h", "1,4", "w", "", "", ""), true, "set");
+
+        assertEquals(CliError.OK, exit, err());
+        assertEquals(2, hub.changes.size(), out());
+        assertTrue(out().contains("WARN: handler CONSOLE is now WARN and will drop DEBUG records from "
+                + "com.acme.Worker."), out());
+        assertTrue(out().contains("WARN: handler FILE is now WARN and will drop DEBUG records from "
+                + "com.acme.Worker."), out());
+    }
+
+    @Test
     void fleet_resetOffersTheFleetsHandlerSettings() {
         hub.settings.add(org.logaperture.hub.protocol.Setting.handler("h-1", "CONSOLE", "WARN",
                 org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L, null));

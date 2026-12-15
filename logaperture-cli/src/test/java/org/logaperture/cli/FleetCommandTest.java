@@ -356,6 +356,14 @@ class FleetCommandTest {
     }
 
     @Test
+    void withJsonTheUncheckedNameIsANoteInTheDocument() {
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "set", "handler", "FILE", "DEBUG",
+                "--json"));
+        assertTrue(out().startsWith("{"), "nothing but the document on stdout: " + out());
+        assertTrue(out().contains("so the name FILE wasn't checked."), out());
+    }
+
+    @Test
     void handlersWithoutLevelsAreRefused() {
         hub.connect("shop-1", "n1"); // Logback: no handler rows
 

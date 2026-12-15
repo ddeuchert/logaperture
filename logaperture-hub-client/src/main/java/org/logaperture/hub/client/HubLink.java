@@ -166,6 +166,9 @@ public final class HubLink {
         HubLink link = new HubLink(settings, engine, report, environment);
         link.thread.start();
         Runnable retrySoon = () -> {
+            if (link.stopped) {
+                return; // stop() promises the engine is left alone once it returns
+            }
             try {
                 link.applier.retrySoon(); // also notices handler settings that ended (M5)
             } catch (RuntimeException e) {
@@ -216,6 +219,8 @@ public final class HubLink {
         closeHttpClient(deadline);
         try {
             thread.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(left(deadline))));
+            // a retry already under way when stopped was set finishes before stop() returns, as the link thread does
+            soonThread.awaitTermination(left(deadline), TimeUnit.NANOSECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
