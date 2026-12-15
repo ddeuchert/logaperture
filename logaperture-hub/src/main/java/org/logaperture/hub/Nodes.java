@@ -41,6 +41,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongSupplier;
@@ -608,12 +609,23 @@ final class Nodes {
      */
     synchronized List<HubNodeResultData> results(String fleetKey, long revision,
             java.util.function.Function<String, String> describe) {
+        return results(fleetKey, revision, describe, null);
+    }
+
+    /**
+     * @param made the ids of the settings {@code revision} made or changed, or {@code null} when not known (the hub
+     *             restarted since): a setting that can never work on a node ({@link #lasting}) counts against the
+     *             change that made it, and is a note behind {@code applied} for the others
+     *             (doc/specs/hub-more-commands.md M3)
+     */
+    synchronized List<HubNodeResultData> results(String fleetKey, long revision,
+            java.util.function.Function<String, String> describe, Set<String> made) {
         long now = nanoTime.getAsLong();
         List<HubNodeResultData> connected = new ArrayList<>();
         for (Session session : sessions.values()) {
             if (session.fleetKey.equals(fleetKey)) {
                 connected.add(result(session.join.node(), session.join.instance(), session.status, revision, true,
-                        null, describe));
+                        null, describe, made));
             }
         }
         List<HubNodeResultData> gone = new ArrayList<>();
@@ -621,7 +633,7 @@ final class Nodes {
             if (node.fleetKey().equals(fleetKey) && now - node.leftAt() <= DEPARTED_KEPT_NANOS) {
                 String ago = "disconnected " + FleetChanges.duration(
                         java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(now - node.leftAt())) + " ago";
-                gone.add(result(node.node(), node.instance(), node.status(), revision, false, ago, describe));
+                gone.add(result(node.node(), node.instance(), node.status(), revision, false, ago, describe, made));
             }
         }
         java.util.Comparator<HubNodeResultData> byName = java.util.Comparator.comparing(HubNodeResultData::getNode)
@@ -632,8 +644,18 @@ final class Nodes {
         return connected;
     }
 
+    /**
+     * Whether {@code result} says the setting can never work on this node, rather than not yet: a kind or handler it
+     * hasn't got, or rules on Logback. A handler still waited for counts too: it ends applied or as a handler the node
+     * hasn't got, and in neither case is it a later change's doing.
+     */
+    static boolean lasting(Messages.SettingResult result) {
+        return result.result() == Messages.Result.UNSUPPORTED || Messages.SettingResult.NO_SUCH_HANDLER.equals(
+                result.code()) || Messages.SettingResult.HANDLER_NOT_YET.equals(result.code());
+    }
+
     private static HubNodeResultData result(String node, String instance, Status status, long revision,
-            boolean connected, String gone, java.util.function.Function<String, String> describe) {
+            boolean connected, String gone, java.util.function.Function<String, String> describe, Set<String> made) {
         long reported = status.sequence() == 0 ? -1 : status.revision();
         if (reported < revision) {
             String detail = gone != null ? gone : reported < 0 ? "hasn't reported yet" : "on revision " + reported;
@@ -646,6 +668,10 @@ final class Nodes {
                 if (result.message() != null) { // applied, with a note (#478: the handlers didn't follow)
                     problems.add(describe.apply(result.id()) + ": " + result.message());
                 }
+            } else if (made != null && !made.contains(result.id()) && lasting(result)) {
+                // an earlier change's, which said so then (M3): a note now
+                problems.add(describe.apply(result.id()) + ": " + (result.code() == null ? "not here"
+                        : result.code()) + (result.message() == null ? "" : ", " + result.message()));
             } else {
                 allApplied = false;
                 problems.add(describe.apply(result.id()) + ": " + result.result().name().toLowerCase(

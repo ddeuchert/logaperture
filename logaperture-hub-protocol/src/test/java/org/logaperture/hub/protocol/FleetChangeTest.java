@@ -48,7 +48,11 @@ class FleetChangeTest {
                         null, Setting.Tier.STICKY, null, false, null, "alice", REQUEST),
                 new FleetChange(FleetChange.Kind.ALTER_RULE, null, null, "r-1a2b3c4d", null, null, false, true,
                         "java.io.IOException", false, null, true, Boolean.FALSE, null, null, null, 7, Boolean.FALSE,
-                        null, null, false, "narrower", "alice", REQUEST));
+                        null, null, false, "narrower", "alice", REQUEST),
+                FleetChange.setLevel("com.acme", "DEBUG", Setting.Tier.STICKY, null, true, null, "alice", REQUEST),
+                FleetChange.setHandler("CONSOLE", "AUTO", Setting.Tier.FOR, 60_000L, "noisy", "alice", REQUEST),
+                FleetChange.resetHandler("CONSOLE", true, "alice", REQUEST),
+                FleetChange.resetAll(FleetChange.Kind.RESET_HANDLERS, false, "alice", REQUEST));
         for (FleetChange change : changes) {
             assertEquals(change, roundTrip(change), change.kind().toString());
         }

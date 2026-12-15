@@ -268,6 +268,114 @@ class FleetCommandTest {
     }
 
     @Test
+    void handlerChangesAreWhatOneJvmWouldTake() {
+        FleetChange set = parsed("--fleet", "k", "set", "handler", "CONSOLE", "warn", "--reason", "noisy");
+        assertEquals(FleetChange.Kind.SET_HANDLER, set.kind());
+        assertEquals("CONSOLE", set.handler());
+        assertEquals("WARN", set.level());
+        assertEquals(4 * 3_600_000L, set.forMillis(), "for 4h, as for set logger");
+        assertEquals("noisy", set.reason());
+        assertEquals("AUTO", parsed("--fleet", "k", "set", "handler", "FILE", "auto", "sticky").level());
+        assertEquals(Setting.Tier.STICKY, parsed("--fleet", "k", "set", "handler", "FILE", "auto", "sticky").tier());
+
+        FleetChange reset = parsed("--fleet", "k", "reset", "handler", "FILE", "--include-sticky");
+        assertEquals(FleetChange.Kind.RESET_HANDLER, reset.kind());
+        assertTrue(reset.includeSticky());
+        assertEquals(FleetChange.Kind.RESET_HANDLERS, parsed("--fleet", "k", "reset", "handlers").kind());
+
+        assertTrue(parsed("--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--keep-handlers").keepHandlers());
+        assertFalse(parsed("--fleet", "k", "set", "logger", "com.acme", "DEBUG").keepHandlers());
+    }
+
+    private static org.logaperture.control.jmx.HandlerInfoData handler(String ref) {
+        return new org.logaperture.control.jmx.HandlerInfoData(ref, "INFO", false, null, null, false, null, null, null,
+                null, null, null, null);
+    }
+
+    @Test
+    void aHandlerNoNodeHasIsRefusedListingTheirs() {
+        hub.connect("shop-1", "n1");
+        hub.connect("shop-2", "n2");
+        hub.agents.get("n1").handlerCatalog = new ArrayList<>(List.of(handler("CONSOLE"), handler("FILE"),
+                handler("ALL_HANDLERS")));
+        hub.agents.get("n2").handlerCatalog = new ArrayList<>(List.of(handler("CONSOLE")));
+
+        assertEquals(CliError.USAGE, run("", false, "--fleet", "KeywordService", "set", "handler", "FIEL", "DEBUG"));
+
+        assertEquals(List.of(), hub.changes);
+        assertTrue(err().contains("No node of fleet KeywordService has a handler named 'FIEL'. Its handlers: CONSOLE, "
+                + "FILE (1 of 2 nodes). Nothing was changed."), err());
+    }
+
+    @Test
+    void aHandlerSomeNodesHaveIsSaved() {
+        hub.connect("shop-1", "n1");
+        hub.connect("shop-2", "n2");
+        hub.agents.get("n1").handlerCatalog = new ArrayList<>(List.of(handler("FILE")));
+        hub.agents.get("n2").handlerCatalog = new ArrayList<>(List.of(handler("CONSOLE")));
+        hub.results.add(List.of(node("shop-1", HubNodeResultData.APPLIED, "", true),
+                node("shop-2", HubNodeResultData.PARTLY, "handler FILE: failed (no-such-handler)", true)));
+
+        int exit = run("", false, "--fleet", "KeywordService", "set", "handler", "FILE", "DEBUG", "for", "1h");
+
+        assertEquals(CliError.MIXED, exit, "M2: the instance without it says so, and the command exits 8");
+        assertEquals(FleetChange.Kind.SET_HANDLER, sent().kind());
+        assertTrue(out().contains("handler FILE: failed (no-such-handler)"), out());
+    }
+
+    @Test
+    void quietingAHandlerWarnsOnceForTheFleetAboutTheLevelsItWillDrop() {
+        // n2's CONSOLE follows the fleet's DEBUG; n1's is at INFO, which drops DEBUG already
+        hub.connect("shop-1", "n1");
+        hub.connect("shop-2", "n2");
+        hub.agents.get("n1").handlerCatalog = new ArrayList<>(List.of(handler("CONSOLE")));
+        hub.agents.get("n2").handlerCatalog = new ArrayList<>(List.of(new org.logaperture.control.jmx.HandlerInfoData(
+                "CONSOLE", "DEBUG", false, null, null, false, null, null, null, null, null, null, null)));
+        hub.settings.add(new Setting("l-1", Setting.Kind.LEVEL, "com.acme.Worker", "DEBUG", null, null, 0, false,
+                Setting.Tier.STICKY, null, null, "alice", 1L));
+        hub.settings.add(new Setting("l-2", Setting.Kind.LEVEL, "com.acme.Audit", "WARN", null, null, 0, false,
+                Setting.Tier.STICKY, null, null, "alice", 1L));
+        hub.results.add(List.of());
+
+        run("", false, "--fleet", "KeywordService", "set", "handler", "CONSOLE", "WARN");
+
+        assertTrue(out().contains("  com.acme → DEBUG (for 30m)\n"
+                + "WARN: handler CONSOLE is now WARN and will drop DEBUG records from com.acme.Worker.\n"
+                + "      To keep seeing them: logctl --fleet KeywordService set handler CONSOLE DEBUG\n"), out());
+        out.reset();
+        run("", false, "--fleet", "KeywordService", "set", "handler", "CONSOLE", "AUTO");
+        assertFalse(out().contains("WARN:"), out());
+    }
+
+    @Test
+    void aHandlerIsSavedUncheckedWhenNoNodeIsConnected() {
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "set", "handler", "FILE", "DEBUG"));
+        assertEquals(1, hub.changes.size());
+        assertTrue(out().contains("No node of fleet KeywordService is connected, so the name FILE wasn't checked."),
+                out());
+    }
+
+    @Test
+    void handlersWithoutLevelsAreRefused() {
+        hub.connect("shop-1", "n1"); // Logback: no handler rows
+
+        assertEquals(CliError.USAGE, run("", false, "--fleet", "KeywordService", "set", "handler", "CONSOLE", "WARN"));
+        assertTrue(err().contains("have no level of their own"), err());
+        assertEquals(List.of(), hub.changes);
+    }
+
+    @Test
+    void resettingAHandlerTheFleetDoesntSetSaysHowToStopItFollowing() {
+        hub.saved = false;
+        hub.settings.add(new Setting("l-1", Setting.Kind.LEVEL, "com.acme", "DEBUG", null, null, 0, false,
+                Setting.Tier.STICKY, null, null, "alice", 1L));
+
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "reset", "handler", "CONSOLE"));
+        assertTrue(out().contains("If CONSOLE follows a logger the fleet sets (com.acme), it follows until that "
+                + "setting ends. To stop it now, set the logger again with --keep-handlers."), out());
+    }
+
+    @Test
     void recognisesFleetLines() {
         assertTrue(FleetCommand.isFleet(new String[] {"--fleet", "x", "set", "logger", "a", "DEBUG"}));
         assertTrue(FleetCommand.isFleet(new String[] {"list", "fleets"}));
@@ -319,7 +427,9 @@ class FleetCommandTest {
             {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "session"},
             {"--fleet", "k", "set", "logger", "*.Worker", "DEBUG"},
             {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--force"},
-            {"--fleet", "k", "set", "handler", "CONSOLE", "DEBUG"},
+            {"--fleet", "k", "set", "handler", "CONSOLE", "DEBUG", "session"},
+            {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--keep-handlers", "--to-native"},
+            {"--fleet", "k", "reset", "loggers", "--keep-handlers"},
             {"--fleet", "k", "apply", "recipe", "x"},
             {"--fleet", "k", "storms"},
             {"--fleet", "k", "list", "recipes"},
@@ -338,8 +448,11 @@ class FleetCommandTest {
             assertEquals(CliError.USAGE, run("", false, argv), String.join(" ", argv));
         }
         assertEquals(List.of(), hub.changes);
-        run("", false, "--fleet", "k", "set", "handler", "CONSOLE", "DEBUG");
+        run("", false, "--fleet", "k", "apply", "recipe", "x");
         assertTrue(err().contains("isn't available on managed nodes"), err());
+        err.reset();
+        run("", false, "--fleet", "k", "reset", "logger", "com.acme", "--to-native");
+        assertTrue(err().contains("it lasts until the JVM restarts, and a fleet's settings outlive restarts"), err());
         err.reset();
         run("", false, "--fleet", "k", "storms");
         assertTrue(err().contains("and the reads 'status', 'list loggers'"), "the reads are named too: " + err());

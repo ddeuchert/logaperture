@@ -73,12 +73,15 @@ final class GuidedSetCommand implements EveryMode {
         Prompter prompter = new Prompter(in, out);
         SetLoggerCommand setLogger = (SetLoggerCommand) Commands.setLoggerGuided(null, reason);
         try {
-            if (mode.isFleet()) {
-                out.println("This sets a logger: handlers can't be set with --fleet.");
-                return setLogger.run(mode, out, err, in);
+            if (mode.isFleet() && DEFAULT_HANDLER.equals(noun)) {
+                out.println("The default handlers can't be set with --fleet yet.");
+                return CliError.USAGE;
             }
-            String chosen = noun != null ? noun : Questions.askChoice(prompter,
-                    "Set a logger, a handler, or the default handlers?", List.of(LOGGER, HANDLER, DEFAULT_HANDLER));
+            // doc/specs/hub-more-commands.md: a fleet has handlers; its default handlers come with M10
+            String chosen = noun != null ? noun : mode.isFleet()
+                    ? Questions.askChoice(prompter, "Set a logger or a handler?", List.of(LOGGER, HANDLER))
+                    : Questions.askChoice(prompter, "Set a logger, a handler, or the default handlers?",
+                            List.of(LOGGER, HANDLER, DEFAULT_HANDLER));
             return switch (chosen) {
                 case LOGGER -> setLogger.run(mode, out, err, in);
                 case HANDLER -> setHandler(mode, prompter, err, in);
@@ -107,7 +110,7 @@ final class GuidedSetCommand implements EveryMode {
             refs = pick(mode, prompter, catalog);
         }
         String level = Questions.askLevel(prompter, "Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF, or AUTO)", true);
-        Parser.TierChoice tier = Questions.askTier(prompter, "How long?");
+        Parser.TierChoice tier = Questions.askTier(prompter, "How long?", !mode.isFleet());
         String chosenReason = reason != null ? reason : Questions.askOptional(prompter, "Reason (optional)");
 
         List<Mode.Line> lines = new ArrayList<>();

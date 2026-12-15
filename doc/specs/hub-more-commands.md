@@ -278,6 +278,35 @@ Three pull requests, all in 1.1.0:
   `hub`.
 - **Audit.** The hub and each instance record the changes as for loggers (C17).
 
+## Settled during implementation
+
+Slice 1 (handlers):
+
+- **The name check (M2)** reads `list handlers` from every connected node, in parallel, as the guided lists do.
+  Names are compared exactly, as on one JVM: `console` and `CONSOLE` are different handlers. The refusal lists the
+  names there are, and for a name only some nodes have, how many: `console, file (2 of 3 nodes)`. Nodes whose
+  handlers have no levels (Logback) answer no rows; when none has a row, `set handler` is exit 2 saying so.
+- **The first minute (M4)** is counted from the node's first snapshot in this JVM, not from its start. A node that
+  has run longer reports `no-such-handler` at once, and retries every 30 s, at the snapshot's regular retry. In
+  the first minute the node retries every 2 s.
+- **M3 counts a waiting handler as lasting too.** `handler-not-yet` ends either applied or as `no-such-handler`,
+  and in neither case because of a later change; so a later change's row is `applied`, with it as a note.
+- **A handler setting that ends** (M5) is told to the node's engine on its 2 s tick, which resets the handler and
+  lets the fleet's raised loggers' handlers follow again then, rather than at the engine's own sweep: until that
+  sweep, the ended override would win over the follow (#135), and the handler would sit at its configured level.
+- **Within one snapshot,** handler settings are applied before levels, so a node that sees both at once ends as one
+  that saw them one by one.
+- **A handler setting replaced by another for the same name** is not removed first: removing it would reset the
+  handler the new setting has just set.
+- **The quieting warning (#16)** is worked out by `logctl` before it saves: from each node's current level of the
+  handler, and the fleet's logger levels, which on a managed node are its only logger overrides. It is one block
+  after the change's lines, in the words one JVM uses, with the `--fleet` command to undo it.
+- **`reset handler` on a handler the fleet doesn't set** saves nothing, and its note names the loggers the fleet
+  sets that the handler may be following, and `--keep-handlers` (M5).
+- **Unknown settings (M13)** are kept apart from the snapshot's settings by the protocol, reported as
+  `unsupported` with code `unknown-setting`, and never stop the rest from applying. A setting lists in `needs`
+  any member it adds that changes what an older node would do with it; none does yet.
+
 ## Testing
 
 - Unit tests of the hub's changes, the node's diffing and each refusal above. For M5: a node that saw every change

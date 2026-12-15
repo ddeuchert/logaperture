@@ -59,7 +59,7 @@ final class FleetChanges {
         try {
             return switch (change.kind()) {
                 case SET_LEVEL -> setLevel(current, change, nowMillis, newId);
-                case RESET_LOGGER -> remove(fleet, current, change, setting -> setting.logger().equals(change.logger()),
+                case RESET_LOGGER -> remove(fleet, current, change, setting -> change.logger().equals(setting.logger()),
                         change.logger() + " has no fleet settings in " + fleet + ".");
                 case RESET_LOGGERS -> remove(fleet, current, change, setting -> setting.kind() == Setting.Kind.LEVEL,
                         "Fleet " + fleet + " sets no logger levels.");
@@ -69,8 +69,14 @@ final class FleetChanges {
                     rule(fleet, current, change.ruleId());
                     yield remove(fleet, current, change, setting -> setting.id().equals(change.ruleId()), null);
                 }
-                case RESET_RULES -> remove(fleet, current, change, setting -> setting.kind() != Setting.Kind.LEVEL,
+                case RESET_RULES -> remove(fleet, current, change, FleetChanges::isRule,
                         "Fleet " + fleet + " has no rules.");
+                case SET_HANDLER -> setHandler(current, change, nowMillis, newId);
+                case RESET_HANDLER -> remove(fleet, current, change, setting -> setting.kind() == Setting.Kind.HANDLER
+                        && change.handler().equals(setting.handler()), "Fleet " + fleet + " sets nothing on handler "
+                        + change.handler() + ".");
+                case RESET_HANDLERS -> remove(fleet, current, change,
+                        setting -> setting.kind() == Setting.Kind.HANDLER, "Fleet " + fleet + " sets no handlers.");
             };
         } catch (JsonException e) {
             throw notApplicable(e.getMessage() + ".");
@@ -82,14 +88,15 @@ final class FleetChanges {
             // Set again as it is: nothing to save. ('for' again restarts its time, which is a change.)
             if (setting.kind() == Setting.Kind.LEVEL && setting.logger().equals(change.logger())
                     && setting.level().equals(change.level()) && setting.tier() == Setting.Tier.STICKY
-                    && change.tier() == Setting.Tier.STICKY && Objects.equals(setting.reason(), change.reason())) {
+                    && change.tier() == Setting.Tier.STICKY && Objects.equals(setting.reason(), change.reason())
+                    && setting.keepHandlers() == change.keepHandlers()) {
                 return new Result(current, false, List.of(), List.of(change.logger() + " already is "
                         + change.level() + " (sticky)."), null);
             }
         }
         Setting level = new Setting(newId.get(), Setting.Kind.LEVEL, change.logger(), change.level(), null, null, 0,
                 false, change.tier(), change.forMillis(), change.reason(), change.operator(), nowMillis,
-                change.request());
+                change.request()).withKeepHandlers(change.keepHandlers());
         List<Setting> next = new ArrayList<>();
         String replaced = null;
         for (Setting setting : current) {
@@ -104,8 +111,46 @@ final class FleetChanges {
             next.add(level);
         }
         String line = change.logger() + " → " + change.level() + " (" + tier(level) + ")"
+                + (replaced == null ? "" : ", was " + replaced) + (change.keepHandlers() ? ", handlers kept" : "");
+        return new Result(next, true, List.of(line), List.of(), null);
+    }
+
+    /**
+     * {@code set handler}: a fleet has at most one setting per handler name, so setting it again replaces it, in its
+     * place (doc/specs/hub-more-commands.md "Details").
+     */
+    private static Result setHandler(List<Setting> current, FleetChange change, long nowMillis,
+            Supplier<String> newId) {
+        for (Setting setting : current) {
+            if (setting.kind() == Setting.Kind.HANDLER && setting.handler().equals(change.handler())
+                    && setting.level().equals(change.level()) && setting.tier() == Setting.Tier.STICKY
+                    && change.tier() == Setting.Tier.STICKY && Objects.equals(setting.reason(), change.reason())) {
+                return new Result(current, false, List.of(), List.of("Handler " + change.handler() + " already is "
+                        + change.level() + " (sticky)."), null);
+            }
+        }
+        Setting handler = Setting.handler(newId.get(), change.handler(), change.level(), change.tier(),
+                change.forMillis(), change.reason(), change.operator(), nowMillis, change.request());
+        List<Setting> next = new ArrayList<>();
+        String replaced = null;
+        for (Setting setting : current) {
+            if (setting.kind() == Setting.Kind.HANDLER && setting.handler().equals(change.handler())) {
+                next.add(handler);
+                replaced = setting.level() + " " + tier(setting);
+            } else {
+                next.add(setting);
+            }
+        }
+        if (replaced == null) {
+            next.add(handler);
+        }
+        String line = "handler " + change.handler() + " → " + change.level() + " (" + tier(handler) + ")"
                 + (replaced == null ? "" : ", was " + replaced);
         return new Result(next, true, List.of(line), List.of(), null);
+    }
+
+    static boolean isRule(Setting setting) {
+        return setting.kind() == Setting.Kind.DROP || setting.kind() == Setting.Kind.TRIM;
     }
 
     private static Result remove(String fleet, List<Setting> current, FleetChange change,
@@ -187,7 +232,7 @@ final class FleetChanges {
     private static Setting rule(String fleet, List<Setting> current, String id) {
         List<String> ids = new ArrayList<>();
         for (Setting setting : current) {
-            if (setting.kind() != Setting.Kind.LEVEL) {
+            if (isRule(setting)) {
                 if (setting.id().equals(id)) {
                     return setting;
                 }
@@ -210,7 +255,11 @@ final class FleetChanges {
     /** One setting, as the change lines and the audit name it. */
     static String describe(Setting setting) {
         if (setting.kind() == Setting.Kind.LEVEL) {
-            return "level " + setting.level() + " on " + setting.logger() + " (" + tier(setting) + ")";
+            return "level " + setting.level() + " on " + setting.logger() + " (" + tier(setting)
+                    + (setting.keepHandlers() ? ", handlers kept" : "") + ")";
+        }
+        if (setting.kind() == Setting.Kind.HANDLER) {
+            return "level " + setting.level() + " on handler " + setting.handler() + " (" + tier(setting) + ")";
         }
         return "rule " + setting.id() + " (" + setting.kind().name().toLowerCase(java.util.Locale.ROOT) + " on "
                 + setting.logger() + ", " + tier(setting) + ")";

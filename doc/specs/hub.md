@@ -67,16 +67,17 @@ including new ones, and shows who has what.
 - **Fleets**: several on one hub, created on demand (S5, #16), each with its own state, revisions and
   audit records.
 - **Changes** (#10): levels of exactly named loggers (with the handler changes made when the default
-  handlers follow a logger), `drop` and `trim` rules, their resets, and `alter rule`. Tiers `for` and
-  `sticky` (#7).
+  handlers follow a logger, or `--keep-handlers`), handler levels
+  ([`hub-more-commands.md`](hub-more-commands.md)), `drop` and `trim` rules, their resets, and `alter rule`.
+  Tiers `for` and `sticky` (#7).
 - **Reads** (#10): `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top`, `env`, from
   one node or every node of a fleet. No message text crosses the network (S3, C13).
 - **Administration**: set up storage, maintenance, backup, restore, compare, rebuild the fleet list,
   start a fleet empty, delete a fleet (Q7.6, Q7.9, Q7.10, #16, C8).
 
-**Out of scope (1.1.0):** patterns and `--force` in changes; `reset --to-native`; direct handler
-changes; storm detection; recipes; `export vendor-defaults` (all #10: **not available on managed
-nodes** until added); changes to some of a fleet's nodes (#3); per-fleet operator permissions (#18);
+**Out of scope (1.1.0):** patterns and `--force` in changes; `reset --to-native`; the default handlers;
+storm detection; recipes; `export vendor-defaults` (all #10: **not available on managed nodes** until
+added, most of them by [`hub-more-commands.md`](hub-more-commands.md)); changes to some of a fleet's nodes (#3); per-fleet operator permissions (#18);
 a locked fleet list (#16); client certificates per node (S2.1); signed commands (S2's reserved field
 only); WebSocket (C2); a published container image (Q7.8); an App Service app or Azure Container Apps
 as the hub's host (Q7.1); emergency local access to a managed node (#13); moving a fleet between hubs
@@ -520,8 +521,8 @@ What slice 3 settled that the sections above leave open. Nothing here changes an
   each similar pair; the hub logs a warning when a node creates a fleet that looks like another.
 - **Not yet with `--fleet`:** reads (`status`, `list`, `doctor`, `top`, `env`) are exit 2 until slice 4,
   and so is `--node`, which is refused for a change in any case (#3). Commands not available on managed
-  nodes (#10), patterns, `--force`, `--keep-handlers`, `--to-native` and the `session` tier are exit 2,
-  naming what is available.
+  nodes (#10), patterns, `--force`, `--to-native` and the `session` tier are exit 2, naming what is
+  available.
 - **Audit (C17).** After each save the hub appends one JSON line to `audit/<fleet key>.log` in its
   storage (time, fleet, revision, request id, operator, reason, the change and what it did) and writes the
   same line to stdout after `audit `. If the file can't be written, the change stays saved and `logctl`

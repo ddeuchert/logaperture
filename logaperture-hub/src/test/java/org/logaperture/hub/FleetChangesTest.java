@@ -57,6 +57,62 @@ class FleetChangesTest {
                 null, false, null, null, null, null, frames, null, tier, forMillis, false, null, "bob", REQUEST);
     }
 
+    private static Setting handler(String id, String name, String level, Setting.Tier tier) {
+        return Setting.handler(id, name, level, tier, tier == Setting.Tier.FOR ? 60_000L : null, null, "alice", 1L,
+                "req-1");
+    }
+
+    @Test
+    void aHandlerSettingReplacesThatHandlersOldOneInPlace() {
+        List<Setting> current = List.of(handler("h", "CONSOLE", "INFO", Setting.Tier.STICKY),
+                level("b", "org.x", "WARN", Setting.Tier.STICKY), handler("i", "FILE", "DEBUG", Setting.Tier.FOR));
+        FleetChanges.Result result = apply(current, FleetChange.setHandler("CONSOLE", "WARN", Setting.Tier.FOR,
+                1_800_000L, "noisy", "bob", REQUEST));
+        assertEquals(List.of("n1", "b", "i"), result.next().stream().map(Setting::id).toList());
+        Setting set = result.next().get(0);
+        assertEquals(Setting.Kind.HANDLER, set.kind());
+        assertEquals("CONSOLE", set.handler());
+        assertNull(set.logger());
+        assertEquals(List.of("handler CONSOLE → WARN (for 30m), was INFO sticky"), result.changes());
+
+        FleetChanges.Result added = apply(current, FleetChange.setHandler("AUDIT", "AUTO", Setting.Tier.STICKY, null,
+                null, "bob", REQUEST));
+        assertEquals(List.of("h", "b", "i", "n2"), added.next().stream().map(Setting::id).toList());
+        assertEquals(List.of("handler AUDIT → AUTO (sticky)"), added.changes());
+
+        FleetChanges.Result same = apply(current, FleetChange.setHandler("CONSOLE", "INFO", Setting.Tier.STICKY, null,
+                null, "bob", REQUEST));
+        assertFalse(same.changed());
+    }
+
+    @Test
+    void resettingHandlersRemovesOnlyHandlerSettingsAndHonoursSticky() {
+        List<Setting> current = List.of(handler("h", "CONSOLE", "INFO", Setting.Tier.STICKY),
+                level("b", "CONSOLE", "WARN", Setting.Tier.FOR), handler("i", "FILE", "DEBUG", Setting.Tier.FOR));
+        FleetChanges.Result one = apply(current, FleetChange.resetHandler("FILE", false, "bob", REQUEST));
+        assertEquals(List.of("h", "b"), one.next().stream().map(Setting::id).toList());
+
+        FleetChanges.Result kept = apply(current, FleetChange.resetHandler("CONSOLE", false, "bob", REQUEST));
+        assertFalse(kept.changed());
+        assertTrue(kept.notes().get(0).contains("--include-sticky"), kept.notes().get(0));
+
+        FleetChanges.Result all = apply(current, FleetChange.resetAll(FleetChange.Kind.RESET_HANDLERS, true, "bob",
+                REQUEST));
+        assertEquals(List.of("b"), all.next().stream().map(Setting::id).toList(), "a logger named CONSOLE stays");
+
+        FleetChanges.Result none = apply(List.of(), FleetChange.resetHandler("FILE", false, "bob", REQUEST));
+        assertFalse(none.changed());
+        assertTrue(none.notes().get(0).startsWith("Fleet orders sets nothing on handler FILE"), none.notes().get(0));
+    }
+
+    @Test
+    void keepHandlersIsKeptWithTheLevel() {
+        FleetChanges.Result result = apply(List.of(), FleetChange.setLevel("com.acme", "DEBUG", Setting.Tier.STICKY,
+                null, true, null, "bob", REQUEST));
+        assertTrue(result.next().get(0).keepHandlers());
+        assertEquals(List.of("com.acme → DEBUG (sticky), handlers kept"), result.changes());
+    }
+
     @Test
     void aLevelReplacesTheLoggersOldOneInPlace() {
         List<Setting> current = List.of(level("a", "com.acme", "INFO", Setting.Tier.STICKY),

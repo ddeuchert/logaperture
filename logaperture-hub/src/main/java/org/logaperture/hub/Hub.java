@@ -115,6 +115,13 @@ final class Hub implements HubControlMXBean {
     private final ExecutorService storageCalls;
     private final Tokens tokens;
     private final Nodes nodes;
+    /**
+     * For each fleet's recent revisions, the ids of the settings that revision's change made or changed
+     * (doc/specs/hub-more-commands.md M3): a setting that can never work on a node counts against that change only.
+     * Kept in memory, for the last {@link #MADE_KEPT} revisions; guarded by this.
+     */
+    private final Map<String, Map<Long, Set<String>>> madeBy = new java.util.HashMap<>();
+    private static final int MADE_KEPT = 64;
 
     private volatile Mode mode = Mode.MAINTENANCE;
     private volatile int stopCode = -1;
@@ -283,7 +290,8 @@ final class Hub implements HubControlMXBean {
         for (Setting setting : current) {
             taken.add(setting.id());
         }
-        String prefix = change.kind() == FleetChange.Kind.ADD_RULE ? "r-" : "l-";
+        String prefix = change.kind() == FleetChange.Kind.ADD_RULE ? "r-" : change.kind() == FleetChange.Kind.SET_HANDLER
+                ? "h-" : "l-";
         Supplier<String> newId = () -> {
             String id;
             do {
@@ -299,6 +307,7 @@ final class Hub implements HubControlMXBean {
                     result.notes(), "");
         }
         long revision = saveFleet(loaded.name(), result.next(), change.request(), change.operator());
+        rememberMade(Names.key(loaded.name()), revision, current, result.next());
         List<String> notes = new ArrayList<>(result.notes());
         String unaudited = audit(loaded.name(), revision, change, result.changes(), now);
         if (unaudited != null) {
@@ -306,6 +315,21 @@ final class Hub implements HubControlMXBean {
         }
         return new HubChangeData(loaded.name(), revision, true, change.request(), result.changes(), notes,
                 result.ruleId());
+    }
+
+    /** Remembers which settings {@code revision} made or changed: those of {@code next} that {@code current} hasn't. */
+    private void rememberMade(String fleetKey, long revision, List<Setting> current, List<Setting> next) {
+        Set<String> made = new java.util.HashSet<>();
+        for (Setting setting : next) {
+            if (!current.contains(setting)) {
+                made.add(setting.id());
+            }
+        }
+        Map<Long, Set<String>> revisions = madeBy.computeIfAbsent(fleetKey, key -> new java.util.LinkedHashMap<>());
+        revisions.put(revision, made);
+        while (revisions.size() > MADE_KEPT) {
+            revisions.remove(revisions.keySet().iterator().next());
+        }
     }
 
     /**
@@ -372,6 +396,7 @@ final class Hub implements HubControlMXBean {
             try {
                 for (Setting setting : settingsOf(loaded.fleet(), System.currentTimeMillis())) {
                     labels.put(setting.id(), setting.kind() == Setting.Kind.LEVEL ? "level on " + setting.logger()
+                            : setting.kind() == Setting.Kind.HANDLER ? "handler " + setting.handler()
                             : "rule " + setting.id());
                 }
             } catch (JsonException e) {
@@ -379,7 +404,13 @@ final class Hub implements HubControlMXBean {
             }
         }
         java.util.function.Function<String, String> label = id -> labels.getOrDefault(id, "setting " + id);
-        return new HubResultsData(loaded.name(), revision, nodes.results(Names.key(loaded.name()), revision, label));
+        Set<String> made;
+        synchronized (this) {
+            Map<Long, Set<String>> revisions = madeBy.get(Names.key(loaded.name()));
+            made = revisions == null ? null : revisions.get(revision);
+        }
+        return new HubResultsData(loaded.name(), revision, nodes.results(Names.key(loaded.name()), revision, label,
+                made));
     }
 
     @Override

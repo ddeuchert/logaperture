@@ -15,7 +15,11 @@
  */
 package org.logaperture.cli;
 
+import org.logaperture.api.HandlerRef;
 import org.logaperture.api.SampleFullPolicy;
+import org.logaperture.control.jmx.HandlerInfoData;
+import org.logaperture.control.jmx.LevelControlMXBean;
+import org.logaperture.control.jmx.LoggerInfoData;
 import org.logaperture.hub.control.HubChangeData;
 import org.logaperture.hub.control.HubControlMXBean;
 import org.logaperture.hub.control.HubFleetData;
@@ -52,8 +56,9 @@ final class FleetCommand {
     static final Duration DEFAULT_WAIT = Duration.ofSeconds(10);
 
     /** The changes a fleet takes in this release (#10), as the message refusing anything else lists them. */
-    static final String AVAILABLE = "'set logger', 'reset logger', 'reset loggers', 'add rule drop', "
-            + "'add rule trim', 'alter rule', 'reset rule', 'reset rules', and 'list fleets'";
+    static final String AVAILABLE = "'set logger', 'reset logger', 'reset loggers', 'set handler', 'reset handler', "
+            + "'reset handlers', 'add rule drop', 'add rule trim', 'alter rule', 'reset rule', 'reset rules', and "
+            + "'list fleets'";
 
     /** The reads a fleet's nodes answer (#10): the first word, and for {@code list} what it lists. */
     private static final Set<String> READS = Set.of("status", "doctor", "top", "env", "list");
@@ -212,8 +217,12 @@ final class FleetCommand {
                 case "--no-message-contains" -> options.clearMessage = true;
                 case "--no-throwable" -> options.clearThrowable = true;
                 case "--no-throwable-message-contains" -> options.clearThrowableMessage = true;
-                case "--force", "--keep-handlers", "--to-native" -> throw usage(arg + " isn't available with --fleet: "
-                        + "managed nodes take " + AVAILABLE + " (#10).");
+                case "--keep-handlers" -> options.keepHandlers = true;
+                case "--force" -> throw usage("--force isn't available with --fleet yet.");
+                // doc/specs/hub-more-commands.md M9
+                case "--to-native" -> throw usage("--to-native isn't available with --fleet: it lasts until the JVM "
+                        + "restarts, and a fleet's settings outlive restarts. To hold a logger at its configured "
+                        + "level, set it to that level: 'set logger <logger> <level> sticky'.");
                 case "--target", "--instance", "--parallel", "--instance-timeout", "--container", "--remote-logctl" ->
                         throw usage(arg + " can't be used with --fleet: the hub sends a change to every node of the "
                                 + "fleet.");
@@ -345,11 +354,12 @@ final class FleetCommand {
     private static EveryMode guidedChange(String[] argv, List<String> words) {
         boolean bareSet = words.equals(List.of("set"));
         boolean setLogger = words.size() >= 2 && words.get(0).equals("set") && words.get(1).equals("logger");
+        boolean setHandler = words.size() >= 2 && words.get(0).equals("set") && words.get(1).equals("handler");
         boolean addRule = words.size() >= 2 && words.get(0).equals("add") && words.get(1).equals("rule");
         boolean alterRule = words.size() >= 2 && words.get(0).equals("alter") && words.get(1).equals("rule");
         boolean reset = words.equals(List.of("reset")) || words.equals(List.of("reset", "logger"))
-                || words.equals(List.of("reset", "rule"));
-        if (!bareSet && !setLogger && !addRule && !alterRule && !reset) {
+                || words.equals(List.of("reset", "rule")) || words.equals(List.of("reset", "handler"));
+        if (!bareSet && !setLogger && !setHandler && !addRule && !alterRule && !reset) {
             return null;
         }
         Command command = Parser.parse(split(argv, false).toArray(String[]::new), true).command();
@@ -358,7 +368,7 @@ final class FleetCommand {
         }
         boolean typed = addRule && words.size() > 2 && (words.get(2).equals("drop") || words.get(2).equals("trim"));
         int logger = addRule && typed ? 3 : 2;
-        int tier = setLogger ? 4 : logger + 1;
+        int tier = setLogger || setHandler ? 4 : logger + 1;
         if (words.size() > tier) {
             fleetTier(Parser.resolveTier(words.subList(tier, words.size()))); // no 'session', before any question
         }
@@ -595,6 +605,7 @@ final class FleetCommand {
         Integer frames;
         Boolean collapseCauses;
         boolean includeSticky;
+        boolean keepHandlers;
 
         boolean anyRulePart() {
             return message != null || clearMessage || throwable != null || clearThrowable || throwableMessage != null
@@ -623,8 +634,12 @@ final class FleetCommand {
         if (o.includeSticky && !command.equals("reset")) {
             throw usage("--include-sticky applies only to 'reset'.");
         }
-        if (o.reason != null && !(key.equals("set logger") || key.equals("add rule") || key.equals("alter rule"))) {
-            throw usage("--reason applies only to 'set logger', 'add rule' or 'alter rule'.");
+        if (o.keepHandlers && !key.equals("set logger")) {
+            throw usage("--keep-handlers applies only to 'set logger'.");
+        }
+        if (o.reason != null && !(key.equals("set logger") || key.equals("set handler") || key.equals("add rule")
+                || key.equals("alter rule"))) {
+            throw usage("--reason applies only to 'set logger', 'set handler', 'add rule' or 'alter rule'.");
         }
         switch (key) {
             case "set logger" -> {
@@ -637,7 +652,24 @@ final class FleetCommand {
                 String logger = exactLogger(rest.get(0));
                 Parser.TierChoice tier = fleetTier(Parser.resolveTier(rest.subList(2, rest.size())));
                 return FleetChange.setLevel(logger, Parser.parseLevel(rest.get(1)), tierOf(tier), forMillis(tier),
-                        o.reason, operator, requestId);
+                        o.keepHandlers, o.reason, operator, requestId);
+            }
+            case "set handler" -> {
+                if (rest.size() < 2) {
+                    throw usage("'set handler' needs <name> <level>|AUTO [for <duration> | sticky].\n"
+                            + Parser.PROMPT_HINT);
+                }
+                String level = rest.get(1).equalsIgnoreCase("AUTO") ? "AUTO" : Parser.parseLevel(rest.get(1));
+                Parser.TierChoice tier = fleetTier(Parser.resolveTier(rest.subList(2, rest.size())));
+                return FleetChange.setHandler(rest.get(0), level, tierOf(tier), forMillis(tier), o.reason, operator,
+                        requestId);
+            }
+            case "reset handler" -> {
+                if (rest.size() != 1) {
+                    throw usage("'reset handler' needs exactly one handler."
+                            + (rest.isEmpty() ? "\n" + Parser.PROMPT_HINT : ""));
+                }
+                return FleetChange.resetHandler(rest.get(0), o.includeSticky, operator, requestId);
             }
             case "reset logger" -> {
                 if (rest.size() != 1) {
@@ -646,12 +678,15 @@ final class FleetCommand {
                 }
                 return FleetChange.resetLogger(exactLogger(rest.get(0)), o.includeSticky, operator, requestId);
             }
-            case "reset loggers", "reset rules" -> {
+            case "reset loggers", "reset rules", "reset handlers" -> {
                 if (!rest.isEmpty()) {
                     throw usage("'" + key + "' takes no arguments.");
                 }
-                return FleetChange.resetAll(noun.equals("loggers") ? FleetChange.Kind.RESET_LOGGERS
-                        : FleetChange.Kind.RESET_RULES, o.includeSticky, operator, requestId);
+                return FleetChange.resetAll(switch (noun) {
+                    case "loggers" -> FleetChange.Kind.RESET_LOGGERS;
+                    case "handlers" -> FleetChange.Kind.RESET_HANDLERS;
+                    default -> FleetChange.Kind.RESET_RULES;
+                }, o.includeSticky, operator, requestId);
             }
             case "reset rule" -> {
                 if (rest.size() != 1) {
@@ -918,7 +953,154 @@ final class FleetCommand {
     }
 
     private static int change(HubControlMXBean hub, String fleet, Request request, PrintStream out) {
-        return awaitAndShow(hub, hub.change(fleet, changeJson(request)), request, out);
+        List<String> warnings = List.of();
+        if (request.change().kind() == FleetChange.Kind.SET_HANDLER) {
+            warnings = checkHandler(hub, fleet, request.change().handler(), request.change().level(), out);
+        }
+        HubChangeData done = hub.change(fleet, changeJson(request));
+        if (done.isSaved() && !warnings.isEmpty()) {
+            List<String> notes = new ArrayList<>(done.getNotes());
+            notes.addAll(warnings);
+            done = new HubChangeData(done.getFleet(), done.getRevision(), true, done.getRequest(), done.getChanges(),
+                    notes, done.getRuleId());
+        }
+        if (!done.isSaved() && request.change().kind() == FleetChange.Kind.RESET_HANDLER) {
+            done = withFollowNote(hub, fleet, done, request.change().handler());
+        }
+        return awaitAndShow(hub, done, request, out);
+    }
+
+    /**
+     * Refuses a handler no connected node has (doc/specs/hub-more-commands.md M2): a typing mistake never reaches the
+     * fleet. With no node to ask, or none answering, the change is saved, and that is said.
+     *
+     * @return the warning one JVM gives when a handler is quieted (#16), for the fleet as a whole: a managed node's
+     *         logger levels are the fleet's, so they are read from the hub
+     */
+    static List<String> checkHandler(HubControlMXBean hub, String fleet, String handler, String level,
+            PrintStream out) {
+        List<List<HandlerInfoData>> answers;
+        int connected;
+        try (FleetMode mode = new FleetMode(hub, fleet, List.of(), new PrintStream(PrintStream.nullOutputStream()))) {
+            connected = mode.connected();
+            answers = connected == 0 ? List.of() : mode.each(LevelControlMXBean::listHandlers);
+        }
+        if (answers.isEmpty()) {
+            out.println((connected == 0 ? "No node of fleet " + fleet + " is connected"
+                    : "No node of fleet " + fleet + " answered") + ", so the name " + handler + " wasn't checked.");
+            return List.of();
+        }
+        java.util.Map<String, Integer> names = new java.util.TreeMap<>();
+        boolean levels = false;
+        for (List<HandlerInfoData> rows : answers) {
+            java.util.Set<String> here = new java.util.TreeSet<>();
+            for (HandlerInfoData row : rows) {
+                levels = true;
+                here.add(row.getRef());
+            }
+            here.forEach(name -> names.merge(name, 1, Integer::sum));
+        }
+        if (!levels) {
+            throw usage("The handlers of fleet " + fleet + " have no level of their own, so there is nothing to set. "
+                    + "Nothing was changed.");
+        }
+        if (names.containsKey(handler)) {
+            return squelched(hub, fleet, handler, level, answers);
+        }
+        List<String> listed = new ArrayList<>();
+        names.forEach((name, count) -> {
+            if (!name.equals(HandlerRef.ALL_HANDLERS.value()) && !name.equals(HandlerRef.DEFAULT_HANDLERS.value())) {
+                listed.add(count == answers.size() ? name : name + " (" + count + " of " + answers.size() + " nodes)");
+            }
+        });
+        throw usage("No node of fleet " + fleet + " has a handler named '" + handler + "'. Its handlers: "
+                + String.join(", ", listed) + ". Nothing was changed.");
+    }
+
+    /**
+     * The fleet's logger levels that got through {@code handler} on some node before, and won't at {@code level}: the
+     * strict "handler stricter than the record" test one JVM makes (handler-floor-control.md "Squelch warning").
+     */
+    private static List<String> squelched(HubControlMXBean hub, String fleet, String handler, String level,
+            List<List<HandlerInfoData>> answers) {
+        if (level.equals("AUTO")) {
+            return List.of();
+        }
+        org.logaperture.api.Level next = org.logaperture.api.Level.valueOf(level);
+        List<org.logaperture.api.Level> before = new ArrayList<>();
+        for (List<HandlerInfoData> rows : answers) {
+            for (HandlerInfoData row : rows) {
+                if (row.getRef().equals(handler) && row.getLevel() != null) {
+                    before.add(levelOf(row.getLevel()));
+                }
+            }
+        }
+        java.util.Map<String, String> dropped = new java.util.TreeMap<>();
+        try {
+            for (LoggerInfoData row : FleetSettings.agent(hub, fleet).listLoggers(null)) {
+                org.logaperture.api.Level logger = org.logaperture.api.Level.valueOf(row.getEffectiveLevel());
+                // a handler stricter than the record drops it; an equal one doesn't
+                boolean gotThrough = before.stream().anyMatch(old -> old == null || !logger.isMoreVerboseThan(old));
+                if (gotThrough && logger.isMoreVerboseThan(next)) {
+                    dropped.put(row.getName(), logger.name());
+                }
+            }
+        } catch (RuntimeException e) {
+            return List.of(); // a warning is a help, never the reason a change fails
+        }
+        if (dropped.isEmpty()) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        if (dropped.size() == 1) {
+            java.util.Map.Entry<String, String> one = dropped.entrySet().iterator().next();
+            lines.add("WARN: handler " + handler + " is now " + level + " and will drop " + one.getValue()
+                    + " records from " + one.getKey() + ".");
+            lines.add("      To keep seeing them: logctl --fleet " + fleet + " set handler " + handler + " "
+                    + one.getValue());
+        } else {
+            lines.add("WARN: handler " + handler + " is now " + level + " and will drop records from " + dropped.size()
+                    + " loggers:");
+            dropped.forEach((name, its) -> lines.add("      " + name + "   (" + its + ")"));
+            String most = dropped.values().stream().map(org.logaperture.api.Level::valueOf)
+                    .min(java.util.Comparator.naturalOrder()).orElseThrow().name();
+            lines.add("      To keep seeing all of them: logctl --fleet " + fleet + " set handler " + handler + " "
+                    + most);
+        }
+        return lines;
+    }
+
+    /** A handler's level as {@code list handlers} gives it; {@code null} for one this version can't compare. */
+    private static org.logaperture.api.Level levelOf(String level) {
+        try {
+            return org.logaperture.api.Level.valueOf(level);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * {@code reset handler} on a handler the fleet sets nothing on: one that follows a raised logger stops when that
+     * logger's setting ends (doc/specs/hub-more-commands.md M5), and the note says how to stop it now.
+     */
+    private static HubChangeData withFollowNote(HubControlMXBean hub, String fleet, HubChangeData done,
+            String handler) {
+        List<String> raised = new ArrayList<>();
+        try {
+            for (LoggerInfoData row : FleetSettings.agent(hub, fleet).listLoggers(null)) {
+                raised.add(row.getName());
+            }
+        } catch (RuntimeException e) {
+            return done; // the note is a help, not the answer
+        }
+        if (raised.isEmpty()) {
+            return done;
+        }
+        List<String> notes = new ArrayList<>(done.getNotes());
+        notes.add("If " + handler + " follows a logger the fleet sets (" + String.join(", ", raised) + "), it "
+                + "follows until that setting ends. To stop it now, set the logger again with --keep-handlers.");
+        return new HubChangeData(done.getFleet(), done.getRevision(), false, done.getRequest(), done.getChanges(),
+                notes, done.getRuleId());
     }
 
     /** Waits for the nodes to report {@code done}, if it was saved, and shows how they stand. */

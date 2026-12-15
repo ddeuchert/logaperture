@@ -16,6 +16,9 @@
 package org.logaperture.startup;
 
 import org.logaperture.api.CompiledMatchers;
+import org.logaperture.api.HandlerInfo;
+import org.logaperture.api.HandlerRef;
+import org.logaperture.api.SetHandlerLevelOptions;
 import org.logaperture.api.Level;
 import org.logaperture.api.LoggerInfo;
 import org.logaperture.api.PersistenceTier;
@@ -27,6 +30,7 @@ import org.logaperture.core.AggregateLevelControl;
 import org.logaperture.core.CallOrigin;
 import org.logaperture.core.CapabilityDeniedException;
 import org.logaperture.core.InstanceName;
+import org.logaperture.core.spi.UnknownHandlerException;
 import org.logaperture.control.jmx.DoctorFindingData;
 import org.logaperture.control.jmx.LevelControlMXBean;
 import org.logaperture.control.jmx.LevelControlMXBeanImpl;
@@ -34,6 +38,7 @@ import org.logaperture.hub.client.NodeEngine;
 import org.logaperture.hub.control.OpenJson;
 import org.logaperture.hub.protocol.JsonException;
 import org.logaperture.hub.protocol.Messages.Answer;
+import org.logaperture.hub.protocol.Messages.SettingResult;
 import org.logaperture.hub.protocol.Messages.Result;
 import org.logaperture.hub.protocol.Protocol;
 import org.logaperture.hub.protocol.Setting;
@@ -72,6 +77,11 @@ final class HubEngine implements NodeEngine {
     /** The fleet's levels and rules applied here, by logger and by rule id, with their details (W4). */
     private final Map<String, String> standingLevels = new ConcurrentHashMap<>();
     private final Map<String, String> standingRules = new ConcurrentHashMap<>();
+    /**
+     * The loggers the fleet raises here whose default handlers follow (no {@code --keep-handlers}), for following again
+     * when a handler setting ends (doc/specs/hub-more-commands.md M5).
+     */
+    private final java.util.Set<String> followingLoggers = ConcurrentHashMap.newKeySet();
     /** The agent's control surface, as an MXBean registered nowhere: reads run against it (slice 4). */
     private final StandardMBean surface;
     /** The link's findings for the read running now; reads run one at a time, on the link's read thread. */
@@ -194,6 +204,12 @@ final class HubEngine implements NodeEngine {
         if (engine.contextCount() == 0) {
             return Outcome.waiting("No logging context yet.");
         }
+        if (setting.kind() == Setting.Kind.HANDLER) {
+            Outcome missing = missingHandler(setting.handler());
+            if (missing != null) {
+                return missing;
+            }
+        }
         PersistenceTier tier = setting.tier() == Setting.Tier.FOR ? PersistenceTier.FOR : PersistenceTier.STICKY;
         Duration expiresIn = tier == PersistenceTier.FOR ? timeLeft : null;
         Supplier<Outcome> applyIt = () -> {
@@ -202,7 +218,8 @@ final class HubEngine implements NodeEngine {
                 // (doc/specs/default-handlers-follow.md, H9; #478), and stop when the setting is removed or expires.
                 case LEVEL -> {
                     SetLevelResult result = engine.setLogger(setting.logger(), Level.valueOf(setting.level()),
-                            new SetLevelOptions(setting.reason(), expiresIn, tier, true).withFollowHandlers(true));
+                            new SetLevelOptions(setting.reason(), expiresIn, tier, true)
+                                    .withFollowHandlers(!setting.keepHandlers()));
                     if (result != null && result.followDenied() != null) {
                         return followDenied(result.followDenied());
                     }
@@ -215,6 +232,16 @@ final class HubEngine implements NodeEngine {
                             : SampleFullPolicy.every(Duration.ofMillis(setting.sampleEveryMillis()));
                     engine.addRuleDropWithId(setting.id(), setting.logger(), matchers(setting),
                             new RuleAttachOptions(setting.reason(), expiresIn, tier), sampleFull);
+                }
+                // As an operator's set handler on one JVM; the most specific override wins whatever the order (#135).
+                case HANDLER -> {
+                    HandlerRef ref = new HandlerRef(setting.handler());
+                    SetHandlerLevelOptions options = new SetHandlerLevelOptions(setting.reason(), expiresIn, tier);
+                    if (setting.level().equals("AUTO")) {
+                        engine.setHandlerAuto(ref, options);
+                    } else {
+                        engine.setHandlerLevel(ref, Level.valueOf(setting.level()), options);
+                    }
                 }
                 case TRIM -> {
                     if (!rulesWork(backends())) {
@@ -232,6 +259,13 @@ final class HubEngine implements NodeEngine {
             String detail = detail(revision, setting.request(), setting.operator());
             if (setting.kind() == Setting.Kind.LEVEL) {
                 standingLevels.put(setting.logger(), detail);
+                if (setting.keepHandlers()) {
+                    followingLoggers.remove(setting.logger());
+                } else {
+                    followingLoggers.add(setting.logger());
+                }
+            } else if (setting.kind() == Setting.Kind.HANDLER) {
+                standingHandlers.put(setting.handler(), detail);
             } else {
                 standingRules.put(setting.id(), detail);
             }
@@ -239,11 +273,52 @@ final class HubEngine implements NodeEngine {
         return outcome;
     }
 
+    /** The fleet's handler settings applied here, by handler name, with their details (W4). */
+    private final Map<String, String> standingHandlers = new ConcurrentHashMap<>();
+
+    /**
+     * Why {@code name} can't be set here, or {@code null} when it can (doc/specs/hub-more-commands.md M2): the
+     * framework's handlers have no level of their own (Logback), or no context has a handler of that name, or the name
+     * is a temporary one (#417). The snapshot's applier turns a missing name into waiting in the node's first minute
+     * (M4).
+     */
+    private Outcome missingHandler(String name) {
+        List<HandlerInfo> handlers;
+        try {
+            handlers = engine.listHandlers();
+        } catch (RuntimeException e) {
+            return null; // let the change itself say what is wrong
+        }
+        if (handlers.isEmpty()) {
+            return Outcome.unsupported(SettingResult.NO_HANDLER_LEVELS,
+                    "This framework's handlers have no level of their own.");
+        }
+        if (name.equals(HandlerRef.ALL_HANDLERS.value()) || name.equals(HandlerRef.DEFAULT_HANDLERS.value())) {
+            return null; // there wherever handlers have levels
+        }
+        java.util.Set<String> names = new java.util.TreeSet<>();
+        for (HandlerInfo handler : handlers) {
+            if (handler.ref().equals(name)) {
+                return null;
+            }
+            if (!handler.ref().equals(HandlerRef.ALL_HANDLERS.value())
+                    && !handler.ref().equals(HandlerRef.DEFAULT_HANDLERS.value())) {
+                names.add(handler.ref());
+            }
+        }
+        return Outcome.failed(SettingResult.NO_SUCH_HANDLER, "this node has no handler " + name
+                + (names.isEmpty() ? "." : "; it has " + String.join(", ", names) + "."));
+    }
+
     @Override
     public Outcome remove(Setting setting, long revision, String request, String operator) {
         Supplier<Outcome> removeIt = () -> {
             if (setting.kind() == Setting.Kind.LEVEL) {
                 engine.resetLogger(setting.logger(), true);
+            } else if (setting.kind() == Setting.Kind.HANDLER) {
+                engine.resetHandler(new HandlerRef(setting.handler()), true);
+                // M5: the fleet's settings alone decide, so a logger it still raises has its handlers follow again
+                followAgain();
             } else {
                 engine.resetRule(setting.id(), true, false); // already gone (it expired) is fine
             }
@@ -253,6 +328,9 @@ final class HubEngine implements NodeEngine {
         if (outcome.result() == Result.APPLIED) {
             if (setting.kind() == Setting.Kind.LEVEL) {
                 standingLevels.remove(setting.logger());
+                followingLoggers.remove(setting.logger());
+            } else if (setting.kind() == Setting.Kind.HANDLER) {
+                standingHandlers.remove(setting.handler());
             } else {
                 standingRules.remove(setting.id());
             }
@@ -261,12 +339,39 @@ final class HubEngine implements NodeEngine {
     }
 
     /**
+     * A handler setting ended by itself (doc/specs/hub-more-commands.md M5): the handler goes back, and a logger the
+     * fleet still raises has its default handlers follow again.
+     */
+    @Override
+    public void ended(Setting setting, long revision) {
+        if (setting.kind() != Setting.Kind.HANDLER) {
+            return;
+        }
+        standingHandlers.remove(setting.handler());
+        // The override ends with the setting, but by the engine's own sweep, which may come later: until then, a
+        // follow would lose to it (#135), and the handler would be left at its configured level.
+        Supplier<Outcome> followIt = () -> {
+            engine.resetHandler(new HandlerRef(setting.handler()), true);
+            followAgain();
+            return Outcome.applied();
+        };
+        run(revision, null, setting.operator(), followIt);
+    }
+
+    private void followAgain() {
+        if (!followingLoggers.isEmpty()) {
+            engine.followAgain(java.util.Set.copyOf(followingLoggers));
+        }
+    }
+
+    /**
      * The details of the fleet setting an audit record re-applies (doc/specs/hub-wildfly.md W4): the rule whose id
      * starts {@code newValue}, else the level on {@code loggerName}. {@link ManagedStart} hands this to {@link
      * CallOrigin#standing} while the client runs.
      */
     String standingDetail(String loggerName, String newValue) {
-        return standingDetail(standingLevels, standingRules, loggerName, newValue);
+        String detail = standingDetail(standingLevels, standingRules, loggerName, newValue);
+        return detail != null || loggerName == null ? detail : standingHandlers.get(loggerName);
     }
 
     /** A rule's audit value is its id, then its kind ({@code r-6e7d (drop)}); a level's is the level. */
@@ -309,6 +414,9 @@ final class HubEngine implements NodeEngine {
             return CallOrigin.as(CallOrigin.HUB_SOURCE, detail, change);
         } catch (CapabilityDeniedException e) {
             return Outcome.failed("denied", e.getMessage());
+        } catch (UnknownHandlerException e) {
+            // a name only shown until the handler's own is known (#417), or one gone since it was checked
+            return Outcome.failed(SettingResult.NO_SUCH_HANDLER, e.getMessage());
         } catch (IllegalArgumentException e) {
             return Outcome.failed("invalid", e.getMessage());
         } catch (IllegalStateException e) {
