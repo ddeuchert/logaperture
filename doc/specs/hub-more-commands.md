@@ -1,6 +1,6 @@
 # The same commands on a fleet
 
-Status: **draft for sign-off.** Nothing is built yet.
+Status: **signed off 2026-12-14, decisions M1 to M14 all agreed as recommended.** Built in three pull requests (M14).
 Issue: [#474](https://github.com/ddeuchert/logaperture/issues/474). Release `1.1.0`.
 Parent spec: [`hub.md`](hub.md) (rule #10, Scope). Design spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §18.6.
 Builds on: [`guided-commands-every-mode.md`](guided-commands-every-mode.md) (each command below arrives with its
@@ -44,7 +44,7 @@ console of a service can't be quieted, a log file can't be opened, and `--keep-h
 | Logger patterns in `set logger` and `reset logger` | `set`: on a terminal only | yes |
 | `enable storms`, `disable storms`, `storms` | refused | yes, without message text |
 | `export vendor-defaults` | refused | yes, of one instance (`--node`) |
-| `list`, `show`, `apply` and `reset recipe` | refused | **1.2.0**, in an issue of its own (M8) |
+| `list`, `show`, `apply` and `reset recipe` | refused | **1.2.0**, [#495](https://github.com/ddeuchert/logaperture/issues/495) (M8) |
 | `reset … --to-native` | refused | **not planned** (M9) |
 | `session` | refused | **never**: hub.md #7 |
 
@@ -85,7 +85,7 @@ Which handler?
 
 ## Decisions
 
-Each has a recommendation. Nothing here is agreed yet.
+All agreed 2026-12-14, as recommended.
 
 ### M1: Which commands for 1.1.0
 
@@ -93,7 +93,7 @@ Each has a recommendation. Nothing here is agreed yet.
 - **(b)** Only handlers, `--keep-handlers`, `--force` and patterns. Storms and export go to 1.2.0 too.
 - **(c)** Everything, recipes included.
 
-**Recommended: (a).** Handlers are what testing found missing. Storms and export are small, because the node
+**Agreed 2026-12-14: (a).** Handlers are what testing found missing. Storms and export are small, because the node
 already does both and only the way there is missing. Recipes are a feature of their own on a fleet (M8).
 
 ### M2: A handler that some instances don't have
@@ -106,7 +106,7 @@ unknown name is an error.
 - **(b)** As (a), but the instance counts as `applied`, with a note, and the command exits 0.
 - **(c)** Refuse unless every connected instance has it.
 
-**Recommended: (a).** A typing mistake never reaches the fleet, and the result says plainly where nothing
+**Agreed 2026-12-14: (a).** A typing mistake never reaches the fleet, and the result says plainly where nothing
 happened. With no instance connected there is nothing to check against; the change is then saved, with a
 warning. `logctl` makes this check from the same read that the guided form uses; the hub itself doesn't know
 the names.
@@ -121,7 +121,7 @@ A row shows how an instance stands with **all** of the fleet's settings. With M2
   a note behind `applied`.
 - **(b)** Leave it: exit 8 until the setting is gone.
 
-**Recommended: (a).** An exit code should speak about the command just typed. This also corrects the same effect
+**Agreed 2026-12-14: (a).** An exit code should speak about the command just typed. This also corrects the same effect
 for `drop` rules on Logback today. `status` keeps showing every setting that isn't in effect.
 
 ### M4: An instance whose handlers have no name yet
@@ -134,7 +134,7 @@ after the start.
   every 30 s in case it appears later.
 - **(b)** Report `no-such-handler` at once, and try again every 30 s.
 
-**Recommended: (a).** The node already tries again every 30 s (C22), so only the wording and the first tries are
+**Agreed 2026-12-14: (a).** The node already tries again every 30 s (C22), so only the wording and the first tries are
 new: for the first minute it tries every 2 s, so a quieted console isn't loud for half a minute after each
 restart.
 
@@ -148,7 +148,7 @@ settings and not their history, and would follow again.
   it lasts. When it ends or is reset, the handler follows any logger that is still raised.
 - **(b)** Store the history too, so that each instance can repeat it.
 
-**Recommended: (a).** It is the only one where all instances are the same at any moment. The difference from one
+**Agreed 2026-12-14: (a).** It is the only one where all instances are the same at any moment. The difference from one
 JVM is small, and the output names it: `CONSOLE follows com.acme again`. To raise a logger and leave the console
 alone, use `--keep-handlers`, which is stored with the logger's setting. `reset handler CONSOLE` when the fleet
 has no setting for it says that it follows `com.acme`, and how to stop that. Between handler settings nothing
@@ -161,7 +161,7 @@ changes: the most specific one wins, whatever the order (#135).
 - **(a)** It is stored with the setting. Each instance finds its own loggers when it applies the setting.
 - **(b)** `logctl` finds the loggers on all instances first, and saves each as a setting of its own.
 
-**Recommended: (a).** It is one setting, undone by one reset, and an instance that joins later finds its own
+**Agreed 2026-12-14: (a).** It is one setting, undone by one reset, and an instance that joins later finds its own
 loggers too. The limit is the one it has on one JVM: a logger that gets a level of its own afterwards isn't
 included. The change report says how many loggers were set on each instance.
 
@@ -175,7 +175,7 @@ The guided form asks `Set them to DEBUG too?`, as on one JVM, with the loggers o
 - **(b)** Store the pattern in the fleet's state, and let each instance match it.
 - **(c)** Leave patterns to the terminal.
 
-**Recommended: (a).** It is the meaning patterns have on one JVM: they select from the loggers known now, and
+**Agreed 2026-12-14: (a).** It is the meaning patterns have on one JVM: they select from the loggers known now, and
 aren't a standing rule (Decision #5). (b) would be a new thing that no other mode has. All matches are saved as
 **one** revision, so that a script's change is complete or not made at all. More than 100 matches are refused.
 
@@ -191,7 +191,7 @@ and what `show recipe` shows when they differ.
 - **(b)** Now, storing the recipe's name and letting each instance apply its own version.
 - **(c)** Now, with `logctl` copying what the recipe sets into ordinary settings.
 
-**Recommended: (a).** With `--target`, recipes work already. I would file the issue when this spec is agreed.
+**Agreed 2026-12-14: (a).** With `--target`, recipes work already. Filed as [#495](https://github.com/ddeuchert/logaperture/issues/495).
 
 ### M9: `--to-native`
 
@@ -201,7 +201,7 @@ defaults, **until the JVM restarts**. A fleet's settings are meant to outlive re
 - **(a)** Don't add it. The refusal says what to do instead: `set logger com.acme INFO sticky`.
 - **(b)** Add it as a lasting fleet setting ("no vendor defaults for this logger").
 
-**Recommended: (a).** It is a tool for writing a vendor defaults file on one JVM. (b) would give the same option
+**Agreed 2026-12-14: (a).** It is a tool for writing a vendor defaults file on one JVM. (b) would give the same option
 a different meaning on a fleet.
 
 ### M10: `set default-handler`
@@ -210,7 +210,7 @@ a different meaning on a fleet.
   the names it has, and says which are missing.
 - **(b)** Leave it to the vendor defaults file, where most people set it.
 
-**Recommended: (a).** It decides which handlers follow a raised logger, so it belongs with M5, and the guided
+**Agreed 2026-12-14: (a).** It decides which handlers follow a raised logger, so it belongs with M5, and the guided
 `set` offers it in the other modes.
 
 ### M11: Storm detection
@@ -222,7 +222,7 @@ A storm report holds a sample event and the message's pattern. No message text g
 - **(b)** Add `enable storms` and `disable storms` only.
 - **(c)** Also add the permission to send message text, off by default.
 
-**Recommended: (a).** It answers what you ask of a fleet: which instances have a storm, and where in the code.
+**Agreed 2026-12-14: (a).** It answers what you ask of a fleet: which instances have a storm, and where in the code.
 For the text, open the log or use `--target`. The output says the text was left out, and why. On a fleet,
 `enable storms` needs `for` or `sticky`, as every fleet setting does; without either it is `for 4h`, as for `set`.
 
@@ -231,7 +231,7 @@ For the text, open the log or use `--target`. The output says the text was left 
 - **(a)** From one instance, named with `--node`. Without it, a terminal asks which; a script gets exit 2.
 - **(b)** From the hub's own settings, without asking an instance.
 
-**Recommended: (a).** A vendor defaults file is what one application should start with, its existing vendor
+**Agreed 2026-12-14: (a).** A vendor defaults file is what one application should start with, its existing vendor
 defaults included, and only the instance knows those. The fleet's `sticky` settings are in effect on the
 instance, so the export has them. Once the file is in the next release, reset those settings on the fleet. The
 output says so, because a `drop` rule that is in both places is there twice.
@@ -245,7 +245,7 @@ add more, though. Today an instance refuses a whole message if it holds one kind
   applies the rest.
 - **(b)** Leave it, and handle it when the next kind is added.
 
-**Recommended: (a).** After the first release it is too late for the instances already running. A hub that meets
+**Agreed 2026-12-14: (a).** After the first release it is too late for the instances already running. A hub that meets
 an unknown kind in its own file still makes that fleet unavailable (hub.md #8): it must not lose a setting.
 
 ### M14: Order of work
@@ -256,7 +256,7 @@ Three pull requests, all in 1.1.0:
 2. **`--force`, patterns and `set default-handler`.**
 3. **Storms and `export vendor-defaults`.**
 
-**Recommended: this order.** Each comes with its guided form, its guide text and its part of this spec.
+**Agreed 2026-12-14: this order.** Each comes with its guided form, its guide text and its part of this spec.
 
 ## Details
 
