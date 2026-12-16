@@ -333,6 +333,24 @@ Slice 2 (`--force`, patterns, the default handlers):
   that left stop following and the new members follow (M5). In a snapshot the default handlers are applied
   first, then handler settings, then the rest.
 
+Slice 3 (storms, `export vendor-defaults`):
+
+- **Storm detection (M11)** is one fleet setting of its own kind, holding the position, replaced in place by the
+  next `enable storms` or `disable storms`. Without a tier it is `for 4h`, as every fleet setting. A node applies
+  it as a change for this run only, and puts back the position it started with (its `--storm-detection`
+  argument, or off) when the setting ends or is removed: the end is the node's, from the time it was given, so it
+  happens on time while the hub is away too. On one JVM a `for` switch goes to the other position at its end
+  (T12); on a fleet it goes back to the node's own, as a level goes back to the configured one. There is no
+  reset, as on one JVM: `disable storms sticky` stays until the other command replaces it.
+- **`storms` and storm detection in `status`** are reads (`activeStorms`, `stormDetection`). The node leaves out
+  each storm's message and its sample before it answers, so no message text crosses the hub (C13). `storms`
+  then shows the level and the top frames instead, and says once per node that the text is left out and how
+  to read it. On a fleet, the hint for disabled detection names `logctl --fleet <name> enable storms`.
+- **`export vendor-defaults` (M12)** reads `exportVendorDefaults` from one node and writes the file as on one JVM
+  (to standard output, or `--out`). Without `--node`: with one connected node, that one; on a terminal, a
+  numbered list to pick from (names, with the id where two share a name); in a script, exit 2 naming the
+  nodes. A note on standard error says the fleet's sticky settings are in the file.
+
 ## Testing
 
 - Unit tests of the hub's changes, the node's diffing and each refusal above. For M5: a node that saw every change

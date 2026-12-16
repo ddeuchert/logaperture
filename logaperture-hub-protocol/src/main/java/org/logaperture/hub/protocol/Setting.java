@@ -53,7 +53,16 @@ import java.util.Set;
 public record Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
         int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
         long setAtMillis, String request, String handler, boolean keepHandlers, boolean force,
-        List<String> handlers) {
+        List<String> handlers, boolean enabled) {
+
+    /** As before storm detection (doc/specs/hub-more-commands.md slice 3). */
+    public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
+            int frames, boolean collapseCauses, Tier tier, Long timeLeftMillis, String reason, String operator,
+            long setAtMillis, String request, String handler, boolean keepHandlers, boolean force,
+            List<String> handlers) {
+        this(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier, timeLeftMillis, reason,
+                operator, setAtMillis, request, handler, keepHandlers, force, handlers, false);
+    }
 
     /** As before {@code --force} and the default handlers (doc/specs/hub-more-commands.md slice 2). */
     public Setting(String id, Kind kind, String logger, String level, Match match, Long sampleEveryMillis,
@@ -82,19 +91,29 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     public static Setting defaultHandlers(String id, List<String> handlers, String operator, long setAtMillis,
             String request) {
         return new Setting(id, Kind.DEFAULT_HANDLERS, null, null, null, null, 0, false, Tier.STICKY, null, null,
-                operator, setAtMillis, request, null, false, false, handlers);
+                operator, setAtMillis, request, null, false, false, handlers, false);
+    }
+
+    /**
+     * Storm detection on or off on every node ({@code enable|disable storms}, M11): one per fleet. When it ends, or is
+     * removed, a node goes back to the position it started with.
+     */
+    public static Setting storms(String id, boolean enabled, Tier tier, Long timeLeftMillis, String reason,
+            String operator, long setAtMillis, String request) {
+        return new Setting(id, Kind.STORMS, null, null, null, null, 0, false, tier, timeLeftMillis, reason, operator,
+                setAtMillis, request, null, false, false, null, enabled);
     }
 
     /** This level setting, with {@code --keep-handlers} or without. */
     public Setting withKeepHandlers(boolean keepHandlers) {
         return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
-                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers);
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers, enabled);
     }
 
     /** This level setting, with {@code --force} or without: the loggers under it with a level of their own too. */
     public Setting withForce(boolean force) {
         return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
-                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers);
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers, enabled);
     }
 
     /** The most names a default handlers setting may list. */
@@ -120,7 +139,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
      * rest (doc/specs/hub-more-commands.md M13): see {@link Messages.Snapshot#unknown}.
      */
     public enum Kind {
-        LEVEL, DROP, TRIM, HANDLER, DEFAULT_HANDLERS;
+        LEVEL, DROP, TRIM, HANDLER, DEFAULT_HANDLERS, STORMS;
 
         String wire() {
             return name().toLowerCase(Locale.ROOT);
@@ -189,6 +208,10 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 throw new JsonException("a handler setting has no logger");
             }
             Protocol.text(handler, "the handler name", Protocol.MAX_LOGGER_CHARS);
+        } else if (kind == Kind.STORMS) {
+            if (logger != null || handler != null || level != null) {
+                throw new JsonException("a storm detection setting has only its position");
+            }
         } else if (kind == Kind.DEFAULT_HANDLERS) {
             if (logger != null || handler != null || level != null) {
                 throw new JsonException("a default handlers setting has only its handlers");
@@ -218,6 +241,9 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         if (handlers != null && kind != Kind.DEFAULT_HANDLERS) {
             throw new JsonException("only a default handlers setting lists handlers");
         }
+        if (enabled && kind != Kind.STORMS) {
+            throw new JsonException("only a storm detection setting is enabled");
+        }
         Objects.requireNonNull(tier, "tier");
         switch (kind) {
             case LEVEL -> {
@@ -243,6 +269,11 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
             case DEFAULT_HANDLERS -> {
                 if (match != null || sampleEveryMillis != null || frames != 0 || collapseCauses) {
                     throw new JsonException("a default handlers setting has no rule members");
+                }
+            }
+            case STORMS -> {
+                if (match != null || sampleEveryMillis != null || frames != 0 || collapseCauses) {
+                    throw new JsonException("a storm detection setting has no rule members");
                 }
             }
             case HANDLER -> {
@@ -299,7 +330,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     /** This setting with {@code timeLeftMillis}, as the hub sends it after counting down. */
     public Setting withTimeLeft(Long timeLeftMillis) {
         return new Setting(id, kind, logger, level, match, sampleEveryMillis, frames, collapseCauses, tier,
-                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers);
+                timeLeftMillis, reason, operator, setAtMillis, request, handler, keepHandlers, force, handlers, enabled);
     }
 
     /**
@@ -310,7 +341,7 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
     public boolean sameAs(Setting other) {
         return other != null && kind == other.kind && Objects.equals(logger, other.logger)
                 && Objects.equals(handler, other.handler) && keepHandlers == other.keepHandlers
-                && force == other.force && Objects.equals(handlers, other.handlers)
+                && force == other.force && Objects.equals(handlers, other.handlers) && enabled == other.enabled
                 && Objects.equals(level, other.level) && Objects.equals(match, other.match)
                 && Objects.equals(sampleEveryMillis, other.sampleEveryMillis) && frames == other.frames
                 && collapseCauses == other.collapseCauses && tier == other.tier
@@ -352,6 +383,9 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
         }
         if (handlers != null) {
             json.put("handlers", new java.util.ArrayList<Object>(handlers));
+        }
+        if (kind == Kind.STORMS) {
+            json.put("enabled", enabled);
         }
         if (match != null) {
             json.put("match", match.toJson());
@@ -403,7 +437,8 @@ public record Setting(String id, Kind kind, String logger, String level, Match m
                 enumValue(Tier.class, Json.string(json, "tier"), "tier"), timeLeftMillis,
                 Json.stringOr(json, "reason", null), Json.string(json, "operator"), Json.number(json, "setAtMillis"),
                 Json.stringOr(json, "request", null), Json.stringOr(json, "handler", null),
-                Json.boolOr(json, "keepHandlers", false), Json.boolOr(json, "force", false), handlers(json));
+                Json.boolOr(json, "keepHandlers", false), Json.boolOr(json, "force", false), handlers(json),
+                Json.boolOr(json, "enabled", false));
     }
 
     private static List<String> handlers(Map<String, Object> json) {

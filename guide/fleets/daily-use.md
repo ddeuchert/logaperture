@@ -264,7 +264,7 @@ behind `sudo -u`. Where several people share one account, as with `kubectl exec`
 
 ## Read from a fleet
 
-`status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top` and `env` run on every
+`status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top`, `env` and `storms` run on every
 connected instance and show one section each, as on one JVM:
 
 ```
@@ -295,6 +295,71 @@ com.acme.orders.Payments  —           DEBUG      FOR, reverts 00:15:02 (in 29m
 
 1 of 1 node done.
 ```
+
+### Storms
+
+`enable storms` and `disable storms` switch [storm detection](../how-to/storms.md) on every instance,
+`for 4h` when no tier is given:
+
+```
+$ logctl --fleet shop enable storms --reason incident-7
+Fleet shop, revision 26 (saved).
+  storm detection → enabled (for 4h)
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+2 of 2 connected nodes applied it.
+```
+
+When the setting ends, each instance goes back to the position it started with: its
+`--storm-detection` argument, or off.
+
+`storms` shows each instance's storms. The message text and the sample stay on the instance, so a storm
+is shown by its logger, level, exception and top frames:
+
+```
+$ logctl --fleet shop storms
+=== shop-1 ===
+[ONGOING]  com.acme.shop.PaymentService  java.io.IOException  ERROR
+           at Shop.lambda$main$0(Shop.java:25)
+           at java.base/java.lang.Thread.run(Thread.java:1583)
+           started 2026-12-16T00:40:39.775618105Z (26s ago) — 3,912 events — ~8,781/min
+
+1 storm tracked — 1 ongoing, 0 ended. measured since 2026-12-16T00:40:39.761382741Z.
+Message text and samples are left out: they don't go through the hub. Open the log, or use --target, to read them.
+
+=== shop-2 ===
+[ONGOING]  com.acme.shop.PaymentService  java.io.IOException  ERROR
+           at Shop.lambda$main$0(Shop.java:25)
+           at java.base/java.lang.Thread.run(Thread.java:1583)
+           started 2026-12-16T00:40:39.771596907Z (26s ago) — 1,306 events — ~2,931/min
+
+1 storm tracked — 1 ongoing, 0 ended. measured since 2026-12-16T00:40:39.762272820Z.
+Message text and samples are left out: they don't go through the hub. Open the log, or use --target, to read them.
+
+2 of 2 nodes done.
+```
+
+To read the message, open the instance's log, or run `logctl --target … storms`.
+
+### Export an instance's settings
+
+`export vendor-defaults` writes one instance's [vendor defaults file](../vendors/vendor-defaults.md), as on one
+JVM. Name the instance with `--node`; on a terminal, `logctl` lists them to pick from:
+
+```
+$ logctl --fleet shop export vendor-defaults --node shop-1
+# Exported by logctl export vendor-defaults, 2026-12-16T00:42:33Z, agent 1.1.0-alpha.2-SNAPSHOT
+# Started from: no vendor defaults file
+schemaVersion: 1
+loggers:
+  - name: com.acme.shop.OrderService
+    level: DEBUG
+Exported from node shop-1 of fleet shop. The fleet's sticky settings are in it: once the file ships with the application, reset them on the fleet, or a rule in both places is applied twice.
+```
+
+The file holds the fleet's `sticky` settings as the instance applies them. Once it ships with the application,
+reset those settings on the fleet.
 
 ## Exit codes
 

@@ -83,6 +83,19 @@ class StormDetectionToggleTest {
     }
 
     @Test
+    void set_byAFleet_isAuditedWithTheHubAsItsSource() {
+        // doc/specs/hub-more-commands.md M11, hub.md C17: as the level and handler services audit a fleet's change
+        StormDetectionSwitch detectionSwitch = detectionSwitch(false, CapabilityPolicy.allowAll());
+
+        java.util.function.Supplier<StormDetectionSwitch.Change> enable = () -> detectionSwitch.set(true, null);
+        CallOrigin.as("hub", "fleet shop, revision 7", enable);
+        detectionSwitch.set(false, null);
+
+        assertEquals("hub", audit.get(0).source());
+        assertEquals("jmx", audit.get(1).source(), "outside a fleet's change, as before");
+    }
+
+    @Test
     void set_toThePositionItAlreadyHas_changesNothing_andWritesNoAuditRecord() {
         StormDetectionSwitch detectionSwitch = detectionSwitch(true, CapabilityPolicy.allowAll());
 

@@ -80,6 +80,7 @@ final class FleetChanges {
                 case RESET_HANDLERS -> remove(fleet, current, change,
                         setting -> setting.kind() == Setting.Kind.HANDLER, "Fleet " + fleet + " sets no handlers.");
                 case SET_DEFAULT_HANDLERS -> setDefaultHandlers(current, change, nowMillis, newId);
+                case ENABLE_STORMS, DISABLE_STORMS -> setStorms(current, change, nowMillis, newId);
                 // As on one JVM, the default handlers are reset without --include-sticky, though they are kept
                 case RESET_DEFAULT_HANDLERS -> remove(fleet, current, change.withIncludeSticky(),
                         setting -> setting.kind() == Setting.Kind.DEFAULT_HANDLERS,
@@ -133,6 +134,44 @@ final class FleetChanges {
                 + (replaced == null ? "" : ", was " + replaced) + (change.keepHandlers() ? ", handlers kept" : "")
                 + (change.force() ? ", and the loggers under it" : ""));
         return next;
+    }
+
+    /**
+     * {@code enable storms} or {@code disable storms}: one setting, replaced in place (M11). Sticky as it is saves
+     * nothing; {@code for} again restarts its time.
+     */
+    private static Result setStorms(List<Setting> current, FleetChange change, long nowMillis,
+            Supplier<String> newId) {
+        boolean enable = change.kind() == FleetChange.Kind.ENABLE_STORMS;
+        for (Setting setting : current) {
+            if (setting.kind() == Setting.Kind.STORMS && setting.enabled() == enable
+                    && setting.tier() == Setting.Tier.STICKY && change.tier() == Setting.Tier.STICKY
+                    && Objects.equals(setting.reason(), change.reason())) {
+                return new Result(current, false, List.of(), List.of("Storm detection already is "
+                        + position(enable) + " (sticky)."), null);
+            }
+        }
+        Setting chosen = Setting.storms(newId.get(), enable, change.tier(), change.forMillis(), change.reason(),
+                change.operator(), nowMillis, change.request());
+        List<Setting> next = new ArrayList<>();
+        String replaced = null;
+        for (Setting setting : current) {
+            if (setting.kind() == Setting.Kind.STORMS) {
+                next.add(chosen);
+                replaced = position(setting.enabled()) + " " + tier(setting);
+            } else {
+                next.add(setting);
+            }
+        }
+        if (replaced == null) {
+            next.add(chosen);
+        }
+        return new Result(next, true, List.of("storm detection → " + position(enable) + " (" + tier(chosen) + ")"
+                + (replaced == null ? "" : ", was " + replaced)), List.of(), null);
+    }
+
+    private static String position(boolean enabled) {
+        return enabled ? "enabled" : "disabled";
     }
 
     /**
@@ -309,6 +348,9 @@ final class FleetChanges {
         }
         if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
             return "the default handlers " + String.join(", ", setting.handlers());
+        }
+        if (setting.kind() == Setting.Kind.STORMS) {
+            return "storm detection " + position(setting.enabled()) + " (" + tier(setting) + ")";
         }
         if (setting.kind() == Setting.Kind.HANDLER) {
             return "level " + setting.level() + " on handler " + setting.handler() + " (" + tier(setting) + ")";

@@ -178,6 +178,24 @@ class MessagesTest {
         assertThrows(JsonException.class, () -> Setting.read(keptHandler), "only a level keeps handlers");
     }
 
+    /** doc/specs/hub-more-commands.md M11. */
+    @Test
+    void stormDetectionSurvivesTheWireAndIsChecked() {
+        Setting on = Setting.storms("s-1", true, Setting.Tier.FOR, 60_000L, "incident", "alice", 5L, null);
+        assertEquals(on, Setting.read(on.toJson()));
+        assertEquals(true, on.toJson().get("enabled"));
+        Setting off = Setting.storms("s-1", false, Setting.Tier.STICKY, null, null, "alice", 5L, null);
+        assertEquals(false, off.toJson().get("enabled"));
+        assertEquals(off, Setting.read(off.toJson()));
+        assertFalse(on.sameAs(Setting.storms("s-1", false, Setting.Tier.FOR, 60_000L, "incident", "alice", 5L, null)));
+        Map<String, Object> withLogger = new java.util.LinkedHashMap<>(off.toJson());
+        withLogger.put("logger", "com.acme");
+        assertThrows(JsonException.class, () -> Setting.read(withLogger));
+        Map<String, Object> enabledLevel = new java.util.LinkedHashMap<>(level("l", "com.acme", "DEBUG", null).toJson());
+        enabledLevel.put("enabled", true);
+        assertThrows(JsonException.class, () -> Setting.read(enabledLevel));
+    }
+
     /** doc/specs/hub-more-commands.md M6 and M10. */
     @Test
     void forceAndTheDefaultHandlersSurviveTheWireAndAreChecked() {
@@ -209,7 +227,7 @@ class MessagesTest {
         Map<String, Object> json = new Snapshot(3, 30, List.of(level("s1", "com.acme", "DEBUG", null))).toJson();
         @SuppressWarnings("unchecked")
         List<Object> settings = new ArrayList<>((List<Object>) json.get("settings"));
-        settings.add(Map.of("id", "s-9", "kind", "storms", "tier", "sticky"));
+        settings.add(Map.of("id", "s-9", "kind", "spread", "tier", "sticky"));
         Map<String, Object> needs = new java.util.LinkedHashMap<>(level("s2", "org.x", "WARN", null).toJson());
         needs.put("needs", List.of("spread"));
         settings.add(needs);
@@ -218,7 +236,7 @@ class MessagesTest {
         Snapshot read = Snapshot.read(json);
 
         assertEquals(List.of("s1"), read.settings().stream().map(Setting::id).toList());
-        assertEquals(List.of(new Snapshot.Unknown("s-9", "'storms' settings"),
+        assertEquals(List.of(new Snapshot.Unknown("s-9", "'spread' settings"),
                 new Snapshot.Unknown("s2", "'spread' in a setting")), read.unknown());
         assertNull(Setting.unknownTo(level("s1", "com.acme", "DEBUG", null).toJson()));
     }

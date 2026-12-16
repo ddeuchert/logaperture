@@ -63,11 +63,13 @@ public final class Protocol {
 
     /**
      * The agent operations a read may ask of a node (#10, C13): what {@code status}, {@code list loggers}, {@code list
-     * handlers}, {@code list rules}, {@code doctor}, {@code top} and {@code env} call. None changes anything, and none
-     * carries message text. A node refuses any other.
+     * handlers}, {@code list rules}, {@code doctor}, {@code top}, {@code env}, {@code storms} and {@code export
+     * vendor-defaults} call. None changes anything, and none carries message text: a node leaves a storm's message
+     * and sample out of {@code activeStorms} (doc/specs/hub-more-commands.md M11). A node refuses any other.
      */
     public static final java.util.Set<String> READ_OPERATIONS = java.util.Set.of("listLoggers", "listHandlers",
-            "listHandlerOverrides", "listRules", "diagnose", "topLoggers", "environmentReport");
+            "listHandlerOverrides", "listRules", "diagnose", "topLoggers", "environmentReport", "activeStorms",
+            "stormDetection", "exportVendorDefaults");
 
     /** The longest a read may wait for its node. */
     public static final long MAX_READ_MILLIS = 60_000;

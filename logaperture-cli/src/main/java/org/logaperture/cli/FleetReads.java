@@ -134,6 +134,99 @@ final class FleetReads {
                 + "Connected: " + String.join(", ", all) + ".");
     }
 
+    /** A read of one node, shown as the command shows it on one JVM: {@code export vendor-defaults} (M12). */
+    record OneNode(Command command) implements Command {
+        @Override
+        public int run(org.logaperture.control.jmx.LevelControlMXBean mbean, PrintStream out, InputStream in,
+                boolean interactive) {
+            return command.run(mbean, out, in, interactive);
+        }
+
+        @Override
+        public int run(org.logaperture.control.jmx.LevelControlMXBean mbean, PrintStream out, PrintStream err,
+                InputStream in, boolean interactive) {
+            return command.run(mbean, out, err, in, interactive);
+        }
+    }
+
+    /**
+     * {@code export vendor-defaults} from one node (doc/specs/hub-more-commands.md M12): the one {@code --node} names,
+     * or, on a terminal, the one the operator picks; a script without {@code --node} is exit 2. The file goes to
+     * {@code out} (or {@code --out}) as on one JVM; what to do about the fleet's own settings goes to {@code err}.
+     *
+     * @param question asks which node, or {@code null} when nothing may be asked
+     */
+    static int export(HubControlMXBean hub, String fleet, Command read, String node, Prompter question,
+            PrintStream out, PrintStream err) {
+        List<HubNodeData> connected = hub.nodes(fleet);
+        if (connected.isEmpty()) {
+            throw new CliError(CliError.NO_JVM, "No node of fleet " + fleet + " is connected to the hub.");
+        }
+        HubNodeData chosen;
+        if (node != null) {
+            chosen = chosen(fleet, connected, node).get(0);
+        } else if (connected.size() == 1) {
+            chosen = connected.get(0);
+        } else if (question != null) {
+            chosen = pickNode(connected, question);
+            if (chosen == null) {
+                question.out().println("Nothing exported.");
+                return CliError.OK;
+            }
+        } else {
+            throw new CliError(CliError.USAGE, "'export vendor-defaults' exports one node's settings: name it with "
+                    + "--node. Fleet " + fleet + " has " + connected.stream().map(HubNodeData::getNode).distinct()
+                            .collect(java.util.stream.Collectors.joining(", ")) + ".");
+        }
+        if (!chosen.isReads()) {
+            throw new CliError(CliError.UNEXPECTED, "Node " + chosen.getNode() + " runs LogAperture "
+                    + chosen.getAgentVersion() + ", which doesn't answer reads through the hub.");
+        }
+        HubNodeControl control = HubNodeControl.open(hub, fleet, chosen.getId(), HubNodeControl.READ_LIMIT);
+        int exitCode;
+        try {
+            exitCode = read.run(control.agent(), out, err, InputStream.nullInputStream(), false);
+        } catch (HubNodeControl.Unanswered e) {
+            throw new CliError(CliError.UNAVAILABLE, "Node " + chosen.getNode() + " didn't answer: " + e.getMessage());
+        }
+        if (exitCode == CliError.OK) {
+            err.println("Exported from node " + chosen.getNode() + " of fleet " + fleet + ". The fleet's sticky "
+                    + "settings are in it: once the file ships with the application, reset them on the fleet, or a "
+                    + "rule in both places is applied twice.");
+        }
+        return exitCode;
+    }
+
+    /** Asks which node, by number; a name two nodes share is shown with each one's id. {@code null} for Enter. */
+    private static HubNodeData pickNode(List<HubNodeData> connected, Prompter question) {
+        Map<String, Integer> names = new HashMap<>();
+        for (HubNodeData data : connected) {
+            names.merge(data.getNode(), 1, Integer::sum);
+        }
+        PrintStream shown = question.out();
+        shown.println("Export the settings of which node?");
+        for (int i = 0; i < connected.size(); i++) {
+            HubNodeData data = connected.get(i);
+            shown.println(String.format("  %2d  %s", i + 1, names.get(data.getNode()) > 1
+                    ? data.getNode() + " (" + data.getId() + ")" : data.getNode()));
+        }
+        while (true) {
+            String answer = question.ask("", "Which? (a number; Enter to cancel)").strip();
+            if (answer.isEmpty()) {
+                return null;
+            }
+            try {
+                int number = Integer.parseInt(answer);
+                if (number >= 1 && number <= connected.size()) {
+                    return connected.get(number - 1);
+                }
+            } catch (NumberFormatException e) {
+                // asked again
+            }
+            shown.println("Answer a number from 1 to " + connected.size() + ".");
+        }
+    }
+
     /** One node's read. Never throws: a failure is that node's outcome, so the others are still shown. */
     static FanOut.Outcome runOne(HubControlMXBean hub, String fleet, HubNodeData node, String label, Command read,
             boolean json, Duration limit) {
@@ -160,7 +253,10 @@ final class FleetReads {
             // a call the command carried on past: what it printed is missing a part
             return FanOut.outcome(json, label, FanOutPlatform.Reply.failed(control.unanswered()));
         }
-        return FanOut.outcome(json, label, new FanOutPlatform.Reply(exitCode, stdout.toString(StandardCharsets.UTF_8),
+        // on a managed node, storm detection is the fleet's to turn on (M11)
+        String text = stdout.toString(StandardCharsets.UTF_8).replace(Commands.ENABLE_STORMS_HINT,
+                "Enable it with 'logctl --fleet " + fleet + " enable storms'.");
+        return FanOut.outcome(json, label, new FanOutPlatform.Reply(exitCode, text,
                 stderr.toString(StandardCharsets.UTF_8), null));
     }
 }

@@ -205,7 +205,8 @@ class ManagedNodeIT {
         assertEquals(0, read.exitCode(), read.stdout() + read.stderr());
         assertTrue(read.stdout().startsWith("=== "), read.stdout());
         assertTrue(read.stdout().contains("com.acme") && read.stdout().contains("STICKY"), read.stdout());
-        assertFalse(read.stdout().contains("Storm detection"), "not on managed nodes (#10):\n" + read.stdout());
+        assertTrue(read.stdout().contains("Storm detection: "), "a read too (doc/specs/hub-more-commands.md M11):\n"
+                + read.stdout());
         assertTrue(read.stdout().endsWith("1 of 1 node done.\n"), read.stdout());
         Ran doctor = logctl("--pid", self, "--fleet", "Orders", "doctor");
         assertEquals(0, doctor.exitCode(), doctor.stdout() + doctor.stderr());

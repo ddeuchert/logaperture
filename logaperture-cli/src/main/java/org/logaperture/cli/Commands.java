@@ -1712,6 +1712,10 @@ final class Commands {
         return false;
     }
 
+    /** How {@code storms} says to turn detection on; a fleet's read says it its own way (FleetReads). */
+    static final String ENABLE_STORMS_HINT = "Enable it with 'logctl enable storms', or start the agent with "
+            + "--storm-detection=on.";
+
     /**
      * {@code logctl storms} — doc/specs/storm-detection.md "The operation".
      * Read-only, like {@code doctor}/{@code top}: no target, no tier, nothing
@@ -1732,8 +1736,7 @@ final class Commands {
             StormDetectionData detection = changedAt == null ? null : stormDetectionOrNull(mbean);
             String tierNote = detection == null ? "" : tierNote(detection);
             if (disabled && (storms.isEmpty() || changedAt == null)) {
-                out.println("Storm detection is disabled" + tierNote + ". Enable it with 'logctl enable storms', "
-                        + "or start the agent with --storm-detection=on.");
+                out.println("Storm detection is disabled" + tierNote + ". " + ENABLE_STORMS_HINT);
                 return CliError.OK;
             }
             if (disabled) {
@@ -1750,6 +1753,7 @@ final class Commands {
             }
             boolean showContext = spansMultipleContexts(storms, StormData::getContext);
             Instant now = disabled ? Instant.parse(changedAt) : Instant.now();
+            boolean textLeftOut = false;
             for (int i = 0; i < storms.size(); i++) {
                 StormData storm = storms.get(i);
                 boolean ongoing = "ONGOING".equals(storm.getStatus());
@@ -1759,9 +1763,20 @@ final class Commands {
                 }
                 header.append(ongoing ? "[ONGOING]  " : "[ENDED]    ");
                 header.append(storm.getLoggerName()).append("  ")
-                        .append(storm.getThrowableClass() != null ? storm.getThrowableClass() : "(no exception)")
-                        .append("  \"").append(storm.getNormalizedMessage()).append('"');
+                        .append(storm.getThrowableClass() != null ? storm.getThrowableClass() : "(no exception)");
+                if (storm.getNormalizedMessage() != null) {
+                    header.append("  \"").append(storm.getNormalizedMessage()).append('"');
+                } else {
+                    // through the hub (doc/specs/hub-more-commands.md M11): where in the code instead of the text
+                    header.append("  ").append(storm.getLevel());
+                    textLeftOut = true;
+                }
                 out.println(header);
+                if (storm.getNormalizedMessage() == null && storm.getTopFrames() != null) {
+                    for (String frame : storm.getTopFrames()) {
+                        out.println("           at " + frame);
+                    }
+                }
 
                 Instant firstEventAt = Instant.parse(storm.getFirstEventAt());
                 Instant lastEventAt = Instant.parse(storm.getLastEventAt());
@@ -1802,6 +1817,10 @@ final class Commands {
                             : " measured since " + startedAt + ".")
                     + (report.getNotRetainedCount() > 0
                             ? " (" + report.getNotRetainedCount() + " detected, not retained)" : ""));
+            if (textLeftOut) {
+                out.println("Message text and samples are left out: they don't go through the hub. Open the log, "
+                        + "or use --target, to read them.");
+            }
             return CliError.OK;
         };
     }

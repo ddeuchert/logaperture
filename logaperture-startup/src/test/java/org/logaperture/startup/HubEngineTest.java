@@ -25,7 +25,10 @@ import org.logaperture.hub.protocol.Messages.Result;
 import javax.management.MBeanException;
 import javax.management.RuntimeMBeanException;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** How a managed node tells a read's failures apart for logctl (doc/specs/hub.md slice 4). */
 class HubEngineTest {
@@ -44,6 +47,23 @@ class HubEngineTest {
     }
 
     /** #478: a level the default handlers couldn't follow is applied, with the reason, as on one JVM (H7, H13). */
+    @Test
+    void aStormReadThroughTheHubHasNoMessageText() {
+        org.logaperture.control.jmx.StormData storm = new org.logaperture.control.jmx.StormData("com.acme.Svc",
+                "ERROR", "java.io.IOException", "lost order <n> for <email>", List.of("com.acme.Svc.save(Svc.java:42)"),
+                "ONGOING", "2026-12-15T10:00:00Z", "2026-12-15T10:05:00Z", null, 5_000, "the first record, in full",
+                17, "system");
+        org.logaperture.control.jmx.StormReportData read = HubEngine.withoutText(
+                new org.logaperture.control.jmx.StormReportData(List.of(storm), 1, 1, "2026-12-15T09:00:00Z", 0, true,
+                        null));
+        org.logaperture.control.jmx.StormData left = read.getStorms().get(0);
+        assertNull(left.getNormalizedMessage(), "M11, C13");
+        assertNull(left.getFirstOccurrence());
+        assertEquals(List.of("com.acme.Svc.save(Svc.java:42)"), left.getTopFrames());
+        assertEquals(5_000, left.getEventCount());
+        assertEquals("java.io.IOException", left.getThrowableClass());
+    }
+
     @Test
     void aLevelTheHandlersCouldntFollowIsAppliedWithTheReason() {
         NodeEngine.Outcome off = HubEngine.followDenied("-Dlogaperture.followHandlers=false");

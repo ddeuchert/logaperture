@@ -32,6 +32,10 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   `'*.OrderService'` works in scripts with `--yes`, matched on every connected instance and saved as one
   change; `reset logger` takes a pattern too; and `set default-handler` / `reset default-handler` choose which
   handlers follow a raised logger on every instance (issue #474).
+- **Storms and `export vendor-defaults` on a fleet.** `logctl --fleet <name> enable storms` / `disable storms`
+  switch storm detection on every instance; `storms` shows each instance's storms by logger, level, exception
+  and top frames, leaving the message text on the instance; and `export vendor-defaults --node <name>` writes
+  one instance's vendor defaults file (issue #474).
 - **`logctl` asks for missing parts with `--fleet` and `--target` too.** On a terminal, `set`, `reset`,
   `add rule`, `alter rule` and `list` ask the same questions as on one JVM. The loggers and handlers to pick
   from are those of every instance, saying where they differ; the complete command is shown and confirmed once.
