@@ -1544,6 +1544,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#choose-the-default-handlers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the default handlers
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2445,6 +2456,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#choose-the-default-handlers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the default handlers
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2506,8 +2528,8 @@ orders  0         0         2      available
 <p><code>REVISION</code> counts the fleet's saved changes; <code>NODES</code> is how many instances are connected now.</p>
 <h2 id="change-a-fleet">Change a fleet<a class="headerlink" href="#change-a-fleet" title="Permanent link">&para;</a></h2>
 <p>The changes are the ones you make on one JVM: <code>set logger</code>, <code>reset logger</code>, <code>reset loggers</code>,
-<code>set handler</code>, <code>reset handler</code>, <code>reset handlers</code>, <code>add rule drop|trim</code>, <code>alter rule</code>, <code>reset rule</code> and
-<code>reset rules</code>. A tier is <code>for &lt;duration&gt;</code> or <code>sticky</code>; without one it is <code>for 4h</code>. <code>session</code> doesn't exist
+<code>set handler</code>, <code>reset handler</code>, <code>reset handlers</code>, <code>set default-handler</code>, <code>reset default-handler</code>,
+<code>add rule drop|trim</code>, <code>alter rule</code>, <code>reset rule</code> and <code>reset rules</code>. A tier is <code>for &lt;duration&gt;</code> or <code>sticky</code>; without one it is <code>for 4h</code>. <code>session</code> doesn't exist
 for a fleet. As on one JVM, <code>set logger</code> lets the records through the default handlers too, such as a
 console that would drop them, until the setting ends (<a href="../../how-to/raise-a-level/">Raise a level</a>);
 <code>--keep-handlers</code> changes only the logger. Where an instance's handlers can't follow, its row is still
@@ -2539,7 +2561,43 @@ Apply to fleet orders? [Y/n]
 doesn't answer is named, and the list is made from the others; the change still goes to every instance.
 With a pattern, <code>logctl --fleet orders set logger '*.OrderService' DEBUG</code> lists what it matches to pick from;
 each logger you pick is saved as a setting, and a revision, of its own. In a script (with <code>--yes</code> or <code>--json</code>,
-or without a terminal) nothing is asked: give the command in full, with the logger's exact name.</p>
+or without a terminal) nothing is asked: give the command in full. A pattern there needs <code>--yes</code>, as on one
+JVM, and is matched against the loggers of every connected instance; every match is saved by its exact name,
+in one revision:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop set logger '*.OrderService' TRACE for 10m --yes
+Fleet shop, revision 21 (saved).
+  com.acme.shop.OrderService → TRACE (for 10m)
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied
+3 of 3 connected nodes applied it.
+</code></pre></div>
+<p>If an instance doesn't answer, what the pattern matches isn't known, and nothing is changed (exit 8). At most
+100 loggers can match. <code>reset logger</code> takes a pattern too, matched against the fleet's own settings, so it
+needs no instance:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop reset logger 'com.acme.shop.*'
+Fleet shop, revision 25 (saved).
+  Removed level DEBUG on com.acme.shop (for 59m 52s).
+  Removed level TRACE on com.acme.shop.OrderService (for 9m 51s).
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  applied
+3 of 3 connected nodes applied it.
+</code></pre></div>
+<p><code>--force</code> sets the loggers under the logger that have a level of their own too, as on one JVM. Each instance
+finds its own, also one that starts later, and says how many it set:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop set logger com.acme.shop DEBUG for 1h --force
+Fleet shop, revision 20 (saved).
+  com.acme.shop → DEBUG (for 1h), and the loggers under it
+NODE    STATE    DETAIL
+shop-1  applied  level on com.acme.shop: also set 2 loggers under it.
+shop-2  applied  level on com.acme.shop: also set 2 loggers under it.
+shop-3  applied  level on com.acme.shop: also set 2 loggers under it.
+3 of 3 connected nodes applied it.
+</code></pre></div>
+<p>Resetting the logger, or setting it again without <code>--force</code>, puts the loggers under it back.</p>
 <p>A complete change shows one row per instance:</p>
 <div class="highlight"><pre><span></span><code>Fleet orders, revision 1 (saved).
   com.acme.orders.Payments → DEBUG (for 30m)
@@ -2641,6 +2699,23 @@ shop-3  applied  handler file: no-such-handler, this node has no handler file; i
 <p>The same happens when a handler setting ends. A handler that only follows a raised logger has no setting
 of its own to reset: <code>reset handler</code> says so, and to keep the handlers as they are, set the logger again
 with <code>--keep-handlers</code>.</p>
+<h3 id="choose-the-default-handlers">Choose the default handlers<a class="headerlink" href="#choose-the-default-handlers" title="Permanent link">&para;</a></h3>
+<p><code>set default-handler &lt;name&gt;...</code> chooses which handlers follow a raised logger on every instance, as on one
+JVM, and <code>reset default-handler</code> goes back to the automatic choice. It is kept until it is reset. The names are
+checked as for <code>set handler</code>. An instance that has some of the names uses those, and its row names the
+others; one that has none of them says so, as for a handler it hasn't got:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop set default-handler file
+Fleet shop, revision 23 (saved).
+  default handlers → file
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+shop-3  partly   default handlers: waiting (handler-not-yet), none of the handlers file is there yet; waiting for their names.
+2 of 3 connected nodes applied it.
+The change is saved: the nodes that didn't apply it say why above.
+</code></pre></div>
+<p>The handlers that follow the loggers the fleet raises change with it: those that left stop following, and the
+new ones follow.</p>
 <p>Every change is recorded on the hub, in the fleet's audit file, and on each instance
 (<a href="../../reference/audit-log/">Audit log</a>). The operator is the account that ran <code>logctl</code>, or the user
 behind <code>sudo -u</code>. Where several people share one account, as with <code>kubectl exec</code>, put a name in
