@@ -57,6 +57,10 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   or a `:reload` doesn't undo them, and the audit line of each re-applied setting names the fleet setting.
   Servers on one host are told apart by `jboss.node.name`. Until now the agent ignored `--hub` on WildFly
   (issue #473; `doc/specs/hub-wildfly.md`).
+- **Try LogAperture Hub on Azure.** `examples/azure` in the repository sets up a hub and a sample shop on three
+  load-balanced instances in your own Azure subscription, on App Service or AKS, with the instances' combined logs in
+  Log Analytics. One command each sets it up, shows its status and cost, pauses it, resumes it and deletes it. Start
+  with `examples/azure/GETTING-STARTED.md` (issue #484; `doc/specs/azure-test-environments.md`).
 
 ### Changed
 

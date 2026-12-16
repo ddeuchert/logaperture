@@ -54,6 +54,14 @@ Logger levels, handler levels, the default handlers, `drop` and `trim` [rules](.
 storm detection can be set for a fleet, `for` a while or `sticky`. `session` changes can't, and neither can
 `reset --to-native` or recipes. No message text goes through the hub: `storms` on a fleet leaves it out.
 
+## Try it on Azure
+
+To see a hub at work before you set up your own, the repository has ready-made test environments for your
+own Azure subscription: a hub and a sample shop on three load-balanced instances, on App Service or on AKS, with
+their combined logs. One command sets one up, and one deletes it. See
+[Getting started](https://github.com/ddeuchert/logaperture/blob/develop/examples/azure/GETTING-STARTED.md), which
+also says what it costs.
+
 ## In this section
 
 - [Set up a hub](set-up-a-hub.md) on a Linux host, or [on AKS](set-up-a-hub-on-aks.md).
