@@ -1569,6 +1569,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Read from a fleet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#storms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Storms
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#export-an-instances-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export an instance's settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2481,6 +2509,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Read from a fleet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#storms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Storms
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#export-an-instances-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export an instance's settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2721,7 +2777,7 @@ new ones follow.</p>
 behind <code>sudo -u</code>. Where several people share one account, as with <code>kubectl exec</code>, put a name in
 <code>--reason</code>.</p>
 <h2 id="read-from-a-fleet">Read from a fleet<a class="headerlink" href="#read-from-a-fleet" title="Permanent link">&para;</a></h2>
-<p><code>status</code>, <code>list loggers</code>, <code>list handlers</code>, <code>list rules</code>, <code>doctor</code>, <code>top</code> and <code>env</code> run on every
+<p><code>status</code>, <code>list loggers</code>, <code>list handlers</code>, <code>list rules</code>, <code>doctor</code>, <code>top</code>, <code>env</code> and <code>storms</code> run on every
 connected instance and show one section each, as on one JVM:</p>
 <div class="highlight"><pre><span></span><code>=== orders-1 ===
 Instance: orders-1 (logaperture.instanceId)
@@ -2747,6 +2803,57 @@ com.acme.orders.Payments  —           DEBUG      FOR, reverts 00:15:02 (in 29m
 
 1 of 1 node done.
 </code></pre></div>
+<h3 id="storms">Storms<a class="headerlink" href="#storms" title="Permanent link">&para;</a></h3>
+<p><code>enable storms</code> and <code>disable storms</code> switch <a href="../../how-to/storms/">storm detection</a> on every instance,
+<code>for 4h</code> when no tier is given:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop enable storms --reason incident-7
+Fleet shop, revision 26 (saved).
+  storm detection → enabled (for 4h)
+NODE    STATE    DETAIL
+shop-1  applied
+shop-2  applied
+2 of 2 connected nodes applied it.
+</code></pre></div>
+<p>When the setting ends, each instance goes back to the position it started with: its
+<code>--storm-detection</code> argument, or off.</p>
+<p><code>storms</code> shows each instance's storms. The message text and the sample stay on the instance, so a storm
+is shown by its logger, level, exception and top frames:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop storms
+=== shop-1 ===
+[ONGOING]  com.acme.shop.PaymentService  java.io.IOException  ERROR
+           at Shop.lambda$main$0(Shop.java:25)
+           at java.base/java.lang.Thread.run(Thread.java:1583)
+           started 2026-12-16T00:40:39.775618105Z (26s ago) — 3,912 events — ~8,781/min
+
+1 storm tracked — 1 ongoing, 0 ended. measured since 2026-12-16T00:40:39.761382741Z.
+Message text and samples are left out: they don't go through the hub. Open the log, or use --target, to read them.
+
+=== shop-2 ===
+[ONGOING]  com.acme.shop.PaymentService  java.io.IOException  ERROR
+           at Shop.lambda$main$0(Shop.java:25)
+           at java.base/java.lang.Thread.run(Thread.java:1583)
+           started 2026-12-16T00:40:39.771596907Z (26s ago) — 1,306 events — ~2,931/min
+
+1 storm tracked — 1 ongoing, 0 ended. measured since 2026-12-16T00:40:39.762272820Z.
+Message text and samples are left out: they don't go through the hub. Open the log, or use --target, to read them.
+
+2 of 2 nodes done.
+</code></pre></div>
+<p>To read the message, open the instance's log, or run <code>logctl --target … storms</code>.</p>
+<h3 id="export-an-instances-settings">Export an instance's settings<a class="headerlink" href="#export-an-instances-settings" title="Permanent link">&para;</a></h3>
+<p><code>export vendor-defaults</code> writes one instance's <a href="../../vendors/vendor-defaults/">vendor defaults file</a>, as on one
+JVM. Name the instance with <code>--node</code>; on a terminal, <code>logctl</code> lists them to pick from:</p>
+<div class="highlight"><pre><span></span><code>$ logctl --fleet shop export vendor-defaults --node shop-1
+# Exported by logctl export vendor-defaults, 2026-12-16T00:42:33Z, agent 1.1.0-alpha.2-SNAPSHOT
+# Started from: no vendor defaults file
+schemaVersion: 1
+loggers:
+  - name: com.acme.shop.OrderService
+    level: DEBUG
+Exported from node shop-1 of fleet shop. The fleet's sticky settings are in it: once the file ships with the application, reset them on the fleet, or a rule in both places is applied twice.
+</code></pre></div>
+<p>The file holds the fleet's <code>sticky</code> settings as the instance applies them. Once it ships with the application,
+reset those settings on the fleet.</p>
 <h2 id="exit-codes">Exit codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

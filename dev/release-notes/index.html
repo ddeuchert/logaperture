@@ -3316,6 +3316,10 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
   <code>'*.OrderService'</code> works in scripts with <code>--yes</code>, matched on every connected instance and saved as one
   change; <code>reset logger</code> takes a pattern too; and <code>set default-handler</code> / <code>reset default-handler</code> choose which
   handlers follow a raised logger on every instance (issue #474).</li>
+<li><strong>Storms and <code>export vendor-defaults</code> on a fleet.</strong> <code>logctl --fleet &lt;name&gt; enable storms</code> / <code>disable storms</code>
+  switch storm detection on every instance; <code>storms</code> shows each instance's storms by logger, level, exception
+  and top frames, leaving the message text on the instance; and <code>export vendor-defaults --node &lt;name&gt;</code> writes
+  one instance's vendor defaults file (issue #474).</li>
 <li><strong><code>logctl</code> asks for missing parts with <code>--fleet</code> and <code>--target</code> too.</strong> On a terminal, <code>set</code>, <code>reset</code>,
   <code>add rule</code>, <code>alter rule</code> and <code>list</code> ask the same questions as on one JVM. The loggers and handlers to pick
   from are those of every instance, saying where they differ; the complete command is shown and confirmed once.
