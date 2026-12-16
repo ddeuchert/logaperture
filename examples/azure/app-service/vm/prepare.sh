@@ -28,6 +28,9 @@ if ! command -v javac > /dev/null; then
   apt_opts=(-o DPkg::Lock::Timeout=300 -o Acquire::Retries=3)
   : > /var/log/logaperture-test-apt.log
   for try in 1 2 3 4 5; do
+    # An install that was stopped leaves dpkg half done, and apt-get refuses to install until it is finished. If an
+    # earlier dpkg still holds the lock this fails, apt-get waits for the lock, and the next try finishes it.
+    dpkg --configure -a >> /var/log/logaperture-test-apt.log 2>&1 || true
     if { apt-get "${apt_opts[@]}" update -q && apt-get "${apt_opts[@]}" install -yq openjdk-21-jdk-headless; } >> /var/log/logaperture-test-apt.log 2>&1; then
       break
     fi

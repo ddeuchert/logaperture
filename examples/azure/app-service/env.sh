@@ -29,7 +29,7 @@ wait_ssh() {
   die "couldn't reach the VM with SSH: $(tail -1 "$state/last-error")"
 }
 start_vm() {
-  local p; p=$(power); [ -n "$p" ] || die "couldn't read the VM's state: $(tail -1 "$state/last-error")"
+  local p; p=$(power) && [ -n "$p" ] || die "couldn't read the VM's state: $(tail -1 "$state/last-error")"
   if [ "$p" != running ]; then say "Starting the hub's VM"; azc vm start -g "$RG" -n hub-vm -o none; fi
   now_on; wait_ssh
 }
