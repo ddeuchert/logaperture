@@ -9,6 +9,9 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Fixed
 
+- **Storm detection counts each record once on `java.util.logging` and WildFly.** A record that reached
+  several handlers was counted once for each, and twice for a file handler, so a console and a file handler
+  made one record three events: storms were found sooner and reported larger than they were (issue #500).
 - **`--json` no longer asks a question.** On a terminal, `logctl set logger '<pattern>' <level>
   --json` listed the matching loggers and asked which to change, printing the questions ahead of the
   JSON. It now fails with exit code 2 and asks for `--yes`, as it already did off a terminal and as

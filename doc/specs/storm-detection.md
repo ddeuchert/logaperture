@@ -355,6 +355,26 @@ grew the chain without limit. Both `install*` methods now follow
 they walk the leading run of LogAperture filters and rebuild it as `Rule -> Storm -> base`
 whenever it isn't already in that shape.
 
+**One record, one event (issue [#500](https://github.com/ddeuchert/logaperture/issues/500)).** The
+filter is on every handler, so a record reaches it once for each handler of its logger and of the
+loggers above it, and a handler may ask its filter more than once: the JDK's `FileHandler` asks,
+then `StreamHandler.publish` asks again. Counting every ask made a record that reached a console
+and a file handler three events, and storms were found sooner and reported larger than they were.
+The filter now remembers, per thread, the sequence number and identity hash of the record it last
+observed, and passes a record it has just observed straight to the verdict. Both, because a bridge
+may give every record the same sequence number; a new record is still a new object. Filters are only on handlers
+attached to loggers, never inside another handler (an async handler's own filter is asked on the
+logging thread), so all the asks for one record come in a row on its thread. It keeps a number,
+not the record, so nothing the record references is kept alive. Log4j 2 observes once per
+configuration and has no such repeat.
+
+One case this can't tell apart: an application that logs the **same `LogRecord` object** again and
+again in a row, such as a cached heartbeat record. Each log call is then the same object with the
+same number, exactly as a `FileHandler`'s second ask is, so the run is counted as one event. Only
+time could separate them, at the cost of a clock read on every observed record; reusing one record
+object across log calls is rare enough not to pay that on every application's hot path. A storm from
+such a record isn't detected; it is still logged as before.
+
 ## Reconfiguration and lifecycle
 
 Installed once per context at the same `installContext` point `TopService` / `DoctorService`

@@ -48,6 +48,20 @@ final class JulStormFilter implements Filter {
     /** Sampled once per storm engagement, never per event -- doc/specs/storm-detection.md "Detection algorithm". */
     private static final int MAX_TOP_FRAMES = 5;
 
+    /**
+     * Issue #500: the record this thread last observed, as its sequence number and identity hash, so a record is
+     * counted once. A record reaches every handler of its logger and of the loggers above it, one after the other on
+     * the logging thread, and a handler may ask its filter more than once: the JDK's {@code FileHandler} asks, then
+     * its {@code StreamHandler.publish} asks again. Filters are only on handlers attached to loggers (never inside
+     * another handler), so every ask for one record comes in a row on its thread.
+     *
+     * <p>Both numbers, because a bridge may give every record the same sequence number: a new record is then still
+     * told apart by its identity. Numbers, not the record: holding the record would keep it, and what it references,
+     * alive until the thread logs again. One case this can't tell apart is the same {@code LogRecord} object logged
+     * again and again in a row: it is counted once (doc/specs/storm-detection.md, "One record, one event").
+     */
+    private static final ThreadLocal<long[]> LAST_OBSERVED = ThreadLocal.withInitial(() -> new long[] {-1, 0});
+
     private final Filter delegate;
     private final StormObserver observer;
 
@@ -73,6 +87,14 @@ final class JulStormFilter implements Filter {
         if (!observer.isActive()) {
             return delegate == null || delegate.isLoggable(record);
         }
+        long[] last = LAST_OBSERVED.get();
+        long sequence = record.getSequenceNumber();
+        int identity = System.identityHashCode(record);
+        if (last[0] == sequence && last[1] == identity) {
+            return delegate == null || delegate.isLoggable(record); // seen by an earlier handler, or ask (#500)
+        }
+        last[0] = sequence;
+        last[1] = identity;
         try {
             // Issue #147: the event's fields go to the detector directly; the record itself is the
             // source RECORD_DETAILS renders from if this event engages a storm. Nothing per event.
