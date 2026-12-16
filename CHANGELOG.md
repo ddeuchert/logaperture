@@ -70,6 +70,9 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Fixed
 
+- **Storm detection counts each record once on `java.util.logging` and WildFly.** A record that reached
+  several handlers was counted once for each, and twice for a file handler, so a console and a file handler
+  made one record three events: storms were found sooner and reported larger than they were (issue #500).
 - **Two `logctl` commands at the same time no longer disturb each other.** Looking for the application's JVM, one
   could make the other print a thread dump in front of its result, which then couldn't be read as JSON. `logctl`
   now leaves other `logctl` processes alone (issue #492).
