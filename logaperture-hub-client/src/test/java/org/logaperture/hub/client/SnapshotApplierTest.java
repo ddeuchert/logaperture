@@ -240,10 +240,22 @@ class SnapshotApplierTest {
     }
 
     @Test
+    void stormDetectionIsReplacedWithoutAResetAndToldWhenItEnds() {
+        applier.newSession("s1");
+        apply("s1", 1, Setting.storms("s-1", true, Setting.Tier.FOR, 60_000L, null, "alice", 1L, null));
+        engine.calls.clear();
+        apply("s1", 2, Setting.storms("s-2", false, Setting.Tier.FOR, 60_000L, null, "alice", 1L, null));
+        assertEquals(List.of("apply s-2 60s"), engine.calls, "removing s-1 would put the starting position back");
+        nanos.addAndGet(60_000_000_000L);
+        applier.retry();
+        assertEquals(List.of("s-2@20"), engine.ended, "M11: back to how the node started, also without the hub");
+    }
+
+    @Test
     void aSettingOfAKindThisNodeDoesntKnowIsUnsupportedAndTheRestApply() {
         applier.newSession("s1");
         Snapshot snapshot = Snapshot.read(org.logaperture.hub.protocol.Json.parseObject("{\"sequence\":1,"
-                + "\"revision\":7,\"settings\":[{\"id\":\"s-1\",\"kind\":\"storms\",\"tier\":\"sticky\"},"
+                + "\"revision\":7,\"settings\":[{\"id\":\"s-1\",\"kind\":\"spread\",\"tier\":\"sticky\"},"
                 + "{\"id\":\"l-1\",\"kind\":\"level\",\"logger\":\"com.acme\",\"level\":\"DEBUG\","
                 + "\"tier\":\"sticky\",\"operator\":\"alice\",\"setAtMillis\":1},"
                 + "{\"id\":\"l-2\",\"kind\":\"level\",\"logger\":\"com.b\",\"level\":\"DEBUG\","
@@ -255,7 +267,7 @@ class SnapshotApplierTest {
         assertEquals(Result.APPLIED, byId.get("l-1").result());
         assertEquals(Result.UNSUPPORTED, byId.get("s-1").result());
         assertEquals(Messages.SettingResult.UNKNOWN_SETTING, byId.get("s-1").code());
-        assertEquals("This node's version doesn't know 'storms' settings.", byId.get("s-1").message());
+        assertEquals("This node's version doesn't know 'spread' settings.", byId.get("s-1").message());
         assertEquals("This node's version doesn't know 'spread' in a setting.", byId.get("l-2").message());
     }
 

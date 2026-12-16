@@ -59,6 +59,16 @@ class FleetChangeTest {
     }
 
     @Test
+    void stormDetectionChangesSurviveTheWireAndNeedATier() {
+        FleetChange enable = FleetChange.storms(true, Setting.Tier.FOR, 3_600_000L, "incident", "alice", REQUEST);
+        assertEquals(FleetChange.Kind.ENABLE_STORMS, enable.kind());
+        assertEquals(enable, roundTrip(enable));
+        FleetChange disable = FleetChange.storms(false, Setting.Tier.STICKY, null, null, "alice", REQUEST);
+        assertEquals(disable, roundTrip(disable));
+        assertThrows(JsonException.class, () -> FleetChange.storms(true, null, null, null, "alice", REQUEST));
+    }
+
+    @Test
     void severalLoggersForceAndTheDefaultHandlersSurviveTheWire() {
         List<FleetChange> changes = List.of(
                 FleetChange.setLevels(List.of("a.One", "b.Two"), "DEBUG", Setting.Tier.FOR, 60_000L, false, true, null,

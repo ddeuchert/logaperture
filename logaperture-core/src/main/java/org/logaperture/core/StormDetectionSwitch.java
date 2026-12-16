@@ -143,6 +143,8 @@ public final class StormDetectionSwitch {
             throw new CapabilityDeniedException(Capability.PERSIST);
         }
         Instant now = Instant.now();
+        // 'hub' for a fleet's setting (doc/specs/hub.md C17), as the level and handler services audit it
+        String source = CallOrigin.source("jmx");
         boolean previous;
         synchronized (this) {
             previous = enabled;
@@ -155,11 +157,11 @@ public final class StormDetectionSwitch {
             if (tier == PersistenceTier.SESSION) {
                 stateStore.removeStormDetection();
             } else {
-                stateStore.saveStormDetection(new StormDetectionSetting(enable, tier, expiresAt, reason, now, "jmx"));
+                stateStore.saveStormDetection(new StormDetectionSetting(enable, tier, expiresAt, reason, now, source));
             }
             moveTo(enable);
         }
-        auditLog.record(new AuditRecord(now, principal, "jmx", AUDIT_NAME, position(previous), position(enable),
+        auditLog.record(new AuditRecord(now, principal, source, AUDIT_NAME, position(previous), position(enable),
                 reason, AuditRecord.Action.MUTATION, null, AuditRecord.Target.SWITCH));
         return new Change(enable, previous, true, now, startedEnabled, tier, expiresAt);
     }

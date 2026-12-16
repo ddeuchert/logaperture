@@ -197,6 +197,7 @@ final class SnapshotApplier {
         Set<String> replacedLoggers = new HashSet<>();
         Set<String> replacedHandlers = new HashSet<>();
         boolean replacedDefaultHandlers = false;
+        boolean replacedStorms = false;
         for (Setting wanted : toApply) {
             Held added = new Held(wanted, end(now, wanted), applyOne(wanted, now, snapshot.revision()));
             next.put(wanted.id(), added);
@@ -206,6 +207,8 @@ final class SnapshotApplier {
                 replacedHandlers.add(wanted.handler());
             } else if (wanted.kind() == Setting.Kind.DEFAULT_HANDLERS && added.outcome.ok()) {
                 replacedDefaultHandlers = true;
+            } else if (wanted.kind() == Setting.Kind.STORMS && added.outcome.ok()) {
+                replacedStorms = true;
             }
         }
         for (Held gone : held.values()) {
@@ -220,6 +223,9 @@ final class SnapshotApplier {
             }
             if (gone.applied.kind() == Setting.Kind.DEFAULT_HANDLERS && replacedDefaultHandlers) {
                 continue; // and for the default handlers
+            }
+            if (gone.applied.kind() == Setting.Kind.STORMS && replacedStorms) {
+                continue; // and for storm detection
             }
             boolean removedByThisRevision = snapshot.revision() == revision + 1 && gone.endNanos - now > 0;
             engine.remove(gone.applied, snapshot.revision(), removedByThisRevision ? snapshot.request() : null,
@@ -299,12 +305,15 @@ final class SnapshotApplier {
     }
 
     /**
-     * Tells the engine about each applied handler setting whose time is up (M5): the engine has put the handler back
-     * by itself, and a logger the fleet still raises should have it follow again. Once per setting.
+     * Tells the engine about each applied handler or storm detection setting whose time is up (M5, M11): the engine
+     * has put the handler back by itself, and a logger the fleet still raises should have it follow again; storm
+     * detection goes back to the position the node started with. Once per setting, even while the hub is away.
      */
     private void tellEnded(long now) {
         for (Held entry : held.values()) {
-            if (entry.applied.kind() == Setting.Kind.HANDLER && entry.outcome.ok() && !entry.endedTold
+            boolean endsItself = entry.applied.kind() == Setting.Kind.HANDLER
+                    || entry.applied.kind() == Setting.Kind.STORMS; // the node puts storm detection back (M11)
+            if (endsItself && entry.outcome.ok() && !entry.endedTold
                     && entry.endNanos != Long.MAX_VALUE && now - entry.endNanos >= 0) {
                 entry.endedTold = true;
                 try {

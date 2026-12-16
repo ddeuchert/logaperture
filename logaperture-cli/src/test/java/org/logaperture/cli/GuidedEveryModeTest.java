@@ -657,6 +657,8 @@ class GuidedEveryModeTest {
         outBytes.reset();
         hub.settings.add(org.logaperture.hub.protocol.Setting.defaultHandlers("d-1", List.of("CONSOLE"), "alice", 1L,
                 null));
+        hub.settings.add(org.logaperture.hub.protocol.Setting.storms("s-1", true,
+                org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L, null)); // not offered
         exit = fleet(answers("1", ""), true, "reset");
 
         assertEquals(CliError.OK, exit, err());

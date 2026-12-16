@@ -443,9 +443,9 @@ final class HelpTopics {
                             "The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset "
                                     + "loggers`, `set handler <name> <level>|AUTO`, `reset handler <name>`, `reset "
                                     + "handlers`, `set default-handler <name>...`, `reset default-handler`, `add rule "
-                                    + "drop|trim <logger>`, `alter rule <id>`, `reset rule <id>` and `reset rules`, "
-                                    + "with the options they take on one JVM, `--force` and `--keep-handlers` "
-                                    + "included. A tier is `for <duration>` or `sticky`, never `session`; without one "
+                                    + "drop|trim <logger>`, `alter rule <id>`, `reset rule <id>`, `reset rules`, "
+                                    + "`enable storms` and `disable storms`, with the options they take on one JVM, "
+                                    + "`--force` and `--keep-handlers` included. A tier is `for <duration>` or `sticky`, never `session`; without one "
                                     + "it is `for 4h`. A reset leaves `sticky` settings unless `--include-sticky` is "
                                     + "given; the default handlers are kept until `reset default-handler`.",
                             "A logger pattern in `set logger` is matched against the loggers of every connected "
@@ -463,8 +463,16 @@ final class HelpTopics {
                             "On a terminal, every change and `list` ask for anything left out, as on one JVM, "
                                     + "and a pattern lists the loggers it matches to pick from. The lists cover "
                                     + "every connected node and say where they differ.",
-                            "The reads: `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top` "
-                                    + "and `env`, with the options they take on one JVM. A read runs on every "
+                            "Storm detection set on a fleet replaces each node's own position until the setting "
+                                    + "ends, then each node goes back to the position it started with. `storms` shows "
+                                    + "each node's storms by logger, level, exception and top frames, without the "
+                                    + "message text or the sample: no message text goes through the hub. Open the "
+                                    + "log, or use `--target`, to read them.",
+                            "`export vendor-defaults` writes one node's file, as on one JVM: the node `--node` "
+                                    + "names, or on a terminal the one you pick. It holds the fleet's `sticky` "
+                                    + "settings; once the file ships with the application, reset them on the fleet.",
+                            "The reads: `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top`, "
+                                    + "`env` and `storms`, with the options they take on one JVM. A read runs on every "
                                     + "connected node, or the one `--node` names, and shows one section per node; "
                                     + "`doctor` adds the `hub.*` checks of each node's link to the hub. With `--json` "
                                     + "it gives one document: the fleet, and each node's own `--json` output under "

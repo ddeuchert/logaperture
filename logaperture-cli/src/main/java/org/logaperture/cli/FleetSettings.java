@@ -64,9 +64,9 @@ final class FleetSettings {
                 handlers.add(new HandlerInfoData(setting.handler(), null, false, null, null, true,
                         auto ? null : setting.level(), auto ? "AUTO" : "FIXED", setting.tier().name(), expiresAt, null,
                         null, null));
-            } else {
+            } else if (setting.kind() == Setting.Kind.DROP || setting.kind() == Setting.Kind.TRIM) {
                 rules.add(rule(setting, expiresAt));
-            }
+            } // storm detection has no reset to offer (M11)
         }
         InvocationHandler lists = (proxy, method, args) -> switch (method.getName()) {
             case "listLoggers" -> loggers;

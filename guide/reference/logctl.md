@@ -659,7 +659,7 @@ logctl list fleets
 
 Run on the hub's host, as the hub's account, like `logctl hub`. The hub saves the change as the fleet's next revision and sends it to every node of the fleet; `logctl` then waits for the connected nodes and shows one row per node: `applied`, `partly` (with what didn't apply), or `out of date`. For example: `logctl --fleet orders set logger com.acme DEBUG for 30m`.
 
-The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset loggers`, `set handler <name> <level>|AUTO`, `reset handler <name>`, `reset handlers`, `set default-handler <name>...`, `reset default-handler`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule <id>` and `reset rules`, with the options they take on one JVM, `--force` and `--keep-handlers` included. A tier is `for <duration>` or `sticky`, never `session`; without one it is `for 4h`. A reset leaves `sticky` settings unless `--include-sticky` is given; the default handlers are kept until `reset default-handler`.
+The changes: `set logger <logger> <level>`, `reset logger <logger>`, `reset loggers`, `set handler <name> <level>|AUTO`, `reset handler <name>`, `reset handlers`, `set default-handler <name>...`, `reset default-handler`, `add rule drop|trim <logger>`, `alter rule <id>`, `reset rule <id>`, `reset rules`, `enable storms` and `disable storms`, with the options they take on one JVM, `--force` and `--keep-handlers` included. A tier is `for <duration>` or `sticky`, never `session`; without one it is `for 4h`. A reset leaves `sticky` settings unless `--include-sticky` is given; the default handlers are kept until `reset default-handler`.
 
 A logger pattern in `set logger` is matched against the loggers of every connected node, and each match is saved by its exact name, all in one revision. On a terminal you pick from the matches; in a script it needs `--yes`, as on one JVM, and when a node doesn't answer nothing is changed (exit 8). At most 100 loggers match. A pattern in `reset logger` is matched against the fleet's own settings. A rule names its logger exactly.
 
@@ -667,7 +667,11 @@ A handler is named as `list handlers` names it. A name no connected node has is 
 
 On a terminal, every change and `list` ask for anything left out, as on one JVM, and a pattern lists the loggers it matches to pick from. The lists cover every connected node and say where they differ.
 
-The reads: `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top` and `env`, with the options they take on one JVM. A read runs on every connected node, or the one `--node` names, and shows one section per node; `doctor` adds the `hub.*` checks of each node's link to the hub. With `--json` it gives one document: the fleet, and each node's own `--json` output under `instances`.
+Storm detection set on a fleet replaces each node's own position until the setting ends, then each node goes back to the position it started with. `storms` shows each node's storms by logger, level, exception and top frames, without the message text or the sample: no message text goes through the hub. Open the log, or use `--target`, to read them.
+
+`export vendor-defaults` writes one node's file, as on one JVM: the node `--node` names, or on a terminal the one you pick. It holds the fleet's `sticky` settings; once the file ships with the application, reset them on the fleet.
+
+The reads: `status`, `list loggers`, `list handlers`, `list rules`, `doctor`, `top`, `env` and `storms`, with the options they take on one JVM. A read runs on every connected node, or the one `--node` names, and shows one section per node; `doctor` adds the `hub.*` checks of each node's link to the hub. With `--json` it gives one document: the fleet, and each node's own `--json` output under `instances`.
 
 Without `--fleet`, on a terminal, `logctl` lists the fleets and asks; otherwise it is exit 2. A name the hub doesn't know is exit 2, naming fleets with similar names. `list fleets` warns about fleets whose names look alike: a node with a mistyped fleet in its `--hub` address makes a fleet of its own.
 

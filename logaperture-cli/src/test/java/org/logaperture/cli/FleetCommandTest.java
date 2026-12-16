@@ -473,11 +473,9 @@ class FleetCommandTest {
             {"--fleet", "k", "set", "logger", "com.acme", "DEBUG", "--keep-handlers", "--to-native"},
             {"--fleet", "k", "reset", "loggers", "--keep-handlers"},
             {"--fleet", "k", "apply", "recipe", "x"},
-            {"--fleet", "k", "storms"},
             {"--fleet", "k", "list", "recipes"},
             {"--fleet", "k", "list"},
             {"--fleet", "k", "status", "--wait", "5s"},
-            {"--fleet", "k", "export", "vendor-defaults"},
             {"--fleet", "k", "--node", "n-1", "reset", "loggers"},
             {"--fleet", "k", "reset", "logger", "com.acme", "--to-native"},
             {"--fleet", "k", "add", "rule", "drop", "com.acme"},
@@ -496,8 +494,8 @@ class FleetCommandTest {
         run("", false, "--fleet", "k", "reset", "logger", "com.acme", "--to-native");
         assertTrue(err().contains("it lasts until the JVM restarts, and a fleet's settings outlive restarts"), err());
         err.reset();
-        run("", false, "--fleet", "k", "storms");
-        assertTrue(err().contains("and the reads 'status', 'list loggers'"), "the reads are named too: " + err());
+        run("", false, "--fleet", "k", "list", "recipes");
+        assertTrue(err().contains("Reads with --fleet: 'status', 'list loggers'"), "the reads are named too: " + err());
     }
 
     @Test
@@ -704,15 +702,70 @@ class FleetCommandTest {
     void aReadShowsEachNodeAsOneJvmWouldShowIt() {
         twoNodes();
         assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "status"), err());
-        // as on one JVM, less storm detection, which managed nodes don't have (#10)
-        String storms = "Storm detection: enabled\n\n";
-        String expectedA = direct(Commands.status(false), hub.agents.get("id-a")).replace(storms, "");
-        String expectedB = direct(Commands.status(false), hub.agents.get("id-b")).replace(storms, "");
+        // as on one JVM, storm detection included (doc/specs/hub-more-commands.md M11)
+        String expectedA = direct(Commands.status(false), hub.agents.get("id-a"));
+        String expectedB = direct(Commands.status(false), hub.agents.get("id-b"));
         assertEquals("=== orders-a ===\n" + expectedA + "\n=== orders-b ===\n" + expectedB + "\n2 of 2 nodes done.\n",
                 out());
         assertTrue(expectedA.contains("com.acme"), expectedA);
-        assertFalse(hub.reads.stream().anyMatch(read -> read.contains("torm")),
-                "storms aren't asked of a managed node (#10): " + hub.reads);
+        assertTrue(expectedA.contains("Storm detection: enabled"), expectedA);
+    }
+
+    @Test
+    void stormsThroughTheHubSayWhereInTheCodeAndThatTheTextIsLeftOut() {
+        twoNodes();
+        // as a node answers through the hub (HubEngine.withoutText): no message, no sample
+        hub.agents.get("id-a").stormReport = new org.logaperture.control.jmx.StormReportData(List.of(
+                new org.logaperture.control.jmx.StormData("com.acme.Svc", "ERROR", "java.io.IOException", null,
+                        List.of("com.acme.Svc.save(Svc.java:42)", "com.acme.Svc.run(Svc.java:17)"), "ONGOING",
+                        java.time.Instant.now().minusSeconds(120).toString(), java.time.Instant.now().toString(), null,
+                        5_000, null, 0, "system")), 1, 1, null, 0, true, null);
+
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "storms"), err());
+
+        assertTrue(out().contains("[ONGOING]  com.acme.Svc  java.io.IOException  ERROR\n"
+                + "           at com.acme.Svc.save(Svc.java:42)\n"
+                + "           at com.acme.Svc.run(Svc.java:17)\n"), out());
+        assertFalse(out().contains("null"), out());
+        assertTrue(out().contains("Message text and samples are left out: they don't go through the hub."), out());
+        assertTrue(out().contains("=== orders-b ===\nNo log storms detected.\n"), out());
+
+        out.reset();
+        hub.agents.get("id-b").stormReport = new org.logaperture.control.jmx.StormReportData(new ArrayList<>(), 0, 0,
+                null, 0, false, null);
+        run("", false, "--fleet", "KeywordService", "--node", "orders-b", "storms");
+        assertTrue(out().contains("Storm detection is disabled. Enable it with 'logctl --fleet KeywordService enable "
+                + "storms'.\n"), out());
+    }
+
+    @Test
+    void stormDetectionIsAFleetSettingForFourHoursUnlessSaidOtherwise() {
+        FleetChange enable = parsed("--fleet", "k", "enable", "storms", "--reason", "incident 7");
+        assertEquals(FleetChange.Kind.ENABLE_STORMS, enable.kind());
+        assertEquals(Setting.Tier.FOR, enable.tier());
+        assertEquals(14_400_000L, enable.forMillis());
+        assertEquals("incident 7", enable.reason());
+        FleetChange disable = parsed("--fleet", "k", "disable", "storms", "sticky");
+        assertEquals(FleetChange.Kind.DISABLE_STORMS, disable.kind());
+        assertEquals(Setting.Tier.STICKY, disable.tier());
+        assertThrows(CliError.class, () -> parsed("--fleet", "k", "enable", "storms", "session"));
+    }
+
+    @Test
+    void anExportComesFromOneNodeNamedOrPicked() {
+        twoNodes();
+        hub.agents.get("id-a").exportVendorDefaultsResult = "schemaVersion: 1\nloggers:\n  - name: com.acme\n";
+
+        assertEquals(CliError.USAGE, run("", false, "--fleet", "KeywordService", "export", "vendor-defaults"));
+        assertTrue(err().contains("name it with --node. Fleet KeywordService has orders-a, orders-b."), err());
+
+        out.reset();
+        err.reset();
+        assertEquals(CliError.OK, run("", false, "--fleet", "KeywordService", "--node", "orders-a", "export",
+                "vendor-defaults"), err());
+        assertEquals("schemaVersion: 1\nloggers:\n  - name: com.acme\n", out(), "the file, as on one JVM");
+        assertTrue(err().contains("The fleet's sticky settings are in it"), err());
+        assertEquals(0, hub.agents.get("id-b").exportVendorDefaultsCalls);
     }
 
     @Test

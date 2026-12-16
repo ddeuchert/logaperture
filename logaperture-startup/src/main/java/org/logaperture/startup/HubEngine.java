@@ -32,6 +32,8 @@ import org.logaperture.core.CapabilityDeniedException;
 import org.logaperture.core.InstanceName;
 import org.logaperture.core.spi.UnknownHandlerException;
 import org.logaperture.control.jmx.DoctorFindingData;
+import org.logaperture.control.jmx.StormData;
+import org.logaperture.control.jmx.StormReportData;
 import org.logaperture.control.jmx.LevelControlMXBean;
 import org.logaperture.control.jmx.LevelControlMXBeanImpl;
 import org.logaperture.hub.client.NodeEngine;
@@ -116,11 +118,30 @@ final class HubEngine implements NodeEngine {
                 }
                 return findings;
             }
+            if (method.getName().equals("activeStorms") && result instanceof StormReportData report) {
+                return withoutText(report);
+            }
             return result;
         };
         LevelControlMXBean wrapped = (LevelControlMXBean) Proxy.newProxyInstance(LevelControlMXBean.class
                 .getClassLoader(), new Class<?>[] {LevelControlMXBean.class}, withLinkChecks);
         return new StandardMBean(wrapped, LevelControlMXBean.class, true);
+    }
+
+    /**
+     * A storm report as a read through the hub gives it (doc/specs/hub-more-commands.md M11): without each storm's
+     * message and sample, the two parts that hold message text (C13). The rest says where in the code it is.
+     */
+    static StormReportData withoutText(StormReportData report) {
+        List<StormData> storms = new ArrayList<>();
+        for (StormData storm : report.getStorms()) {
+            storms.add(new StormData(storm.getLoggerName(), storm.getLevel(), storm.getThrowableClass(), null,
+                    storm.getTopFrames(), storm.getStatus(), storm.getFirstEventAt(), storm.getLastEventAt(),
+                    storm.getEndedAt(), storm.getEventCount(), null, 0, storm.getContext()));
+        }
+        return new StormReportData(storms, report.getTrackedCount(), report.getOngoingCount(),
+                report.getMeasurementStartedAt(), report.getNotRetainedCount(), report.isDetectionEnabled(),
+                report.getDetectionChangedAt());
     }
 
     @SuppressWarnings("unchecked")
@@ -263,6 +284,10 @@ final class HubEngine implements NodeEngine {
                     engine.addRuleDropWithId(setting.id(), setting.logger(), matchers(setting),
                             new RuleAttachOptions(setting.reason(), expiresIn, tier), sampleFull);
                 }
+                // As enable|disable storms on one JVM (M11), for this run only: the node ends it when the setting
+                // ends or is removed, and goes back to the position it started with, as a level goes back to its
+                // configured one. The core's own 'for' would switch to the other position instead (T12).
+                case STORMS -> engine.stormDetectionSwitch().set(setting.enabled(), setting.reason());
                 // As an operator's set handler on one JVM; the most specific override wins whatever the order (#135).
                 case HANDLER -> {
                     HandlerRef ref = new HandlerRef(setting.handler());
@@ -298,7 +323,7 @@ final class HubEngine implements NodeEngine {
                 standingHandlers.put(setting.handler(), detail);
             } else if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
                 standingHandlers.put(HandlerRef.DEFAULT_HANDLERS.value(), detail);
-            } else {
+            } else if (setting.kind() != Setting.Kind.STORMS) {
                 standingRules.put(setting.id(), detail);
             }
         }
@@ -401,6 +426,8 @@ final class HubEngine implements NodeEngine {
             } else if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
                 engine.resetDefaultHandlerMembers(false);
                 followAgain();
+            } else if (setting.kind() == Setting.Kind.STORMS) {
+                stormsAsStarted();
             } else {
                 engine.resetRule(setting.id(), true, false); // already gone (it expired) is fine
             }
@@ -413,6 +440,8 @@ final class HubEngine implements NodeEngine {
                 followingLoggers.remove(setting.logger());
             } else if (setting.kind() == Setting.Kind.HANDLER) {
                 standingHandlers.remove(setting.handler());
+            } else if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
+                standingHandlers.remove(HandlerRef.DEFAULT_HANDLERS.value());
             } else {
                 standingRules.remove(setting.id());
             }
@@ -426,6 +455,14 @@ final class HubEngine implements NodeEngine {
      */
     @Override
     public void ended(Setting setting, long revision) {
+        if (setting.kind() == Setting.Kind.STORMS) {
+            Supplier<Outcome> asStarted = () -> {
+                stormsAsStarted();
+                return Outcome.applied();
+            };
+            run(revision, null, setting.operator(), asStarted);
+            return;
+        }
         if (setting.kind() != Setting.Kind.HANDLER) {
             return;
         }
@@ -438,6 +475,14 @@ final class HubEngine implements NodeEngine {
             return Outcome.applied();
         };
         run(revision, null, setting.operator(), followIt);
+    }
+
+    /** Storm detection back to the position this JVM started with (M11): its agent argument, or off. */
+    private void stormsAsStarted() {
+        org.logaperture.core.StormDetectionSwitch storms = engine.stormDetectionSwitch();
+        if (storms.current().enabled() != storms.startedEnabled()) {
+            storms.set(storms.startedEnabled(), null);
+        }
     }
 
     private void followAgain() {

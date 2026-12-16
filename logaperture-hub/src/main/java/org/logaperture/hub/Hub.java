@@ -294,6 +294,7 @@ final class Hub implements HubControlMXBean {
             case ADD_RULE -> "r-";
             case SET_HANDLER -> "h-";
             case SET_DEFAULT_HANDLERS -> "d-";
+            case ENABLE_STORMS, DISABLE_STORMS -> "s-";
             default -> "l-";
         };
         Supplier<String> newId = () -> {
@@ -402,6 +403,7 @@ final class Hub implements HubControlMXBean {
                     labels.put(setting.id(), setting.kind() == Setting.Kind.LEVEL ? "level on " + setting.logger()
                             : setting.kind() == Setting.Kind.HANDLER ? "handler " + setting.handler()
                             : setting.kind() == Setting.Kind.DEFAULT_HANDLERS ? "default handlers"
+                            : setting.kind() == Setting.Kind.STORMS ? "storm detection"
                             : "rule " + setting.id());
                 }
             } catch (JsonException e) {

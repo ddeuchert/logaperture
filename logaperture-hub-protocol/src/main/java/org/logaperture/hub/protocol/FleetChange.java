@@ -60,7 +60,7 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
     /** What a change does. */
     public enum Kind {
         SET_LEVEL, RESET_LOGGER, RESET_LOGGERS, ADD_RULE, ALTER_RULE, RESET_RULE, RESET_RULES, SET_HANDLER,
-        RESET_HANDLER, RESET_HANDLERS, SET_DEFAULT_HANDLERS, RESET_DEFAULT_HANDLERS;
+        RESET_HANDLER, RESET_HANDLERS, SET_DEFAULT_HANDLERS, RESET_DEFAULT_HANDLERS, ENABLE_STORMS, DISABLE_STORMS;
 
         String wire() {
             return name().toLowerCase(Locale.ROOT).replace('_', '-');
@@ -134,6 +134,7 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
                     throw new JsonException("the default handlers are kept until reset: they take no tier");
                 }
             }
+            case ENABLE_STORMS, DISABLE_STORMS -> requireTier(tier, forMillis);
             case RESET_LOGGERS, RESET_RULES, RESET_HANDLERS, RESET_DEFAULT_HANDLERS -> {
                 // nothing more to name
             }
@@ -260,6 +261,14 @@ public record FleetChange(Kind kind, String logger, String level, String ruleId,
         return new FleetChange(Kind.RESET_DEFAULT_HANDLERS, null, null, null, null, null, false, false, null, false,
                 null, false, null, null, null, null, null, null, null, null, false, null, operator, request, null,
                 false, false, null, null);
+    }
+
+    /** {@code enable storms} or {@code disable storms}, {@code for} or {@code sticky} (M11). */
+    public static FleetChange storms(boolean enable, Setting.Tier tier, Long forMillis, String reason,
+            String operator, String request) {
+        return new FleetChange(enable ? Kind.ENABLE_STORMS : Kind.DISABLE_STORMS, null, null, null, null, null, false,
+                false, null, false, null, false, null, null, null, null, null, null, tier, forMillis, false, reason,
+                operator, request);
     }
 
     /** {@code set handler <name> <level>|AUTO for|sticky}. */

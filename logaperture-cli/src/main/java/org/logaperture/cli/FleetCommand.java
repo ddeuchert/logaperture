@@ -58,13 +58,13 @@ final class FleetCommand {
     /** The changes a fleet takes in this release (#10), as the message refusing anything else lists them. */
     static final String AVAILABLE = "'set logger', 'reset logger', 'reset loggers', 'set handler', 'reset handler', "
             + "'reset handlers', 'set default-handler', 'reset default-handler', 'add rule drop', 'add rule trim', "
-            + "'alter rule', 'reset rule', 'reset rules', and 'list fleets'";
+            + "'alter rule', 'reset rule', 'reset rules', 'enable storms', 'disable storms', and 'list fleets'";
 
     /** The reads a fleet's nodes answer (#10): the first word, and for {@code list} what it lists. */
-    private static final Set<String> READS = Set.of("status", "doctor", "top", "env", "list");
+    private static final Set<String> READS = Set.of("status", "doctor", "top", "env", "list", "storms", "export");
     private static final Set<String> LISTS = Set.of("loggers", "handlers", "rules");
-    static final String READS_AVAILABLE = "'status', 'list loggers', 'list handlers', 'list rules', 'doctor', 'top' "
-            + "and 'env'";
+    static final String READS_AVAILABLE = "'status', 'list loggers', 'list handlers', 'list rules', 'doctor', 'top', "
+            + "'env', 'storms' and 'export vendor-defaults --node <name>'";
 
     private static final long POLL_MILLIS = 200;
 
@@ -132,6 +132,9 @@ final class FleetCommand {
             String fleet = request.fleet() != null ? knownFleet(status, request.fleet()) : askFleet(status, question);
             if (request.guided() != null) {
                 return guided(hub, status, fleet, request, out, err, in);
+            }
+            if (request.read() instanceof FleetReads.OneNode one) {
+                return FleetReads.export(hub, fleet, one.command(), request.node(), question, out, err);
             }
             if (request.read() != null) {
                 return FleetReads.run(hub, fleet, request.read(), request.json(), request.node(),
@@ -419,6 +422,9 @@ final class FleetCommand {
             String[] argv = commands.get(i);
             try {
                 Request request = parse(argv, operator, UUID.randomUUID().toString());
+                if (request.read() instanceof FleetReads.OneNode one) {
+                    return FleetReads.export(hub, fleet, one.command(), request.node(), null, out, err);
+                }
                 if (request.read() != null) {
                     return FleetReads.run(hub, fleet, request.read(), request.json(), request.node(),
                             HubNodeControl.READ_LIMIT, out);
@@ -581,8 +587,11 @@ final class FleetCommand {
                     + READS_AVAILABLE + ".");
         }
         boolean json = rest.contains("--json");
-        return new Request(fleet, null, DEFAULT_WAIT, json, yes, invocation.debug(), pid, hub, invocation.command(),
-                node, null, List.of());
+        // M12: a vendor defaults file is one application's, so it comes from one node, shown as it is
+        Command read = words.get(0).equals("export") ? new FleetReads.OneNode(invocation.command())
+                : invocation.command();
+        return new Request(fleet, null, DEFAULT_WAIT, json, yes, invocation.debug(), pid, hub, read, node, null,
+                List.of());
     }
 
     private static final Set<String> VALUE_OPTIONS = Set.of("--fleet", "--node", "--wait", "--hub", "--pid",
@@ -642,9 +651,11 @@ final class FleetCommand {
         if (o.force && !key.equals("set logger")) {
             throw usage("--force applies only to 'set logger'.");
         }
+        boolean storms = key.equals("enable storms") || key.equals("disable storms");
         if (o.reason != null && !(key.equals("set logger") || key.equals("set handler") || key.equals("add rule")
-                || key.equals("alter rule"))) {
-            throw usage("--reason applies only to 'set logger', 'set handler', 'add rule' or 'alter rule'.");
+                || key.equals("alter rule") || storms)) {
+            throw usage("--reason applies only to 'set logger', 'set handler', 'add rule', 'alter rule' or "
+                    + "'enable|disable storms'.");
         }
         switch (key) {
             case "set logger" -> {
@@ -688,6 +699,12 @@ final class FleetCommand {
                 }
                 // a pattern is matched against the fleet's own settings before saving (M7), in save()
                 return FleetChange.resetLogger(rest.get(0), o.includeSticky, operator, requestId);
+            }
+            // M11: a fleet setting like any other, so 'for 4h' when no tier is given, not one JVM's 'session'
+            case "enable storms", "disable storms" -> {
+                Parser.TierChoice tier = fleetTier(Parser.resolveTier(rest));
+                return FleetChange.storms(command.equals("enable"), tierOf(tier), forMillis(tier), o.reason, operator,
+                        requestId);
             }
             case "set default-handler" -> {
                 if (rest.isEmpty()) {

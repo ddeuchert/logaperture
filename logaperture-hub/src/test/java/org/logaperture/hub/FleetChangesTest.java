@@ -129,6 +129,22 @@ class FleetChangesTest {
     }
 
     @Test
+    void stormDetectionIsOneSettingReplacedInPlace() {
+        FleetChanges.Result on = apply(List.of(), FleetChange.storms(true, Setting.Tier.FOR, 14_400_000L, null, "bob",
+                REQUEST));
+        assertEquals(List.of("storm detection → enabled (for 4h)"), on.changes());
+        FleetChanges.Result off = apply(on.next(), FleetChange.storms(false, Setting.Tier.STICKY, null, null, "bob",
+                REQUEST));
+        assertEquals(1, off.next().size());
+        assertFalse(off.next().get(0).enabled());
+        assertEquals(List.of("storm detection → disabled (sticky), was enabled for 4h"), off.changes());
+        FleetChanges.Result again = apply(off.next(), FleetChange.storms(false, Setting.Tier.STICKY, null, null, "bob",
+                REQUEST));
+        assertFalse(again.changed());
+        assertEquals(List.of("Storm detection already is disabled (sticky)."), again.notes());
+    }
+
+    @Test
     void theDefaultHandlersAreOneSettingKeptUntilReset() {
         FleetChanges.Result set = apply(List.of(), FleetChange.setDefaultHandlers(List.of("FILE"), "bob", REQUEST));
         assertEquals(List.of("default handlers → FILE"), set.changes());
