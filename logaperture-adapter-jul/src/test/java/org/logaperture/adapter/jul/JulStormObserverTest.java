@@ -112,6 +112,57 @@ class JulStormObserverTest {
     }
 
     @Test
+    void aRecordIsObservedOnce_thoughItReachesSeveralHandlers_andAFileHandlerAsksTwice() throws Exception {
+        // Issue #500: counted per filter call, a record reaching a console and a file handler was 3 events
+        FakePersistentHandler console = new FakePersistentHandler();
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("storm500", ".log");
+        java.util.logging.FileHandler fileHandler = new java.util.logging.FileHandler(file.toString());
+        Logger logger = Logger.getLogger(name("once"));
+        logger.setUseParentHandlers(false);
+        logger.addHandler(console);
+        logger.addHandler(fileHandler);
+        RecordingObserver observer = new RecordingObserver();
+        try {
+            adapter.installStormDetection(observer);
+
+            for (int i = 0; i < 3; i++) {
+                logger.log(Level.SEVERE, "payment " + i + " failed");
+            }
+
+            assertEquals(3, observer.observed.size(), "one observation per record");
+        } finally {
+            logger.removeHandler(console);
+            logger.removeHandler(fileHandler);
+            fileHandler.close();
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    void recordsWithTheSameSequenceNumber_areEachObserved() {
+        // Issue #500 review: a bridge may give every record one sequence number; each is still an event
+        FakePersistentHandler handler = new FakePersistentHandler();
+        Logger logger = Logger.getLogger(name("bridge"));
+        logger.setUseParentHandlers(false);
+        logger.addHandler(handler);
+        RecordingObserver observer = new RecordingObserver();
+        try {
+            adapter.installStormDetection(observer);
+
+            for (int i = 0; i < 3; i++) {
+                LogRecord record = new LogRecord(Level.SEVERE, "payment " + i + " failed");
+                record.setLoggerName(name("bridge"));
+                record.setSequenceNumber(7);
+                logger.log(record);
+            }
+
+            assertEquals(3, observer.observed.size());
+        } finally {
+            logger.removeHandler(handler);
+        }
+    }
+
+    @Test
     void installedFilter_returnsIdenticalVerdict_toAPreExistingFilter_allowCase() {
         FakePersistentHandler handler = new FakePersistentHandler();
         Filter preExisting = record -> true; // allows everything
