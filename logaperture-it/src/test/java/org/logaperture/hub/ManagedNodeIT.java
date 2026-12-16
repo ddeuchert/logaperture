@@ -176,8 +176,10 @@ class ManagedNodeIT {
         // On JUL the root ConsoleHandler stays at INFO, so DEBUG shows only if it follows the change (#478).
         await(() -> output().contains("com.acme.Fixture detail"), "DEBUG reaches the application's output");
 
+        // --no-sample-full: by default a drop rule lets its first match through in full, which can land after the
+        // offset below (#497).
         Ran drop = logctl("--pid", self, "--fleet", "Orders", "--json", "add", "rule", "drop", "com.acme",
-                "--message-contains", "noise", "for", "5m");
+                "--message-contains", "noise", "--no-sample-full", "for", "5m");
         Map<String, Object> dropped = Json.parseObject(drop.stdout());
         String ruleId = (String) dropped.get("ruleId");
         assertTrue(ruleId.startsWith("r-"), drop.stdout());
