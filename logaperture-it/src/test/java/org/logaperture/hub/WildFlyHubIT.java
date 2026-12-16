@@ -132,8 +132,10 @@ class WildFlyHubIT {
         await(() -> logs().contains("com.acme.Fixture] (fixture) detail"), "DEBUG reaches the console");
         await(() -> l4jLog().contains("l4j detail"), "DEBUG reaches the deployment's own Log4j 2");
 
+        // --no-sample-full: by default a drop rule lets its first match through in full, which can land after the
+        // offset below (#497).
         Ran drop = logctl("--pid", self, "--fleet", "Orders", "add", "rule", "drop", "com.acme", "--message-contains",
-                "noise", "for", "10m");
+                "noise", "--no-sample-full", "for", "10m");
         assertEquals(0, drop.exitCode(), drop.stdout() + drop.stderr());
         int from = logs().length();
         Thread.sleep(1500);
