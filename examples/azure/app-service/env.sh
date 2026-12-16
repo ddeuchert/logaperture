@@ -33,9 +33,14 @@ start_vm() {
   if [ "$p" != running ]; then say "Starting the hub's VM"; azc vm start -g "$RG" -n hub-vm -o none; fi
   now_on; wait_ssh
 }
+has_rule() { # <address> <scm-site true|false>: whether the address's access rule is there. A rerun may find it already
+  local list=ipSecurityRestrictions; [ "$2" = false ] || list=scmIpSecurityRestrictions
+  [ -n "$(azc webapp config access-restriction show -g "$RG" -n "$APP" --query "$list[?name=='ip-${1//./-}'].name" -o tsv)" ]
+}
 let_in() { # <address>: may reach the shop and its deployment site
   local scm; for scm in false true; do
-    azc webapp config access-restriction add -g "$RG" -n "$APP" --rule-name "ip-${1//./-}" --action Allow --ip-address "$1/32" --priority 100 --scm-site $scm -o none
+    has_rule "$1" $scm \
+      || azc webapp config access-restriction add -g "$RG" -n "$APP" --rule-name "ip-${1//./-}" --action Allow --ip-address "$1/32" --priority 100 --scm-site $scm -o none
   done
 }
 follow_ip() {
@@ -45,7 +50,8 @@ follow_ip() {
   azc network nsg rule update -g "$RG" --nsg-name hub-nsg -n ssh --source-address-prefixes "$ip/32" -o none
   let_in "$ip"
   for scm in false true; do
-    azc webapp config access-restriction remove -g "$RG" -n "$APP" --rule-name "ip-${OP_IP//./-}" --scm-site $scm -o none
+    ! has_rule "$OP_IP" $scm \
+      || azc webapp config access-restriction remove -g "$RG" -n "$APP" --rule-name "ip-${OP_IP//./-}" --scm-site $scm -o none
   done
   save OP_IP "$ip"
 }
@@ -55,7 +61,7 @@ install_hub() {
   vm 'rm -rf /tmp/hub-install && mkdir -m 700 /tmp/hub-install'
   to_vm /tmp/hub-install/ "$dist/logaperture.zip" "$env/vm/install.sh" "$state/hub.p12" "$state/hub.p12.password" "$state/join-tokens"
   vm 'sudo bash /tmp/hub-install/install.sh'
-  if [ "${HUB_SET_UP:-0}" != 1 ]; then logctl_hub hub setup --yes; logctl_hub hub serve; save HUB_SET_UP 1; fi
+  [ "${HUB_SET_UP:-0}" = 1 ] || set_up_hub
 }
 install_shop() {
   say "Deploying the shop"

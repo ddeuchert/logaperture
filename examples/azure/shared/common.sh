@@ -37,6 +37,21 @@ ready() { load; [ "${READY:-0}" = 1 ] || die "setup.sh didn't finish. Run it aga
 step() { local k="DONE_$1"; [ "${!k:-0}" = 1 ] && return 0; say "$2"; "$1"; save "$k" 1; }
 azc() { az "$@" --subscription "$SUB" --only-show-errors; }
 
+set_up_hub() { # sets up new storage and serves; a rerun after either one succeeded carries on (each env has logctl_hub)
+  local out
+  out=$(logctl_hub hub setup --yes 2>&1) || case $out in
+    *"already set up"*|*"it is serving"*) ;;
+    *) printf '%s\n' "$out" >&2; die "couldn't set up the hub's storage" ;;
+  esac
+  [ -z "$out" ] || printf '%s\n' "$out"
+  out=$(logctl_hub hub serve 2>&1) || case $out in
+    *"already serving"*) ;;
+    *) printf '%s\n' "$out" >&2; die "the hub didn't start serving" ;;
+  esac
+  [ -z "$out" ] || printf '%s\n' "$out"
+  save HUB_SET_UP 1
+}
+
 operator_ip() {
   local ip=${OPERATOR_IP:-} i again
   if [ -z "$ip" ]; then

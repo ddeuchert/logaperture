@@ -29,7 +29,10 @@ You need an Azure subscription in which you may create resources, and a Linux co
 - the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
 - a JDK, 17 or later
 - `git`, `curl`, `jq`, `unzip`, OpenSSL and an SSH client
-- for AKS, also Docker and `kubectl`
+- for AKS, also Docker and `kubectl`. The images are built for the cluster's nodes, x86-64 unless `AKS_VM_SIZE` is an
+  Arm size. On an Arm computer, Docker then has to build x86-64 images: Docker Desktop can, and on Linux
+  `docker run --privileged --rm tonistiigi/binfmt --install amd64` lets it. Or choose an Arm size, such as
+  `Standard_D2ps_v5`
 - the [Postman](https://www.postman.com/downloads/) desktop app, or `curl`, to use the shop
 
 Turn off a VPN while you use the environment: only your own IP address is let in, and a VPN can change it for every

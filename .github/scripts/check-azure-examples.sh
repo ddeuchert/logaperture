@@ -31,14 +31,18 @@ for f in "${files[@]}"; do
   esac
 done
 
-none() { # <what> <extended regular expression> [allowed]
-  local found; found=$(grep -nHE -- "$2" "${files[@]}" | grep -vE -- "${3:-^$}" || true)
-  [ -z "$found" ] || { bad "$1 in a committed file:"; cut -c1-160 <<< "$found"; }
+none() { # <what> <extended regular expression> [allowed: an anchored pattern each match is tested against on its own]
+  local hit found=""
+  while IFS= read -r hit; do # file:line:match
+    if [ -n "${3:-}" ] && [[ "${hit#*:*:}" =~ $3 ]]; then continue; fi
+    found+="$hit"$'\n'
+  done < <(grep -onHE -- "$2" "${files[@]}" || true)
+  [ -z "$found" ] || { bad "$1 in a committed file:"; cut -c1-160 <<< "${found%$'\n'}"; }
 }
 none "a private key" 'BEGIN [A-Z ]*PRIVATE KEY'
 none "a subscription id, or another UUID," '\b[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b'
-none "a public IP address" '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' '\b(10\.|127\.|0\.0\.0\.0)'
-none "a real environment's host name" '\b[a-z0-9-]+\.(([a-z0-9]+\.)?cloudapp\.azure\.com|azurewebsites\.net|azurecr\.io)' 'example\.azurecr\.io'
+none "a public IP address" '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' '^(10|127)\.[0-9.]+$|^0\.0\.0\.0$'
+none "a real environment's host name" '\b[a-z0-9-]+\.(([a-z0-9]+\.)?cloudapp\.azure\.com|azurewebsites\.net|azurecr\.io)' '^example\.azurecr\.io$'
 none "a real environment's name" '\blogaperture-(app-service|aks|shop|logs)-[0-9a-f]{8}\b|\blogaperturetest[0-9a-f]{8}\b'
 
 if command -v kubectl > /dev/null; then

@@ -37,9 +37,12 @@ follow_ip() {
 }
 
 secret() { kc -n "$1" create secret generic "$2" "${@:3}" --dry-run=client -o yaml | kc apply -f - > /dev/null; }
+node_platform() { # Azure's Arm sizes have a p after the vCPU count: D2ps_v5, D2pls_v5, B2pls_v2
+  if [[ "$AKS_VM_SIZE" =~ ^Standard_[A-Za-z]+[0-9]+p ]]; then echo linux/arm64; else echo linux/amd64; fi
+}
 image() { # <name> <context folder> <Dockerfile>
   say "Building and pushing the image $1"
-  { docker build -q -t "$REGISTRY/$1:$TAG" -f "$3" "$2" && docker push -q "$REGISTRY/$1:$TAG"; } > "$state/image.log" 2>&1 \
+  { docker build -q --platform "$(node_platform)" -t "$REGISTRY/$1:$TAG" -f "$3" "$2" && docker push -q "$REGISTRY/$1:$TAG"; } > "$state/image.log" 2>&1 \
     || { tail -20 "$state/image.log"; die "couldn't build or push $1"; }
 }
 images() {
@@ -65,7 +68,7 @@ EOF
   if [ "${HUB_SET_UP:-0}" != 1 ]; then
     local i; for i in $(seq 60); do logctl_hub hub status > /dev/null 2>&1 && break; sleep 5; done
     hub exec logaperture-hub-0 -c hub -- mkdir -p /var/lib/logaperture-hub/disk/state
-    logctl_hub hub setup --yes; logctl_hub hub serve; save HUB_SET_UP 1
+    set_up_hub
   fi
   hub rollout status statefulset/logaperture-hub --timeout=300s > /dev/null || die "the hub didn't start: $(logctl_hub hub status 2>&1 | tail -5)"
 }
