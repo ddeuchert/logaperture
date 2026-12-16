@@ -990,6 +990,32 @@ class AggregateLevelControlTest {
     }
 
     @Test
+    void setDefaultHandlerMembersWhereKnown_eachContextGetsTheNamesItHas() {
+        // doc/specs/hub-more-commands.md M10: a fleet's names, where one JVM's command would leave app unchanged
+        Ctx system = new Ctx("system");
+        Ctx app = new Ctx("myapp.war");
+        Ctx other = new Ctx("other.war");
+        HandlerRef console = new HandlerRef("CONSOLE");
+        HandlerRef file = new HandlerRef("FILE");
+        system.adapter.addHandler(console, Level.INFO);
+        system.adapter.addHandler(file, Level.INFO);
+        app.adapter.addHandler(console, Level.INFO);
+        other.adapter.addHandler(new HandlerRef("AUDIT"), Level.INFO);
+        aggregate.register(system.control);
+        aggregate.register(app.control);
+        aggregate.register(other.control);
+
+        List<String> unchanged = aggregate.setDefaultHandlerMembersWhereKnown(List.of(console, file));
+
+        assertEquals(List.of("other.war"), unchanged);
+        assertEquals(java.util.Set.of("CONSOLE", "FILE"), java.util.Set.of(system.handlerService.listHandlers().stream()
+                .filter(h -> h.ref().equals("DEFAULT_HANDLERS")).findFirst().orElseThrow().membersSummary()
+                .split(", ")));
+        assertEquals("CONSOLE", app.handlerService.listHandlers().stream()
+                .filter(h -> h.ref().equals("DEFAULT_HANDLERS")).findFirst().orElseThrow().membersSummary());
+    }
+
+    @Test
     void squelchedByRaise_prefersTheSystemContextsAnswerOverAnotherContexts() {
         // doc/specs/handler-floor-control.md "Squelch warning" (issue #16) --
         // same representative-answer preference setHandlerLevel/setHandlerAuto

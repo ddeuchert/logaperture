@@ -665,6 +665,10 @@ final class Nodes {
         boolean allApplied = true;
         for (Messages.SettingResult result : status.results()) {
             if (result.result() == Messages.Result.APPLIED) {
+                if (Messages.SettingResult.FORCED.equals(result.code()) && made != null
+                        && !made.contains(result.id())) {
+                    continue; // how many loggers a force set is news for its own change only (M6)
+                }
                 if (result.message() != null) { // applied, with a note (#478: the handlers didn't follow)
                     problems.add(describe.apply(result.id()) + ": " + result.message());
                 }

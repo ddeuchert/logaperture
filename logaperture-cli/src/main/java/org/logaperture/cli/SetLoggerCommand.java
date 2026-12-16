@@ -206,11 +206,6 @@ final class SetLoggerCommand implements EveryMode {
                 out.println(INDENT + String.format("%-" + width + "s", entry.getKey()) + "  " + entry.getValue());
             }
         }
-        if (mode.isFleet()) {
-            out.println("Set " + (behind.size() == 1 ? "it" : "them") + " separately if you need to: --force isn't "
-                    + "available with --fleet.");
-            return false;
-        }
         return prompter.askYesNo("", "Set " + (behind.size() == 1 ? "it" : "them") + " to " + chosenLevel
                 + " too?", true);
     }

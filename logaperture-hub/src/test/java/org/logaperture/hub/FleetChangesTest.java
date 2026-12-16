@@ -114,6 +114,38 @@ class FleetChangesTest {
     }
 
     @Test
+    void aPatternsMatchesAreSetInOneChange() {
+        List<Setting> current = List.of(level("a", "com.acme.One", "INFO", Setting.Tier.STICKY));
+        FleetChanges.Result result = apply(current, FleetChange.setLevels(List.of("com.acme.One", "com.acme.Two"),
+                "DEBUG", Setting.Tier.STICKY, null, false, true, null, "bob", REQUEST));
+        assertEquals(List.of("n1", "n2"), result.next().stream().map(Setting::id).toList());
+        assertTrue(result.next().stream().allMatch(Setting::force));
+        assertEquals(List.of("com.acme.One → DEBUG (sticky), was INFO sticky, and the loggers under it",
+                "com.acme.Two → DEBUG (sticky), and the loggers under it"), result.changes());
+
+        FleetChanges.Result reset = apply(result.next(), FleetChange.resetLoggers(List.of("com.acme.One",
+                "com.acme.Two"), true, "bob", REQUEST));
+        assertEquals(List.of(), reset.next());
+    }
+
+    @Test
+    void theDefaultHandlersAreOneSettingKeptUntilReset() {
+        FleetChanges.Result set = apply(List.of(), FleetChange.setDefaultHandlers(List.of("FILE"), "bob", REQUEST));
+        assertEquals(List.of("default handlers → FILE"), set.changes());
+        FleetChanges.Result again = apply(set.next(), FleetChange.setDefaultHandlers(List.of("FILE", "CONSOLE"), "bob",
+                REQUEST));
+        assertEquals(1, again.next().size());
+        assertEquals(List.of("default handlers → FILE, CONSOLE, was FILE"), again.changes());
+        assertFalse(apply(again.next(), FleetChange.setDefaultHandlers(List.of("FILE", "CONSOLE"), "bob", REQUEST))
+                .changed());
+
+        FleetChanges.Result reset = apply(again.next(), FleetChange.resetDefaultHandlers("bob", REQUEST));
+        assertEquals(List.of(), reset.next(), "no --include-sticky needed, as on one JVM");
+        assertTrue(apply(List.of(), FleetChange.resetDefaultHandlers("bob", REQUEST)).notes().get(0)
+                .contains("doesn't set the default handlers"));
+    }
+
+    @Test
     void aLevelReplacesTheLoggersOldOneInPlace() {
         List<Setting> current = List.of(level("a", "com.acme", "INFO", Setting.Tier.STICKY),
                 level("b", "org.x", "WARN", Setting.Tier.STICKY));

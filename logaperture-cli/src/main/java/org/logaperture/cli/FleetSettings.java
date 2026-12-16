@@ -43,7 +43,7 @@ final class FleetSettings {
     private FleetSettings() {
     }
 
-    /** An agent that lists the settings as its changes: loggers, handlers and rules; a fleet has no vendor files. */
+    /** An agent that lists the settings as its changes: loggers, handlers, the default handlers and rules. */
     static LevelControlMXBean agent(HubControlMXBean hub, String fleet) {
         List<LoggerInfoData> loggers = new ArrayList<>();
         List<HandlerInfoData> handlers = new ArrayList<>();
@@ -55,6 +55,10 @@ final class FleetSettings {
             if (setting.kind() == Setting.Kind.LEVEL) {
                 loggers.add(new LoggerInfoData(setting.logger(), null, setting.level(), true, "hub",
                         setting.reason(), setting.tier().name(), expiresAt));
+            } else if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
+                // listed as one JVM lists an explicit membership: the plain names (GuidedResetCommand)
+                handlers.add(new HandlerInfoData(org.logaperture.api.HandlerRef.DEFAULT_HANDLERS.value(), null, true,
+                        null, null, false, null, null, null, null, String.join(", ", setting.handlers()), null, null));
             } else if (setting.kind() == Setting.Kind.HANDLER) {
                 boolean auto = setting.level().equals("AUTO");
                 handlers.add(new HandlerInfoData(setting.handler(), null, false, null, null, true,

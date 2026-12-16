@@ -275,13 +275,62 @@ class GuidedEveryModeTest {
     }
 
     @Test
-    void fleet_aPatternWithoutATerminalIsStillRefused() {
+    void fleet_aPatternInAScriptIsMatchedOnEveryNodeAndSavedAsOneChange() {
+        hub.agents.get("n2").loggers.add(logger("com.acme.gift.OrderService", "INFO", false));
         assertEquals(CliError.USAGE, fleet(answers(), false, "set", "logger", "*.OrderService", "DEBUG"));
-        assertTrue(err().contains("is a pattern"), err());
-        assertEquals(CliError.USAGE, fleet(answers(), true, "set", "logger", "*.OrderService", "DEBUG", "--yes"));
+        assertTrue(err().contains("'*.OrderService' matches 3 currently-known loggers. Pass --yes"), err());
         assertEquals(CliError.USAGE, fleet(answers(), true, "set", "logger", "*.OrderService", "DEBUG", "session"));
         assertTrue(err().contains("never 'session'"), err());
+        assertEquals(CliError.USAGE, fleet(answers(), false, "set", "logger", "com.acme.*", "DEBUG", "--yes"));
+        assertTrue(err().contains("set 'com.acme' instead"), err());
         assertEquals(List.of(), hub.changes);
+
+        hub.results.add(List.of());
+        assertEquals(CliError.OK, fleet(answers(), false, "set", "logger", "*.OrderService", "DEBUG", "--yes"), err());
+
+        assertEquals(1, hub.changes.size(), "M7: one revision");
+        assertEquals(List.of("com.acme.batch.OrderService", "com.acme.gift.OrderService",
+                "com.acme.shop.OrderService"), sent(0).loggerNames());
+    }
+
+    @Test
+    void fleet_anInvalidPatternIsTheOperatorsMistakeNotTheNodes() {
+        assertEquals(CliError.USAGE, fleet(answers(), false, "set", "logger", "com.*.Svc", "DEBUG", "--yes"));
+        assertTrue(err().contains("invalid filter 'com.*.Svc'"), err());
+        assertEquals(List.of(), hub.changes);
+    }
+
+    @Test
+    void fleet_setDefaultHandlerWithoutNamesOpensThePicker() {
+        hub.results.add(List.of());
+        assertEquals(CliError.OK, fleet(answers("1", ""), true, "set", "default-handler"), err());
+        assertTrue(out().contains("Choose its members:"), out());
+        assertEquals(List.of("CONSOLE"), sent(0).handlers());
+    }
+
+    @Test
+    void fleet_aPatternIsNotMatchedWhenANodeDoesntAnswer() {
+        hub.silent.add("n2");
+        assertEquals(CliError.MIXED, fleet(answers(), false, "set", "logger", "*.OrderService", "DEBUG", "--yes"));
+        assertTrue(err().contains("1 of 2 nodes of fleet KeywordService didn't answer"), err());
+        assertEquals(List.of(), hub.changes);
+    }
+
+    @Test
+    void fleet_aPatternInResetIsMatchedInTheFleetsSettings() {
+        hub.settings.add(new org.logaperture.hub.protocol.Setting("l-1",
+                org.logaperture.hub.protocol.Setting.Kind.LEVEL, "com.acme.shop.OrderService", "DEBUG", null, null,
+                0, false, org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L));
+        hub.settings.add(new org.logaperture.hub.protocol.Setting("l-2",
+                org.logaperture.hub.protocol.Setting.Kind.LEVEL, "org.other", "DEBUG", null, null,
+                0, false, org.logaperture.hub.protocol.Setting.Tier.STICKY, null, null, "alice", 1L));
+        hub.silent.add("n1");
+        hub.silent.add("n2");
+        hub.results.add(List.of());
+
+        fleet(answers(), false, "reset", "logger", "*.OrderService", "--include-sticky");
+
+        assertEquals(List.of("com.acme.shop.OrderService"), sent(0).loggerNames(), "no node needed");
     }
 
     @Test
@@ -354,24 +403,26 @@ class GuidedEveryModeTest {
     }
 
     @Test
-    void fleet_loggersThatKeepTheirLevelAreNotedWithoutAQuestion() {
+    void fleet_loggersThatKeepTheirLevelAreOfferedForce() {
         hub.agents.get("n1").loggers.add(logger("com.acme.shop.OrderService.Audit", "WARN", false));
 
-        int exit = fleet(answers("d", "", "", ""), true, "set", "logger", "com.acme.shop.OrderService");
+        hub.results.add(List.of());
+
+        int exit = fleet(answers("d", "", "", "", ""), true, "set", "logger", "com.acme.shop.OrderService");
 
         assertEquals(CliError.OK, exit, err());
         assertTrue(out().contains("1 logger under com.acme.shop.OrderService has its own level and won't follow DEBUG:\n"
                 + "  com.acme.shop.OrderService.Audit  WARN\n"), out());
-        assertTrue(out().contains("--force isn't available with --fleet.\n"), out());
-        assertFalse(out().contains("too? [Y/n]"), out());
+        assertTrue(out().contains("Set it to DEBUG too? [Y/n]"), out());
+        assertTrue(out().contains("set logger com.acme.shop.OrderService DEBUG --force\n"), out());
+        assertTrue(sent(0).force(), "M6: stored with the setting");
     }
 
     @Test
     void fleet_bareSetGoesToTheLogger() {
         assertEquals(CliError.OK, fleet(answers("l", ""), true, "set"), err());
-        assertTrue(out().contains("Set a logger or a handler? [logger/handler]"), out());
+        assertTrue(out().contains("Set a logger, a handler, or the default handlers?"), out());
         assertTrue(out().contains("Which logger?"), out());
-        assertFalse(out().contains("default"), "the default handlers come later (M10)");
     }
 
     @Test
@@ -591,6 +642,26 @@ class GuidedEveryModeTest {
         assertTrue(out().contains("DEFAULT_HANDLERS is now: (auto: CONSOLE)\n"), out());
         assertEquals(List.of("pod-a set default-handler CONSOLE", "pod-b set default-handler CONSOLE"),
                 target.changes());
+    }
+
+    @Test
+    void fleet_defaultHandlersAreChosenFromEveryNodeAndResetFromTheHub() {
+        hub.results.add(List.of());
+        int exit = fleet(answers("d", "1", ""), true, "set");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("DEFAULT_HANDLERS is now: (auto: CONSOLE)\n"), out());
+        assertTrue(out().contains("  logctl --fleet KeywordService set default-handler CONSOLE\n"), out());
+        assertEquals(List.of("CONSOLE"), sent(0).handlers());
+
+        outBytes.reset();
+        hub.settings.add(org.logaperture.hub.protocol.Setting.defaultHandlers("d-1", List.of("CONSOLE"), "alice", 1L,
+                null));
+        exit = fleet(answers("1", ""), true, "reset");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("Default handlers\n    1  CONSOLE  kept across restarts"), out());
+        assertEquals(FleetChange.Kind.RESET_DEFAULT_HANDLERS, sent(1).kind());
     }
 
     @Test

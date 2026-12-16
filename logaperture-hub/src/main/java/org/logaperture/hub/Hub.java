@@ -290,8 +290,12 @@ final class Hub implements HubControlMXBean {
         for (Setting setting : current) {
             taken.add(setting.id());
         }
-        String prefix = change.kind() == FleetChange.Kind.ADD_RULE ? "r-" : change.kind() == FleetChange.Kind.SET_HANDLER
-                ? "h-" : "l-";
+        String prefix = switch (change.kind()) {
+            case ADD_RULE -> "r-";
+            case SET_HANDLER -> "h-";
+            case SET_DEFAULT_HANDLERS -> "d-";
+            default -> "l-";
+        };
         Supplier<String> newId = () -> {
             String id;
             do {
@@ -397,6 +401,7 @@ final class Hub implements HubControlMXBean {
                 for (Setting setting : settingsOf(loaded.fleet(), System.currentTimeMillis())) {
                     labels.put(setting.id(), setting.kind() == Setting.Kind.LEVEL ? "level on " + setting.logger()
                             : setting.kind() == Setting.Kind.HANDLER ? "handler " + setting.handler()
+                            : setting.kind() == Setting.Kind.DEFAULT_HANDLERS ? "default handlers"
                             : "rule " + setting.id());
                 }
             } catch (JsonException e) {

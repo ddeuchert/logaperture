@@ -73,15 +73,8 @@ final class GuidedSetCommand implements EveryMode {
         Prompter prompter = new Prompter(in, out);
         SetLoggerCommand setLogger = (SetLoggerCommand) Commands.setLoggerGuided(null, reason);
         try {
-            if (mode.isFleet() && DEFAULT_HANDLER.equals(noun)) {
-                out.println("The default handlers can't be set with --fleet yet.");
-                return CliError.USAGE;
-            }
-            // doc/specs/hub-more-commands.md: a fleet has handlers; its default handlers come with M10
-            String chosen = noun != null ? noun : mode.isFleet()
-                    ? Questions.askChoice(prompter, "Set a logger or a handler?", List.of(LOGGER, HANDLER))
-                    : Questions.askChoice(prompter, "Set a logger, a handler, or the default handlers?",
-                            List.of(LOGGER, HANDLER, DEFAULT_HANDLER));
+            String chosen = noun != null ? noun : Questions.askChoice(prompter,
+                    "Set a logger, a handler, or the default handlers?", List.of(LOGGER, HANDLER, DEFAULT_HANDLER));
             return switch (chosen) {
                 case LOGGER -> setLogger.run(mode, out, err, in);
                 case HANDLER -> setHandler(mode, prompter, err, in);

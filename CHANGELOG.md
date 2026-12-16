@@ -27,6 +27,11 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   is refused before anything is saved; an instance without it says so in its row, once. An instance that has
   just started waits up to a minute for a handler its application sets up late (issue #474;
   `doc/specs/hub-more-commands.md`).
+- **`--force`, logger patterns and the default handlers on a fleet.** `logctl --fleet <name> set logger
+  … --force` sets the loggers under it that have a level of their own on each instance; a pattern such as
+  `'*.OrderService'` works in scripts with `--yes`, matched on every connected instance and saved as one
+  change; `reset logger` takes a pattern too; and `set default-handler` / `reset default-handler` choose which
+  handlers follow a raised logger on every instance (issue #474).
 - **`logctl` asks for missing parts with `--fleet` and `--target` too.** On a terminal, `set`, `reset`,
   `add rule`, `alter rule` and `list` ask the same questions as on one JVM. The loggers and handlers to pick
   from are those of every instance, saying where they differ; the complete command is shown and confirmed once.

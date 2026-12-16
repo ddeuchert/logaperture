@@ -178,6 +178,31 @@ class MessagesTest {
         assertThrows(JsonException.class, () -> Setting.read(keptHandler), "only a level keeps handlers");
     }
 
+    /** doc/specs/hub-more-commands.md M6 and M10. */
+    @Test
+    void forceAndTheDefaultHandlersSurviveTheWireAndAreChecked() {
+        Setting forced = level("s1", "com.acme", "DEBUG", null).withForce(true);
+        Map<String, Object> json = forced.toJson();
+        assertEquals(List.of("force"), json.get("needs"), "an older node mustn't apply it as a plain level");
+        assertNull(Setting.unknownTo(json), "this version knows it");
+        assertEquals(forced, Setting.read(json));
+        assertFalse(forced.sameAs(level("s1", "com.acme", "DEBUG", null)));
+
+        Setting members = Setting.defaultHandlers("d-1", List.of("FILE", "CONSOLE"), "alice", 5L, null);
+        assertEquals(members, Setting.read(members.toJson()));
+        assertEquals("default_handlers", members.toJson().get("kind"));
+        assertEquals(Setting.Tier.STICKY, members.tier());
+        for (Object[] change : new Object[][] {{"handlers", List.of()}, {"tier", "for"}, {"logger", "com.acme"},
+                {"level", "INFO"}}) {
+            Map<String, Object> copy = new java.util.LinkedHashMap<>(members.toJson());
+            copy.put((String) change[0], change[1]);
+            if (change[0].equals("tier")) {
+                copy.put("timeLeftMillis", 1_000L);
+            }
+            assertThrows(JsonException.class, () -> Setting.read(copy), copy.toString());
+        }
+    }
+
     /** M13: a node reports what it doesn't know rather than refusing the whole snapshot. */
     @Test
     void aSnapshotKeepsWhatThisVersionDoesntKnowApart() {

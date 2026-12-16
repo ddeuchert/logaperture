@@ -210,6 +210,14 @@ final class HubEngine implements NodeEngine {
                 return missing;
             }
         }
+        List<String> missingDefaults = new ArrayList<>();
+        List<HandlerRef> presentDefaults = new ArrayList<>();
+        if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
+            Outcome none = sortDefaultHandlers(setting.handlers(), presentDefaults, missingDefaults);
+            if (none != null) {
+                return none;
+            }
+        }
         PersistenceTier tier = setting.tier() == Setting.Tier.FOR ? PersistenceTier.FOR : PersistenceTier.STICKY;
         Duration expiresIn = tier == PersistenceTier.FOR ? timeLeft : null;
         Supplier<Outcome> applyIt = () -> {
@@ -219,9 +227,31 @@ final class HubEngine implements NodeEngine {
                 case LEVEL -> {
                     SetLevelResult result = engine.setLogger(setting.logger(), Level.valueOf(setting.level()),
                             new SetLevelOptions(setting.reason(), expiresIn, tier, true)
-                                    .withFollowHandlers(!setting.keepHandlers()));
+                                    .withFollowHandlers(!setting.keepHandlers()).withForce(setting.force()));
                     if (result != null && result.followDenied() != null) {
                         return followDenied(result.followDenied());
+                    }
+                    if (result != null && setting.force()) {
+                        return forced(result);
+                    }
+                }
+                // As set default-handler on one JVM (M10), with the names this node has; then the loggers the fleet
+                // raises are followed by the new default handlers, and no longer by those that left (M5).
+                case DEFAULT_HANDLERS -> {
+                    List<String> unchanged = engine.setDefaultHandlerMembersWhereKnown(presentDefaults);
+                    followAgain();
+                    List<String> notes = new ArrayList<>();
+                    if (!missingDefaults.isEmpty()) {
+                        notes.add("this node has no handler " + String.join(", ", missingDefaults)
+                                + ", so its default handlers are " + presentDefaults.stream().map(HandlerRef::value)
+                                        .collect(java.util.stream.Collectors.joining(", ")) + ".");
+                    }
+                    if (!unchanged.isEmpty()) {
+                        notes.add("logging context " + String.join(", ", unchanged) + " has none of them and keeps "
+                                + "its own.");
+                    }
+                    if (!notes.isEmpty()) {
+                        return Outcome.appliedWithNote(SettingResult.HANDLERS_MISSING, String.join(" ", notes));
                     }
                 }
                 case DROP -> {
@@ -266,11 +296,60 @@ final class HubEngine implements NodeEngine {
                 }
             } else if (setting.kind() == Setting.Kind.HANDLER) {
                 standingHandlers.put(setting.handler(), detail);
+            } else if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
+                standingHandlers.put(HandlerRef.DEFAULT_HANDLERS.value(), detail);
             } else {
                 standingRules.put(setting.id(), detail);
             }
         }
         return outcome;
+    }
+
+    /**
+     * Sorts a default handlers setting's names into those this node has and those it hasn't (M10). An outcome when it
+     * can't be applied at all: the handlers have no levels (Logback), or the node has none of the names.
+     */
+    private Outcome sortDefaultHandlers(List<String> names, List<HandlerRef> present, List<String> missing) {
+        List<HandlerInfo> handlers;
+        try {
+            handlers = engine.listHandlers();
+        } catch (RuntimeException e) {
+            present.addAll(names.stream().map(HandlerRef::new).toList());
+            return null; // let the change itself say what is wrong
+        }
+        if (handlers.isEmpty()) {
+            return Outcome.unsupported(SettingResult.NO_HANDLER_LEVELS,
+                    "This framework's handlers have no level of their own.");
+        }
+        java.util.Set<String> here = new java.util.TreeSet<>();
+        for (HandlerInfo handler : handlers) {
+            if (!handler.ref().equals(HandlerRef.ALL_HANDLERS.value())
+                    && !handler.ref().equals(HandlerRef.DEFAULT_HANDLERS.value())) {
+                here.add(handler.ref());
+            }
+        }
+        for (String name : names) {
+            if (here.contains(name)) {
+                present.add(new HandlerRef(name));
+            } else {
+                missing.add(name);
+            }
+        }
+        if (present.isEmpty()) {
+            return Outcome.failed(SettingResult.NO_SUCH_HANDLER, "this node has none of the handlers "
+                    + String.join(", ", names) + (here.isEmpty() ? "." : "; it has " + String.join(", ", here) + "."));
+        }
+        return null;
+    }
+
+    /** A forced level's report: how many loggers under it it set here too (M6), shown with the change that made it. */
+    static Outcome forced(SetLevelResult result) {
+        long forced = result.overrides().stream().filter(override -> override.forcedBy() != null).count();
+        if (forced == 0) {
+            return Outcome.applied();
+        }
+        return Outcome.appliedWithNote(SettingResult.FORCED, "also set " + forced + (forced == 1 ? " logger" : " loggers")
+                + " under it.");
     }
 
     /** The fleet's handler settings applied here, by handler name, with their details (W4). */
@@ -318,6 +397,9 @@ final class HubEngine implements NodeEngine {
             } else if (setting.kind() == Setting.Kind.HANDLER) {
                 engine.resetHandler(new HandlerRef(setting.handler()), true);
                 // M5: the fleet's settings alone decide, so a logger it still raises has its handlers follow again
+                followAgain();
+            } else if (setting.kind() == Setting.Kind.DEFAULT_HANDLERS) {
+                engine.resetDefaultHandlerMembers(false);
                 followAgain();
             } else {
                 engine.resetRule(setting.id(), true, false); // already gone (it expired) is fine

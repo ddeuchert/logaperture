@@ -540,6 +540,20 @@ class NodesTest {
     }
 
     @Test
+    void howManyLoggersAForceSetIsShownWithItsOwnChangeOnly() {
+        build();
+        setFleet("KeywordService", 5, level("s1", "com.acme", "DEBUG", null), level("s2", "org.x", "WARN", null));
+        Session a = joinOk("KeywordService", "n-a");
+        poll(a, "KeywordService", "n-a", reported(5, new SettingResult("s1", Result.APPLIED, SettingResult.FORCED,
+                "also set 2 loggers under it."), new SettingResult("s2", Result.APPLIED, null, null)));
+        java.util.function.Function<String, String> label = id -> "level on " + id;
+
+        assertEquals("level on s1: also set 2 loggers under it.",
+                nodes.results("keywordservice", 5, label, java.util.Set.of("s1")).get(0).getDetail());
+        assertEquals("", nodes.results("keywordservice", 5, label, java.util.Set.of("s2")).get(0).getDetail());
+    }
+
+    @Test
     void aNodeThatLeftIsNamedForAnHour() {
         setFleet("KeywordService", 4);
         Session a = joinOk("KeywordService", "n-a");
