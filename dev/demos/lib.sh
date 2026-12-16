@@ -23,6 +23,7 @@
 #   expect_absent  REGEX   fail the recording if a console-pane line matches now
 #   expect_output  REGEX   fail the recording unless the last run's output matches
 #   jvm_pid MATCH          the process id of the JVM `jps -l` lists with MATCH in its line
+#   wait_each REGEX SECS INSTANCE...  wait_for a matching line from each instance (stories 9-11)
 #
 # A story may also define before_recording(), which record.sh runs before recording starts,
 # after the shop is running, with DEMO_URL set to the shop's /demo endpoint.
@@ -44,8 +45,18 @@ PROMPT=$'\e[1;34m$\e[0m '
 # The screen shows `logctl ...` exactly as a user types it; underneath it runs in the story's
 # server container (DEMO_CONTAINER, exported by record.sh: the dev WildFly, or the agent-less one
 # for a story with DEMO_SERVER=plain), as wildflyctl.py's `logctl --` does.
+#
+# A story with DEMO_SERVER=kind (stories 9-11, F8) has DEMO_KUBE_NS instead: `logctl --fleet ...` runs in the hub's pod,
+# as on AKS, and anything else (`--target`) runs here with this build's CLI and the recording's kubeconfig, as a user
+# runs it. The `kubectl` a story types runs here too, in the story's namespace (record.sh makes it the default).
 logctl() {
-    docker exec "$DEMO_CONTAINER" java -jar /opt/logctl.jar "$@"
+    if [[ -z ${DEMO_KUBE_NS:-} ]]; then
+        docker exec "$DEMO_CONTAINER" java -jar /opt/logctl.jar "$@"
+    elif [[ " $* " == *" --fleet "* ]]; then
+        command kubectl -n logaperture-hub exec logaperture-hub-0 -c hub -- logctl "$@"
+    else
+        java -jar "$DEMO_CLI_JAR" "$@"
+    fi
 }
 
 # The agent-less server has no agent for `logctl` to find, so the story names the JVM: `jps` is the
@@ -131,6 +142,15 @@ expect_output() {
     if ! grep -Eq -- "$1" "$DEMO_LAST_OUTPUT"; then
         _fail "the last command's output didn't match /$1/"
     fi
+}
+
+# wait_each REGEX SECS INSTANCE...: until a console line from each instance matches (lines start "HH:MM:SS instance").
+wait_each() {
+    local regex=$1 timeout=$2 instance
+    shift 2
+    for instance in "$@"; do
+        wait_for "^[0-9:]{8} $instance .*$regex" "$timeout"
+    done
 }
 
 expect_absent() {

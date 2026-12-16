@@ -45,6 +45,8 @@ own `az` or `kubectl`, and needs nothing new on the instances. Use it when you c
 and then. Use a hub when instances come and go and should all carry the same settings, when you want
 one record of who changed what across the fleet, or when you can't open a shell on the instances.
 
+<div class="la-cast" data-cast="fleet-new-instance"></div>
+
 ## What can be managed
 
 In 1.1.0: plain JVMs (`java.util.logging`, Logback, Log4j 2), standalone WildFly servers, and Quarkus in

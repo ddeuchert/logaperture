@@ -343,7 +343,6 @@ while the change runs out.
 logctl --fleet shop set logger com.example.shop.checkout DEBUG for 30s
 #   Fleet shop, revision 1 (saved) … one row per instance: shop-0 applied, shop-1 applied, shop-2 applied
 #   DEBUG cart lines appear from shop-0, shop-1 and shop-2
-logctl --fleet shop status
 # Now wait. Nobody has to put it back on each instance...
 #   the DEBUG lines stop on all three
 # One command changed every instance, and it ended on every instance.
@@ -367,7 +366,6 @@ logctl --fleet shop set logger com.example.shop.payment DEBUG for 1h
 kubectl scale statefulset shop --replicas=4
 #   shop-3's first lines; it joins the fleet, and its DEBUG payment lines follow within seconds
 # Nobody ran a command for shop-3. The fleet's settings are the hub's, and every instance takes them.
-logctl --fleet shop status
 # A change on one instance alone would drift from the rest, so a managed instance refuses it:
 kubectl exec shop-1 -- logctl set logger com.example.shop.payment INFO
 #   … is managed by LogAperture Hub (fleet shop …)
@@ -385,7 +383,7 @@ access the viewer already has and needs nothing new on the instances.
 ```sh
 # The same web shop, three instances on Kubernetes, without a hub. Their log is above.
 # Run one logctl command on every pod, through your own kubectl:
-logctl --target k8s:shop/statefulset/shop set logger com.example.shop.checkout DEBUG for 10m
+logctl --target k8s:shop/statefulset/shop set logger com.example.shop.checkout DEBUG for 10m --yes
 #   one short block per pod, then "3 of 3 instances done."; DEBUG cart lines from shop-0 to shop-2
 # It changed the instances that were running. One restarts, as instances do:
 kubectl delete pod shop-1
@@ -410,7 +408,7 @@ restart, an `INFO` line from the new `shop-1` and no `DEBUG` line from it for 10
 | F7 | The refusal | Folded into story 10 as its last two lines, not a story of its own: it is short, and it is the reason the hub's settings can be trusted. |
 | F8 | Where `logctl` runs | `--fleet`: in the hub's pod, through `kubectl exec`, as on AKS (`set-up-a-hub-on-aks.md`); the story's `logctl` function does this, so the screen shows `logctl --fleet shop …` as typed (D2). `--target`: on the host, with the built CLI jar and the host's `kubectl`, as a user would run it. The `kubectl` lines in stories 10 and 11 run on the host as shown. |
 | F9 | Fitting story 11 | `--target` prints a block per pod. `set logger` keeps each block to two or three lines, so three pods and the summary fit the 19-row pane with the story's other lines; `status --target` (about 7 lines a pod) is left out. Checked on the first recording: the whole story must fit in 19 rows (D6's rule). |
-| F10 | The cluster's life | A **persistent demo cluster**, not one per recording: `dev/demos/kindctl.sh up` creates it (about two minutes), loads the images and installs the hub; `down` deletes it. `record.sh` resets the fleet (`--fleet shop reset loggers`, `reset handlers`, `reset rules`, each with `--include-sticky`, as `reset_server` does for the dev WildFly) and scales the shop back to three before each story. None of stories 9–11 touches storm detection, so the fleet reset leaves it alone (a fleet `disable storms` would be a setting the hub keeps, not a reset). A story chooses the cluster with `DEMO_SERVER=kind` (as story 8's `DEMO_SERVER=plain`, AT4). |
+| F10 | The cluster's life | A **persistent demo cluster**, not one per recording: `dev/demos/kindctl.sh up` creates it (about two minutes; eight with the images, as built), loads the images and installs the hub; `down` deletes it. `record.sh` resets the fleet (`--fleet shop reset loggers`, `reset handlers`, `reset rules`, each with `--include-sticky`, as `reset_server` does for the dev WildFly) and scales the shop back to three before each story. None of stories 9–11 touches storm detection, so the fleet reset leaves it alone (a fleet `disable storms` would be a setting the hub keeps, not a reset). A story chooses the cluster with `DEMO_SERVER=kind` (as story 8's `DEMO_SERVER=plain`, AT4). |
 | F11 | Guide and numbering | Stories 9–11: `fleet-every-instance.sh`, `fleet-new-instance.sh`, `target.sh`, and their `.cast` files. Films 9–11 on Now Showing, anchors `#fleet-every-instance`, `#fleet-new-instance`, `#target`. Embeds: story 9 on `fleets/daily-use.md`, story 10 on `fleets/index.md` (beside "Hub or `--target`?"), story 11 on `how-to/several-instances.md`. The README keeps its one GIF. |
 | F12 | Milestone and re-recording | **1.1.0**, so the release that ships the hub has its films (documentation and a test fixture only, so it can land late in the cycle). `record.sh all` includes them when `kind` and `kubectl` are installed and says it skipped them otherwise; the release step "re-record the demos" names the kind cluster. |
 
@@ -715,6 +713,29 @@ Details the agreed decisions left open, settled while building story 1:
   as agreed would otherwise have failed in the zip).
 - The flood is a WARN with a top-level `ConnectException` and no cause, so the story 3 rule
   matches it with plain `--throwable` and the default `--below ERROR`.
+
+Found while recording stories 9–11 (issue #505):
+
+- `logctl --fleet shop status` is left out of stories 9 and 10: it prints about seven lines an
+  instance, which do not fit. The change's own table, one `applied` row an instance, and the
+  console's `DEBUG` lines from each instance show the same thing.
+- Story 11's command carries `--yes`: through `--target`, a change lists the instances and asks
+  first on a terminal, and the recording runs on one.
+- Stories 10 and 11 need 21 `logctl` rows (the refusal wraps to three lines; three instances'
+  answers take 12), so both set `DEMO_CONSOLE_ROWS=9`, as story 7 does (V2). The console's title is
+  `every instance's log` for the kind stories.
+- Story 9 waits up to 90 s for the `DEBUG` lines to stop, then 4 s more and checks again: each
+  instance reverts on its own expiry sweep, a few seconds apart. Story 10 allows `shop-3` 60 s to
+  start, join and log at `DEBUG`.
+- The hub remembers a departed instance for an hour (`hub.md`), so after story 10 every change's
+  table would show `shop-3` as disconnected. When the fleet had more than three instances,
+  `record.sh` restarts the hub's pod after scaling back (the instances reconnect within seconds).
+- `kindctl.sh` lives in `dev/demos/kind/` with the images' files, and creates the cluster with
+  kubeadm's timeouts at 10 minutes (`kind/cluster.yaml`): on a workstation already running another
+  kind cluster, the control plane took longer than kubeadm's default four minutes and kind gave up
+  on a cluster that would have started.
+- asciinema reads a title that starts with `--` (story 11's) as an option, so `record.sh` passes
+  `--title=…`.
 
 Found while recording story 4 (issue #226), on a machine with podman's `docker` shim rather
 than Docker:

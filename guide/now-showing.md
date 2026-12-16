@@ -3,7 +3,9 @@
 *Short films of LogAperture fixing real problems, recorded with [asciinema](https://asciinema.org).*
 
 Each film runs against a real WildFly server with a small demo web shop deployed, and takes less
-than 90 seconds. The server's console is on top, and `logctl` runs below. Pause a film to copy a
+than 90 seconds. The server's console is on top, and `logctl` runs below. Films 9 to 11 run the same
+shop as three instances on a Kubernetes cluster instead, with all three instances' logs merged in the
+top pane, each line starting with the instance's name. Pause a film to copy a
 command straight out of it. After each film, every command in it is taken apart, with links to
 its reference and to the how-to that covers it.
 
@@ -17,6 +19,9 @@ its reference and to the how-to that covers it.
 6. [Is my logging config going to hurt me?](#doctor): what `doctor` reports, and the one fix `logctl` can make.
 7. [Ship what you tuned](#export): turn sticky changes into the file your product ships.
 8. [Try it, no restart](#attach): load LogAperture into a server that is already running.
+9. [Every instance at once](#fleet-every-instance): one command for every instance a hub manages.
+10. [A new instance starts with the fleet's settings](#fleet-new-instance): what a hub keeps for you.
+11. [`--target`, no hub needed](#target): one command on every pod, through your own `kubectl`.
 
 ## Why don't I see my TRACE? {#why-no-trace}
 
@@ -318,3 +323,83 @@ by itself.
 
 Reference: [`set logger`](reference/logctl.md#set-logger) · How-to:
 [Raise a log level](how-to/raise-a-level.md)
+
+## Every instance at once {#fleet-every-instance}
+
+A web shop runs as three instances behind a load balancer, and a problem could be on any of them.
+Raising a level on each one by hand is slow and easy to get wrong. With the instances managed by
+[LogAperture Hub](fleets/index.md) as one fleet, one command changes them all, and each instance
+answers for itself. This is [the second film](#debug-for-a-while) at fleet scale.
+
+<div class="la-cast" data-cast="fleet-every-instance"></div>
+
+### Commands in this film {#fleet-every-instance-commands}
+
+**`logctl --fleet shop set logger com.example.shop.checkout DEBUG for 30s`**: raise the checkout
+code's level on every instance of fleet `shop`, for 30 seconds.
+
+- `--fleet shop`: the fleet, by its name on the hub. `logctl` runs on the hub's host (here, in the
+  hub's pod) and the hub sends the change to every connected instance.
+- The rest is `set logger` as on one JVM: the logger, the level, and how long.
+
+The hub saves the change as the fleet's next revision, then prints one row per instance with whether it
+applied it. When the 30 seconds are up, every instance goes back to its own level, with nobody
+connected to it.
+
+Reference: [`set logger`](reference/logctl.md#set-logger) · Guide:
+[Change and read a fleet](fleets/daily-use.md)
+
+## A new instance starts with the fleet's settings {#fleet-new-instance}
+
+Instances come and go: a deployment adds one under load, or replaces one that failed. A change made
+only to the instances that were running would be missing on the new ones. A hub keeps the fleet's
+settings itself, and every instance takes them when it connects, however long after the change it
+starts. And because the hub holds the settings, a managed instance refuses a change made on it alone,
+which would drift from the rest.
+
+<div class="la-cast" data-cast="fleet-new-instance"></div>
+
+### Commands in this film {#fleet-new-instance-commands}
+
+**`logctl --fleet shop set logger com.example.shop.payment DEBUG for 1h`**: raise the payment code's
+level on fleet `shop` for an hour, as in [the film before](#fleet-every-instance-commands).
+
+Reference: [`set logger`](reference/logctl.md#set-logger) · Guide:
+[Change and read a fleet](fleets/daily-use.md)
+
+**`kubectl scale statefulset shop --replicas=4`**: not a `logctl` command. Kubernetes starts a
+fourth instance, `shop-3`, as it would when traffic grows. It joins the fleet and logs the payment
+code at `DEBUG` within seconds of starting.
+
+**`kubectl exec shop-1 -- logctl set logger com.example.shop.payment INFO`**: `logctl` run on one
+instance of the fleet, as anyone with access to the pod could. The instance is managed by the hub, so
+it refuses, names the fleet, and changes nothing: change the fleet instead.
+
+Guide: [Start managed instances](fleets/managed-instances.md)
+
+## `--target`, no hub needed {#target}
+
+The same shop on Kubernetes, but without a hub. `--target` runs one `logctl` command in every pod of
+a workload, through your own `kubectl`, and needs nothing new on the instances. It changes the
+instances that are running: a pod that restarts comes back at its own level. For instances that come
+and go and should all carry the same settings, [use a hub](fleets/index.md#hub-or-target).
+
+<div class="la-cast" data-cast="target"></div>
+
+### Commands in this film {#target-commands}
+
+**`logctl --target k8s:shop/statefulset/shop set logger com.example.shop.checkout DEBUG for 10m --yes`**:
+raise the checkout code's level in every running pod of the `shop` StatefulSet, for 10 minutes.
+
+- `--target k8s:shop/statefulset/shop`: the workload, as `k8s:<namespace>/<kind>/<name>`. `logctl`
+  asks `kubectl` for its pods and runs the command in each one.
+- `--yes`: don't ask first. On a terminal, a change through `--target` lists the instances and asks.
+
+Each pod's output comes under its name, then one line says how many instances did it.
+
+Reference: [`set logger`](reference/logctl.md#set-logger) · How-to:
+[Run a command on several instances](how-to/several-instances.md)
+
+**`kubectl delete pod shop-1`**: not a `logctl` command. Kubernetes replaces the pod, as it does after
+a crash or a node change. The new `shop-1` is a new JVM, at the levels it was started with.
+
