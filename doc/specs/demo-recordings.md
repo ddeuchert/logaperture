@@ -7,7 +7,7 @@ issue #342): **signed off 2026-11-07**, decisions DR1–DR7 agreed as recommende
 2026-10-10: story 1 as the prototype (D12), reviewed, then stories 2 and 3. Story 4 (a `trim`
 rule) added 2026-10-18, decisions T1–T6 agreed as recommended. The Now Showing page: C1–C5
 and N1–N6 agreed 2026-10-18, as recommended. Stories 5, 6 and 7 implemented 2026-11-07. Story 8 (dynamic `attach`, issue #349): **signed off 2026-11-08**, decisions AT1–AT9 agreed as recommended.
-Stories 9–11 (fleets: `--fleet` and `--target`, issue #505): **draft**, decisions F1–F12 open.
+Stories 9–11 (fleets: `--fleet` and `--target`, issue #505): **signed off 2026-12-16**, decisions F1–F12 agreed as recommended.
 Issues: [#196](https://github.com/ddeuchert/logaperture/issues/196) (stories 1–3),
 [#226](https://github.com/ddeuchert/logaperture/issues/226) (story 4),
 [#228](https://github.com/ddeuchert/logaperture/issues/228) (the Now Showing page),
@@ -312,7 +312,7 @@ logctl set logger com.example.shop.payment DEBUG for 5m
 | AT8 | Checks | Before the attach, `expect_absent` on a payment `DEBUG` line. `expect_output` that `attach`'s report says it is active in the PID. After `set logger`, `wait_for` a `DEBUG … com.example.shop.payment` line within 15 s (an order every 1.5 s). Settled in the first run: `set logger` alone makes the console show `DEBUG` on an attached server (the default handlers follow, #210; `set logger` prints `handler CONSOLE → AUTO` itself), so the story has no `set handler` line. |
 | AT9 | Guide and numbering | Story 8, `dev/demos/attach.sh`, `guide/assets/demos/attach.cast`. Film 8 on Now Showing, anchor `#attach`, with `attach` and `set logger` explained (and linked to `reference/logctl.md#attach`, `how-to/try-without-restart.md`); the embed goes on `how-to/try-without-restart.md`, under its opening paragraphs. The README keeps its one GIF. |
 
-## Stories 9–11: several instances (issue #505, draft)
+## Stories 9–11: several instances (issue #505, signed off 2026-12-16)
 
 Stories 1 to 8 show one server. These three show what changes when an application runs as several
 instances behind a load balancer: one command for all of them, through a hub (`--fleet`, [`hub.md`](hub.md))
