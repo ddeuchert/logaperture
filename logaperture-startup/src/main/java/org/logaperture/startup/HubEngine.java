@@ -60,6 +60,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -217,7 +218,7 @@ final class HubEngine implements NodeEngine {
     public Identity identity() {
         List<String> backends = backends();
         return new Identity(instanceName(), EngineStartup.version(), System.getProperty("java.version"), delivery,
-                containerId, backends, rulesWork(backends));
+                containerId, backends, rulesWork());
     }
 
     @Override
@@ -276,8 +277,9 @@ final class HubEngine implements NodeEngine {
                     }
                 }
                 case DROP -> {
-                    if (!rulesWork(backends())) {
-                        return rulesUnsupported();
+                    Optional<String> refusal = engine.ruleRefusal("drop", setting.logger());
+                    if (refusal.isPresent()) {
+                        return rulesUnsupported(refusal.get());
                     }
                     SampleFullPolicy sampleFull = setting.sampleEveryMillis() == null ? SampleFullPolicy.disabled()
                             : SampleFullPolicy.every(Duration.ofMillis(setting.sampleEveryMillis()));
@@ -299,8 +301,9 @@ final class HubEngine implements NodeEngine {
                     }
                 }
                 case TRIM -> {
-                    if (!rulesWork(backends())) {
-                        return rulesUnsupported();
+                    Optional<String> refusal = engine.ruleRefusal("trim", setting.logger());
+                    if (refusal.isPresent()) {
+                        return rulesUnsupported(refusal.get());
                     }
                     engine.addRuleTrimWithId(setting.id(), setting.logger(), matchers(setting),
                             new RuleAttachOptions(setting.reason(), expiresIn, tier), setting.frames(),
@@ -573,18 +576,14 @@ final class HubEngine implements NodeEngine {
         return Outcome.appliedWithNote("handlers-not-following", "the default handlers didn't follow: " + why);
     }
 
-    private static Outcome rulesUnsupported() {
-        return Outcome.unsupported("rules-unsupported", "Rules aren't available on Logback yet.");
+    /** A rule no logging framework on this node can apply: the same refusal as {@code add rule} (#440, R8). */
+    private static Outcome rulesUnsupported(String refusal) {
+        return Outcome.unsupported("rules-unsupported", refusal);
     }
 
-    /** Rules attach on Logback but have no effect there yet (#440), so a node with Logback says it can't. */
-    private static boolean rulesWork(List<String> backends) {
-        for (String backend : backends) {
-            if (backend.toLowerCase(Locale.ROOT).contains("logback")) {
-                return false;
-            }
-        }
-        return true;
+    /** Whether any framework on this node applies rules at all, for the node's identity (rules-need-support.md R1). */
+    private boolean rulesWork() {
+        return engine.ruleRefusal("drop", "").isEmpty();
     }
 
     private List<String> backends() {

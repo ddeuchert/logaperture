@@ -19,6 +19,7 @@ import org.logaperture.api.Level;
 import org.logaperture.api.RuleExpression;
 import org.logaperture.api.SampleFullPolicy;
 import org.logaperture.control.jmx.LevelControlMXBean;
+import org.logaperture.control.jmx.NotAppliedData;
 import org.logaperture.control.jmx.RuleData;
 
 import java.io.InputStream;
@@ -351,6 +352,11 @@ final class AddRuleCommand implements EveryMode {
         for (RuleData row : created) {
             out.println(row.getId() + "   " + row.getLoggerName() + " → " + rule.action() + "   ("
                     + Commands.tierDetail(row.getTier(), row.getExpiresAt()) + ")");
+            // doc/specs/rules-need-support.md R3: in place everywhere, but doing nothing in these contexts.
+            for (NotAppliedData context : row.getNotAppliedIn()) {
+                out.println("     Not applied in " + context.getContext() + " (" + context.getFramework() + "): "
+                        + context.getReason() + ".");
+            }
         }
         return CliError.OK;
     }

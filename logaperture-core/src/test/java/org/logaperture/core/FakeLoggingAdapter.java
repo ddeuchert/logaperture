@@ -23,6 +23,7 @@ import org.logaperture.api.HandlerRef;
 import org.logaperture.api.Level;
 import org.logaperture.api.LoggerByteCount;
 import org.logaperture.core.spi.LoggingAdapter;
+import org.logaperture.core.spi.RuleUnavailable;
 import org.logaperture.core.spi.UnknownHandlerException;
 
 import java.util.ArrayList;
@@ -506,6 +507,19 @@ final class FakeLoggingAdapter implements LoggingAdapter {
     @Override
     public void installTrimRendering(RuleGate gate) {
         handlerInstallOrder.add("trim");
+    }
+
+    /** Rule actions this fake refuses, with why -- doc/specs/rules-need-support.md R1. Empty: it applies both. */
+    private final Map<String, RuleUnavailable> unavailableRuleActions = new LinkedHashMap<>();
+
+    /** Makes this fake a framework that can't apply {@code action}, for {@code reason}. */
+    void refuseRuleAction(String action, String reason) {
+        unavailableRuleActions.put(action, new RuleUnavailable(reason));
+    }
+
+    @Override
+    public Optional<RuleUnavailable> ruleUnavailable(String action) {
+        return Optional.ofNullable(unavailableRuleActions.get(action));
     }
 
     @Override

@@ -34,6 +34,7 @@ import org.logaperture.control.jmx.LevelOverrideData;
 import org.logaperture.control.jmx.LoggerByteCountData;
 import org.logaperture.control.jmx.LoggerInfoData;
 import org.logaperture.control.jmx.RuleAlterationData;
+import org.logaperture.control.jmx.NotAppliedData;
 import org.logaperture.control.jmx.RuleData;
 import org.logaperture.control.jmx.SetLevelResultData;
 import org.logaperture.control.jmx.SquelchedLoggerData;
@@ -664,7 +665,21 @@ final class Json {
                         : String.valueOf(row.getSampleFullEnabled()))
                 .raw("sampleFullEveryMillis", row.getSampleFullEveryMillis() == null ? "null"
                         : String.valueOf(row.getSampleFullEveryMillis()))
-                .str("expression", RuleExpression.of(row));
+                .str("expression", RuleExpression.of(row))
+                .raw("notAppliedIn", notAppliedIn(row));
+    }
+
+    /** doc/specs/rules-need-support.md R4: the contexts a rule is in but can't act in; {@code []} from an older agent. */
+    private static String notAppliedIn(RuleData row) {
+        StringJoiner contexts = new StringJoiner(",", "[", "]");
+        for (NotAppliedData context : row.getNotAppliedIn()) {
+            contexts.add(new Obj()
+                    .str("context", context.getContext())
+                    .str("framework", context.getFramework())
+                    .str("reason", context.getReason())
+                    .toString());
+        }
+        return contexts.toString();
     }
 
     /**

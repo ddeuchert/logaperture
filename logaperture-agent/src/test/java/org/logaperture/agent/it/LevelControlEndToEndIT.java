@@ -328,8 +328,11 @@ class LevelControlEndToEndIT {
         assertEquals("WARN", atStart.getEffectiveLevel());
         assertEquals("WARN", atStart.getVendorDefaultLevel());
         assertFalse(atStart.isOverrideActive());
-        assertTrue(proxy.listRules().stream().anyMatch(rule -> rule.getId().equals("vendor:fixture-noise")
-                && "vendor-defaults".equals(rule.getOrigin())));
+        // doc/specs/rules-need-support.md R5, R7 (issue #440): Logback has no rules yet, so the file's rule is left
+        // out (the rest of the file applies) and doctor says so.
+        assertTrue(proxy.listRules().isEmpty(), "the vendor rule is left out on Logback");
+        assertTrue(proxy.diagnose().stream().anyMatch(finding -> finding.getCheck().equals("rules.not-applied")
+                && finding.getSubject().equals("vendor:fixture-noise")));
         assertTrue(proxy.environmentReport().getVendorDefaultsStatus().startsWith("loaded"),
                 proxy.environmentReport().getVendorDefaultsStatus());
 
@@ -352,9 +355,10 @@ class LevelControlEndToEndIT {
 
     /**
      * doc/specs/vendor-defaults-export.md "Testing" -- the {@code none} container round trip: start
-     * with a vendor file, add a sticky override and a sticky drop rule, export, then start a second
-     * JVM with the exported file and an empty state directory, and find the same levels and rules
-     * in effect -- now all from the file.
+     * with a vendor file, add a sticky override, export, then start a second JVM with the exported file
+     * and an empty state directory, and find the same levels in effect -- now all from the file. This
+     * fixture logs through Logback, which has no rules yet: a sticky drop rule is refused (issue #440, the
+     * reproduction over real JMX), and the vendor file's rule is carried through the export untouched.
      */
     @Test
     void exportedVendorDefaults_reproduceTheTunedStateInAFreshJvm(@TempDir Path secondHome) throws Exception {
@@ -378,9 +382,16 @@ class LevelControlEndToEndIT {
         LevelControlMXBean firstProxy = pollForMxBeanProxy(attachAndConnect(first.pid()));
         firstProxy.setLogger(otherLogger, "DEBUG", "keep this", "STICKY", 0, false);
         firstProxy.setLogger(FIXTURE_LOGGER, "TRACE", null, "SESSION", 0, false); // X2: not exported
-        firstProxy.addRuleDrop(otherLogger, "heartbeat", false, null, null, false, "INFO", false, 300_000, null,
-                "STICKY", 0);
+        RuntimeException refused = assertThrows(RuntimeException.class, () -> firstProxy.addRuleDrop(otherLogger,
+                "heartbeat", false, null, null, false, "INFO", false, 300_000, null, "STICKY", 0));
+        Throwable cause = refused instanceof javax.management.RuntimeMBeanException wrapped
+                && wrapped.getTargetException() != null ? wrapped.getTargetException() : refused;
+        assertTrue(cause instanceof IllegalArgumentException, String.valueOf(cause));
+        assertTrue(cause.getMessage().startsWith("Logback ") && cause.getMessage().contains(
+                "can't apply a drop rule: rules aren't available on Logback yet."), cause.getMessage());
+        assertTrue(firstProxy.listRules().isEmpty(), "nothing stored or listed");
         String exported = firstProxy.exportVendorDefaults();
+        assertTrue(exported.contains("id: fixture-noise"), "the vendor's rule survives the export:\n" + exported);
         stopFixtureProcess(first);
 
         Path exportedFile = logapertureHome.resolve("exported.yaml");
@@ -394,9 +405,7 @@ class LevelControlEndToEndIT {
         LoggerInfoData other = pollUntilKnown(secondProxy, otherLogger);
         assertEquals("DEBUG", other.getVendorDefaultLevel(), exported);
         assertFalse(other.isOverrideActive(), "it's the file's setting now, not an override");
-        java.util.Set<String> ruleIds = secondProxy.listRules().stream().map(rule -> rule.getId())
-                .collect(java.util.stream.Collectors.toSet());
-        assertEquals(java.util.Set.of("vendor:fixture-noise", "vendor:drop-other"), ruleIds, exported);
+        assertTrue(secondProxy.listRules().isEmpty(), "left out again, on Logback");
     }
 
     /**
@@ -414,8 +423,6 @@ class LevelControlEndToEndIT {
         Process first = launchFixtureProcess(agentJarPath);
         LevelControlMXBean firstProxy = pollForMxBeanProxy(attachAndConnect(first.pid()));
         firstProxy.setLogger(otherLogger, "DEBUG", null, "STICKY", 0, false);
-        firstProxy.addRuleDrop(otherLogger, "heartbeat", false, null, null, false, "INFO", false, 300_000, null,
-                "STICKY", 0);
         String exported = firstProxy.exportVendorDefaults();
         stopFixtureProcess(first);
         assertTrue(exported.contains("stateId: "), exported);
@@ -425,9 +432,6 @@ class LevelControlEndToEndIT {
         Process second = launchFixtureProcess(agentJarPath, "--vendor-defaults=" + exportedFile);
         LevelControlMXBean secondProxy = pollForMxBeanProxy(attachAndConnect(second.pid()));
 
-        java.util.Set<String> ruleIds = secondProxy.listRules().stream().map(rule -> rule.getId())
-                .collect(java.util.stream.Collectors.toSet());
-        assertEquals(java.util.Set.of("vendor:drop-other"), ruleIds, "the rule runs once, from the file");
         LoggerInfoData other = pollUntilKnown(secondProxy, otherLogger);
         assertEquals("DEBUG", other.getVendorDefaultLevel(), exported);
         assertFalse(other.isOverrideActive(), "taken over by the file, not resumed from the state file");

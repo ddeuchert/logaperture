@@ -119,4 +119,13 @@ public interface RuleOperations {
      */
     RuleView addRuleTrim(String loggerName, CompiledMatchers matchers, RuleAttachOptions options, int frames,
             boolean collapseCauses);
+
+    /**
+     * Why {@code add rule} would refuse a rule of {@code action} on {@code loggerName} because no logging framework
+     * here can apply it, or empty when one can -- doc/specs/rules-need-support.md R2. A recipe's pre-check asks it
+     * before changing anything (R8). Default: never refused, for an implementation with no frameworks to ask.
+     */
+    default Optional<String> ruleRefusal(String action, String loggerName) {
+        return Optional.empty();
+    }
 }

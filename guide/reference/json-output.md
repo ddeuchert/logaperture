@@ -136,7 +136,8 @@ logctl status --json
       "recipe": null,
       "sampleFullEnabled": true,
       "sampleFullEveryMillis": 300000,
-      "expression": "--message-contains \"Matched default\" --below WARN --sample-full 5m"
+      "expression": "--message-contains \"Matched default\" --below WARN --sample-full 5m",
+      "notAppliedIn": []
     }
   ],
   "vendorDefaults": null,
@@ -324,8 +325,11 @@ logctl set handler CONSOLE DEBUG for 10m --json
 ### add rule
 
 The rule as created. `levelAtMost` is the most severe level it acts on: `--below ERROR` makes it
-`WARN`. `expression` is the rule's options in the form `alter rule` takes. `list rules` prints
-`{"rules": [...]}` with the same object per rule.
+`WARN`. `expression` is the rule's options in the form `alter rule` takes. `notAppliedIn` lists the
+applications the rule is in but does nothing in, because their logging framework can't apply it (Logback,
+or `trim` on Log4j 2.25.0 to 2.25.3): one `{"context", "framework", "reason"}` object each, and `[]` when
+it acts everywhere. A rule nothing in the JVM can apply is refused instead, with exit code `2`. `list rules`
+prints `{"rules": [...]}` with the same object per rule.
 
 ```sh
 logctl add rule drop io.undertow.request --message-contains "Matched default" --json
@@ -356,7 +360,8 @@ logctl add rule drop io.undertow.request --message-contains "Matched default" --
   "recipe": null,
   "sampleFullEnabled": true,
   "sampleFullEveryMillis": 300000,
-  "expression": "--message-contains \"Matched default\" --below ERROR --sample-full 5m"
+  "expression": "--message-contains \"Matched default\" --below ERROR --sample-full 5m",
+  "notAppliedIn": []
 }
 ```
 

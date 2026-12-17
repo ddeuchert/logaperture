@@ -423,4 +423,15 @@ public interface LoggingAdapter {
     default void installTrimRendering(RuleGate gate) {
         // no-op by default
     }
+
+    /**
+     * Whether this adapter applies rules of {@code action} ({@code drop}, {@code trim}): empty when it does, else
+     * why not -- doc/specs/rules-need-support.md R1. Asked before a rule is accepted, so {@code add rule} refuses a
+     * rule nothing can apply instead of storing one that does nothing. Default: no rule is applied, which is right
+     * for any adapter that keeps {@link #installRulePipeline}'s and {@link #installTrimRendering}'s no-op defaults;
+     * an adapter that overrides them overrides this too.
+     */
+    default Optional<RuleUnavailable> ruleUnavailable(String action) {
+        return Optional.of(new RuleUnavailable("this logging framework doesn't apply rules"));
+    }
 }

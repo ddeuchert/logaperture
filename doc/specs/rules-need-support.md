@@ -1,6 +1,6 @@
 # A rule only where it can work — refusing rules a logging framework can't apply
 
-Status: **draft** (decisions R1–R9 below, open). Tracked as
+Status: **signed off 2026-12-16** (decisions R1–R9 below, all as recommended). Tracked as
 [#440](https://github.com/ddeuchert/logaperture/issues/440), milestone 1.1.0.
 Parent: [`doc/logaperture-spec.md`](../logaperture-spec.md). Related:
 [`rule-pipeline-foundation.md`](rule-pipeline-foundation.md) (rule identity, persistence, resume),
@@ -52,9 +52,25 @@ nowhere, and only `doctor`'s `log4j2.trim` (INFO) hints at it.
 | R4 | `--json` for R3 | An added field on `add rule`'s reply: `notAppliedIn`, a list of `{context, framework, reason}`, empty when the rule applies everywhere. Additive, so allowed within 1.x (§11.1). An older `logctl` against a newer agent simply doesn't print the line. |
 | R5 | Rules from vendor defaults | Not refused at startup (startup never fails, §9): a vendor rule no context can apply is **left out**, as an unresolved handler is today, and the rest of the vendor defaults (levels, handlers, other rules) still apply. One startup line says so (`LogAperture: 2 vendor-defaults rules left out: rules aren't available on Logback yet`), and `doctor` reports it (R7). The vendor file stays valid: the same file serves JUL and Logback deployments. |
 | R6 | Rules resumed from the state file | A saved rule no context can apply is **not resumed**, through resume's existing "not resumed" path, and left in the state file untouched (if the application later moves to a framework that can apply it, it resumes then; nothing an operator saved is deleted behind their back). The startup line and `doctor` report it (R7). Such a rule can only exist from a build before this fix. |
-| R7 | `doctor` | One new check, `rules.not-applied` (WARNING): lists each rule that is held or was given but can't apply in some context, with where it came from (operator, vendor defaults, saved state) and why. OK when there is none. It doesn't fire merely because the JVM logs through Logback with no rules: that is the guide's job, not a problem. `log4j2.trim` stays as it is (it covers a trim rule added before an upgrade, or from a vendor file). |
+| R7 | `doctor` | One new check, `rules.not-applied` (WARNING): lists each rule that is held or was given but can't apply in some context, with where it came from (operator, vendor defaults, saved state) and why. Nothing when there is none (as `vendor-defaults.unresolved-handler`; an `OK` row would change every `doctor` report, revised in implementation). It doesn't fire merely because the JVM logs through Logback with no rules: that is the guide's job, not a problem. `log4j2.trim` stays as it is (it covers a trim rule added before an upgrade, or from a vendor file). |
 | R8 | Recipes, `--fleet`, `--target` | Nothing of their own: each goes through R2. A recipe whose rule entry is refused is refused whole, in its existing pre-check (recipes.md #5). A hub change carrying a rule: a Logback node refuses it and its row reads `failed` with R2's message, the change stays saved for the fleet, exit 8 (hub.md), as for any node that can't apply a change. `--target`: each instance's own refusal; 2 when all refuse, 8 when mixed (exec-fan-out.md E9). |
 | R9 | Release line | **1.1.0 only**, as the issue's milestone. The bug is in 1.0 too, but the fix adds a `doctor` check and a `--json` field, which belong in a minor. A 1.0.x note in the guide isn't needed: 1.0's guide already says rules aren't on Logback. |
+
+## Changes during implementation
+
+- R1's method answers per action with why not and what to do instead,
+  `Optional<RuleUnavailable> ruleUnavailable(String action)`, rather than a set of action names: the refusal
+  needs the reason (Log4j's probe result) and the fix (upgrade Log4j, or raise the level).
+- R8, `--fleet`: a node already answered `rules-unsupported` (result `unsupported`, the row `partly`, exit 8) on
+  any node with a Logback context, a stop-gap from the #428 spike. It now asks the same question as `add rule`,
+  so a node where another context can apply the rule applies it, and the refusal's text is the detail.
+- R5: a vendor rule left out is still written by `export vendor-defaults`, unchanged, so an export from a Logback
+  JVM doesn't lose the vendor's rule for the deployments that can apply it.
+- A plain JVM with Log4j 2.25.0 to 2.25.3 also has the JVM's own JUL context, which can trim: there a `trim`
+  rule is accepted and names the Log4j context (R3); it is refused only where no context can trim.
+- Three end-to-end tests on Logback added rules and expected them listed; they only passed because of this bug.
+  They now expect the refusal (the issue's reproduction, over real JMX), the vendor rule left out, and the export
+  that keeps it.
 
 ## Testing
 

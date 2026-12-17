@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.logaperture.control.jmx.LevelControlMXBean;
 import org.logaperture.control.jmx.LoggerInfoData;
+import org.logaperture.control.jmx.NotAppliedData;
+import org.logaperture.control.jmx.RuleData;
 
 import java.io.File;
 import java.io.IOException;
@@ -215,37 +217,40 @@ class BundledLog4j2EndToEndIT {
         assertTrue(before.contains("at org."), "no rule yet, the whole trace:\n" + before);
         assertFalse(before.contains("stack trace trimmed"), before);
 
-        proxy.addRuleTrim(WORKER, null, false, null, null, false, null, 1, false, "e2e", "SESSION", 60);
-        String trimmed = exceptionAndWait(app, output, "b");
         var trimRows = proxy.diagnose().stream().filter(f -> "log4j2.trim".equals(f.getCheck())).toList();
         if (trimExpectedOff()) {
-            // 2.25.0 to 2.25.3 (A4): nothing is wrapped, the trace is whole, and doctor says why (M8-6).
-            assertTrue(trimmed.contains("at org."), "trim is off on Log4j " + VERSION + ":\n" + trimmed);
-            assertFalse(trimmed.contains("stack trace trimmed"), trimmed);
+            // 2.25.0 to 2.25.3 (A4): trim can't cut a trace in the application's Log4j. The JVM's own JUL context can,
+            // so the rule is accepted and says where it does nothing (doc/specs/rules-need-support.md R3, issue #440);
+            // doctor says why twice over (M8-6, R7).
+            RuleData added = proxy.addRuleTrim(WORKER, null, false, null, null, false, null, 1, false, "e2e",
+                    "SESSION", 60);
+            NotAppliedData[] notApplied = added.getNotAppliedIn();
+            assertEquals(1, notApplied.length, "named: the Log4j context");
+            assertEquals("Log4j 2 " + VERSION, notApplied[0].getFramework());
+            assertTrue(notApplied[0].getReason().startsWith("this Log4j can't cut a stack trace"),
+                    notApplied[0].getReason());
             assertEquals(1, trimRows.size(), "doctor says trim is off on " + VERSION);
-        } else {
-            assertTrue(trimRows.isEmpty(), "trim works on " + VERSION + ", so doctor says nothing about it; it said: "
-                    + trimRows.stream().map(f -> f.getSummary() + " / " + f.getDetail()).toList());
-            assertTrue(trimmed.contains("java.lang.RuntimeException: outer failure b [stack trace trimmed: "), trimmed);
-            assertTrue(trimmed.contains("Caused by: java.lang.IllegalStateException: root cause b [stack trace trimmed: "),
-                    "the cause is cut too:\n" + trimmed);
-            assertFalse(trimmed.contains("Synthetic") || trimmed.contains("TrimmedThrowables"),
-                    "no synthetic class name:\n" + trimmed);
+            assertTrue(proxy.diagnose().stream().anyMatch(f -> "rules.not-applied".equals(f.getCheck())
+                    && added.getId().equals(f.getSubject())), "and that this rule does nothing there");
+            assertTrue(exceptionAndWait(app, output, "b").contains("at org."), "the trace is whole");
+            return;
         }
+        proxy.addRuleTrim(WORKER, null, false, null, null, false, null, 1, false, "e2e", "SESSION", 60);
+        String trimmed = exceptionAndWait(app, output, "b");
+        assertTrue(trimRows.isEmpty(), "trim works on " + VERSION + ", so doctor says nothing about it; it said: "
+                + trimRows.stream().map(f -> f.getSummary() + " / " + f.getDetail()).toList());
+        assertTrue(trimmed.contains("java.lang.RuntimeException: outer failure b [stack trace trimmed: "), trimmed);
+        assertTrue(trimmed.contains("Caused by: java.lang.IllegalStateException: root cause b [stack trace trimmed: "),
+                "the cause is cut too:\n" + trimmed);
+        assertFalse(trimmed.contains("Synthetic") || trimmed.contains("TrimmedThrowables"),
+                "no synthetic class name:\n" + trimmed);
 
         sendAndWait(app, output, "RECONFIGURE r1", "DONE r1");
         String afterReload = exceptionAndWait(app, output, "c");
-        if (trimExpectedOff()) {
-            assertFalse(afterReload.contains("stack trace trimmed"), "still off after a reload:\n" + afterReload);
-            assertTrue(afterReload.contains("at org."), afterReload);
-            assertEquals(1, proxy.diagnose().stream().filter(f -> "log4j2.trim".equals(f.getCheck())).count(),
-                    "doctor still says so after a reload");
-        } else {
-            assertTrue(afterReload.contains("[stack trace trimmed: "),
-                    "a reload drops the wrappers with the old configuration; core puts them back:\n" + afterReload);
-        }
+        assertTrue(afterReload.contains("[stack trace trimmed: "),
+                "a reload drops the wrappers with the old configuration; core puts them back:\n" + afterReload);
         assertEquals(List.of(2L), proxy.listRules().stream().map(r -> r.getHitCount()).toList(),
-                "counted once per event by the gate (also where trim cannot be applied), and not again by the wrapper");
+                "counted once per event by the gate, and not again by the wrapper");
     }
 
     /** Handler levels (A5): the appender is listed by its file name, set hides lines, reset and a reload keep faith. */

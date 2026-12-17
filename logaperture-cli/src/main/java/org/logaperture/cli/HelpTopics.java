@@ -220,6 +220,9 @@ final class HelpTopics {
                             "The target takes the same shapes as for `set logger`. Rules last `for 4h` unless you "
                                     + "give a tier. `logctl list rules` shows them with their ids; `alter rule` "
                                     + "changes one and `reset rule` removes one.",
+                            "Rules aren't available on Logback yet, and `trim` doesn't work on Log4j 2.25.0 to "
+                                    + "2.25.3: a rule nothing in the JVM can apply is refused (exit 2). Where only some "
+                                    + "applications can apply it, the rule is added and `add rule` names the others.",
                             "On a terminal, `logctl add rule` alone walks through every part, starting from a "
                                     + "logger name such as `Deployer`."),
                     concat(RULE_MATCHERS, RULE_ACTION_OPTIONS,
