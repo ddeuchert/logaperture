@@ -63,7 +63,8 @@ enum DemoShop {
     static final long RETRY_PERIOD_MS = 10L;
 
     private static final long SEED = 196L;
-    private static final int FIRST_ORDER = 10_421;
+    /** {@code -Ddemo.shop.firstOrder}: the fleet demos (stories 9-11) give each instance its own orders. */
+    private static final int FIRST_ORDER = Integer.getInteger("demo.shop.firstOrder", 10_421);
     /** The order the retry storm is stuck on: one a recording's shop has already placed by then. */
     private static final int RETRIED_ORDER = 10_421;
     private static final String[] CARDS = {"4242", "1881", "0005", "7310"};
@@ -90,7 +91,7 @@ enum DemoShop {
         if (orders != null) {
             return false;
         }
-        random = new Random(SEED);
+        random = new Random(SEED + FIRST_ORDER - 10_421); // the same orders as ever unless firstOrder is set
         nextOrder = FIRST_ORDER;
         ensureExecutor();
         orders = executor.scheduleAtFixedRate(this::placeOrder, 0, ORDER_PERIOD_MS, TimeUnit.MILLISECONDS);

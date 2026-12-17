@@ -15,6 +15,9 @@ asciinema: the server console on top, `logctl` below. Design:
 | Is my logging config going to hurt me? | [`doctor.sh`](doctor.sh) | `guide/assets/demos/doctor.cast` | How-to: Find where the disk goes |
 | Ship what you tuned | [`export.sh`](export.sh) | `guide/assets/demos/export.cast` | Vendors: Vendor defaults |
 | Try it, no restart | [`attach.sh`](attach.sh) | `guide/assets/demos/attach.cast` | How-to: Try LogAperture without a restart |
+| Every instance at once | [`fleet-every-instance.sh`](fleet-every-instance.sh) | `guide/assets/demos/fleet-every-instance.cast` | Fleets: Change and read a fleet |
+| A new instance starts with the fleet's settings | [`fleet-new-instance.sh`](fleet-new-instance.sh) | `guide/assets/demos/fleet-new-instance.cast` | Fleets: Manage a fleet |
+| `--target`, no hub needed | [`target.sh`](target.sh) | `guide/assets/demos/target.cast` | How-to: Run a command on several instances |
 
 ## Prerequisites
 
@@ -24,6 +27,14 @@ asciinema: the server console on top, `logctl` below. Design:
   `sudo touch /etc/containers/nodocker`, or its "Emulate Docker CLI" notice ends up in the
   recording. `record.sh` checks and stops if it is still printed.
 - To preview the README GIF: [agg](https://github.com/asciinema/agg/releases) on the `PATH`.
+- For the last three (several instances): `kind`, `kubectl` and `jq`, and the demo cluster up. After
+  `./mvnw install -DskipTests`, `dev/demos/kind/kindctl.sh up` creates the kind cluster
+  `logaperture-demos` (about eight minutes the first time, most of it building and loading the images) with LogAperture Hub and the demo shop twice:
+  three instances in fleet `shop` (namespace `fleet-demo`), and an unmanaged copy for `--target`
+  (namespace `shop`). Run `up` again after a rebuild; `kindctl.sh down` deletes it. `record.sh all`
+  skips these stories, and says so, when `kind` isn't installed. If the cluster doesn't start while
+  another kind cluster runs, raise the inotify limit:
+  `sudo sysctl fs.inotify.max_user_instances=512` (kind's known issue).
 
 ## Record
 

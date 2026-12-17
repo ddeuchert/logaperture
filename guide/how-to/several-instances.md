@@ -10,6 +10,8 @@ current subscription or context and your rights; it stores no credential, and no
 instances. Each
 instance runs its own `logctl`, which finds the JVM in its container as it does on a single server.
 
+<div class="la-cast" data-cast="target"></div>
+
 ## What each instance needs
 
 - **The agent**, as on a single server.

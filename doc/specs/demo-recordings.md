@@ -7,13 +7,15 @@ issue #342): **signed off 2026-11-07**, decisions DR1–DR7 agreed as recommende
 2026-10-10: story 1 as the prototype (D12), reviewed, then stories 2 and 3. Story 4 (a `trim`
 rule) added 2026-10-18, decisions T1–T6 agreed as recommended. The Now Showing page: C1–C5
 and N1–N6 agreed 2026-10-18, as recommended. Stories 5, 6 and 7 implemented 2026-11-07. Story 8 (dynamic `attach`, issue #349): **signed off 2026-11-08**, decisions AT1–AT9 agreed as recommended.
+Stories 9–11 (fleets: `--fleet` and `--target`, issue #505): **signed off 2026-12-16**, decisions F1–F12 agreed as recommended.
 Issues: [#196](https://github.com/ddeuchert/logaperture/issues/196) (stories 1–3),
 [#226](https://github.com/ddeuchert/logaperture/issues/226) (story 4),
 [#228](https://github.com/ddeuchert/logaperture/issues/228) (the Now Showing page),
 [#198](https://github.com/ddeuchert/logaperture/issues/198) (story 5),
 [#342](https://github.com/ddeuchert/logaperture/issues/342) (story 6),
 [#343](https://github.com/ddeuchert/logaperture/issues/343) (story 7),
-[#349](https://github.com/ddeuchert/logaperture/issues/349) (story 8). Stories 1–4 and the Now Showing page: milestone
+[#349](https://github.com/ddeuchert/logaperture/issues/349) (story 8),
+[#505](https://github.com/ddeuchert/logaperture/issues/505) (stories 9–11). Stories 1–4 and the Now Showing page: milestone
 `1.0.0`; documentation and a test fixture only, so they could land after the beta 1 feature freeze (Oct 15). Story 5:
 milestone `1.1.0`; stories 6 and 7: `1.x`; all branch from and target `develop`.
 Parent spec: [`doc/specs/user-documentation.md`](user-documentation.md) (the guide this adds to), and
@@ -36,6 +38,10 @@ After this feature, the user will be able to:
   rule on the message), **is my logging config going to hurt me?** (`doctor`, then the one fix
   `logctl` can make), **ship what you tuned** (sticky changes, then `export vendor-defaults`), and **try it, no restart**
   (`logctl attach` into a server that doesn't run LogAperture, then a `set logger` that shows at once).
+- See three stories about several instances of one application, with every instance's log in one pane:
+  **every instance at once** (`logctl --fleet … set logger`), **a new instance starts with the fleet's
+  settings** (a hub keeps them), and **`--target`, no hub needed** (one command on every running pod, and
+  what a restart does to it).
 - Watch every recording in one place, the guide's **Now Showing** page: for each, when you'd
   run into that problem, the recording, and every command in it explained, linked to its
   reference.
@@ -45,7 +51,8 @@ After this feature, the user will be able to:
 Guide pages changed: `index.md` ("See it work") and `get-started/quick-start.md` (step 4) for
 story 1, `how-to/raise-a-level.md` for story 2, `how-to/silence-noise.md` for stories 3 and 4,
 `how-to/storms.md` for story 5, `how-to/find-disk-usage.md` for story 6,
-`vendors/vendor-defaults.md` for story 7, `how-to/try-without-restart.md` for story 8.
+`vendors/vendor-defaults.md` for story 7, `how-to/try-without-restart.md` for story 8,
+`fleets/daily-use.md` for story 9, `fleets/index.md` for story 10, `how-to/several-instances.md` for story 11.
 `now-showing.md` (new, its own nav entry) for all of them, and a link to it from `index.md`'s
 "See it work". README: one GIF near the top.
 
@@ -304,6 +311,106 @@ logctl set logger com.example.shop.payment DEBUG for 5m
 | AT7 | What it shows | `attach`'s own report, as printed, with its version (`1.1.0-SNAPSHOT` until the release) and the jar path inside the container (`/opt/jboss/…` or `/tmp/logaperture-…`; neither is a host path, V3 holds). Nothing is edited. |
 | AT8 | Checks | Before the attach, `expect_absent` on a payment `DEBUG` line. `expect_output` that `attach`'s report says it is active in the PID. After `set logger`, `wait_for` a `DEBUG … com.example.shop.payment` line within 15 s (an order every 1.5 s). Settled in the first run: `set logger` alone makes the console show `DEBUG` on an attached server (the default handlers follow, #210; `set logger` prints `handler CONSOLE → AUTO` itself), so the story has no `set handler` line. |
 | AT9 | Guide and numbering | Story 8, `dev/demos/attach.sh`, `guide/assets/demos/attach.cast`. Film 8 on Now Showing, anchor `#attach`, with `attach` and `set logger` explained (and linked to `reference/logctl.md#attach`, `how-to/try-without-restart.md`); the embed goes on `how-to/try-without-restart.md`, under its opening paragraphs. The README keeps its one GIF. |
+
+## Stories 9–11: several instances (issue #505, signed off 2026-12-16)
+
+Stories 1 to 8 show one server. These three show what changes when an application runs as several
+instances behind a load balancer: one command for all of them, through a hub (`--fleet`, [`hub.md`](hub.md))
+or through `kubectl` (`--target`, [`exec-fan-out.md`](exec-fan-out.md)). Each is one concept, so the guide's
+"Hub or `--target`?" has a film on each side of it.
+
+**Making three instances fit the screen.** The screen stays 120×32, console above and `logctl` below (D5).
+The console pane shows every instance's log merged, one record a row, each starting with the instance's name
+(F3), so lines from three instances read as three instances:
+
+```
+10:41:07 shop-0 INFO  [checkout.CheckoutService] Order 10423 placed: 3 items, 84.20 EUR
+10:41:07 shop-2 INFO  [payment.PaymentGateway] Authorised order 10424: 31.90 EUR
+10:41:08 shop-1 DEBUG [checkout.CheckoutService] Cart for order 10425: 2 x SKU-1182, 1 x SKU-0417
+```
+
+The `logctl` pane shows one result row per instance, which is the other half of the point: every instance
+answered.
+
+### 9. Every instance at once
+
+The demo shop runs as three pods, managed by a hub as fleet `shop`. About 50 seconds, most of it the console
+while the change runs out.
+
+```sh
+# A web shop running as three instances behind a load balancer, managed by a LogAperture Hub. Their log is above.
+# Debug the checkout code on every instance for a while: 30 seconds here, an hour in real life.
+logctl --fleet shop set logger com.example.shop.checkout DEBUG for 30s
+#   Fleet shop, revision 1 (saved) … one row per instance: shop-0 applied, shop-1 applied, shop-2 applied
+#   DEBUG cart lines appear from shop-0, shop-1 and shop-2
+# Now wait. Nobody has to put it back on each instance...
+#   the DEBUG lines stop on all three
+# One command changed every instance, and it ended on every instance.
+```
+
+Story 2 at fleet scale: the same logger, the same `for`, so a viewer who saw story 2 sees only what is new.
+The story checks a `DEBUG` line from each of the three instances (`wait_for`, one pattern per instance)
+before narrating the wait, and that every one is gone afterwards (`wait_gone`).
+
+### 10. A new instance starts with the fleet's settings
+
+About 60 seconds. This is the hub's own idea: the settings belong to the fleet, not to the instances that
+happened to be running when someone typed the command.
+
+```sh
+# A web shop running as three instances, managed by a LogAperture Hub. Their log is above.
+# Payments are failing now and then. Debug the payment code on the fleet for an hour:
+logctl --fleet shop set logger com.example.shop.payment DEBUG for 1h
+#   one row per instance, all applied; DEBUG payment lines from shop-0 to shop-2
+# Traffic grows, and a fourth instance starts:
+kubectl scale statefulset shop --replicas=4
+#   shop-3's first lines; it joins the fleet, and its DEBUG payment lines follow within seconds
+# Nobody ran a command for shop-3. The fleet's settings are the hub's, and every instance takes them.
+# A change on one instance alone would drift from the rest, so a managed instance refuses it:
+kubectl exec shop-1 -- logctl set logger com.example.shop.payment INFO
+#   … is managed by LogAperture Hub (fleet shop …)
+```
+
+The last two lines are story idea 4 ("the hub has the last word"), folded in (F7). The story checks a payment
+`DEBUG` line from `shop-3` within 30 s of the scale (the pod starts, joins, and takes the setting), and that
+the refusal names the fleet (`expect_output`).
+
+### 11. `--target`, no hub needed
+
+About 60 seconds. The same shop, but its pods are not managed by a hub (F6): `--target` uses the `kubectl`
+access the viewer already has and needs nothing new on the instances.
+
+```sh
+# The same web shop, three instances on Kubernetes, without a hub. Their log is above.
+# Run one logctl command on every pod, through your own kubectl:
+logctl --target k8s:shop/statefulset/shop set logger com.example.shop.checkout DEBUG for 10m --yes
+#   one short block per pod, then "3 of 3 instances done."; DEBUG cart lines from shop-0 to shop-2
+# It changed the instances that were running. One restarts, as instances do:
+kubectl delete pod shop-1
+#   shop-1 comes back logging at INFO: the change was in the old process
+# For instances that come and go, and should all carry the same settings, use a hub.
+```
+
+The point is honest, not a weakness to hide: the guide's "Hub or `--target`?" says the same, and the film
+ends on that choice. The story checks `DEBUG` lines from all three pods after the command, then, after the
+restart, an `INFO` line from the new `shop-1` and no `DEBUG` line from it for 10 s.
+
+### The setup for stories 9–11
+
+| # | Decision | Recommendation |
+|---|----------|----------------|
+| F1 | Where they run | A local **kind** cluster, so recording costs nothing and needs no Azure: the hub from `examples/hub/kind` (the AKS example as LogAperture already checks it on kind), and the shop as a StatefulSet. `--target k8s:` needs Kubernetes, which rules out a Docker Compose setup for story 11; one setup for all three keeps `record.sh` simple. Alternative: the Azure test environments (#484), which are real but cost money per recording and depend on a subscription. |
+| F2 | The app | The **same demo shop as stories 1–8** (`DemoShop` from `logaperture-sample-war`: orders every 1.5 s, the `com.example.shop.*` loggers), run in a plain JVM through a small `main` and `slf4j-jdk14`, with the agent. A viewer recognizes the lines, and a plain JVM starts in about a second, which story 10's new pod and story 11's restart need. Alternative: the Azure sample shop (`examples/azure/shop`, Quarkus), which logs only on request and under `org.logaperture.*` names. |
+| F3 | The console pane | One merged pane: a small `console.sh` mode that follows `kubectl logs -f` for every shop pod and **starts following a new pod when it appears** (story 10's `shop-3`, story 11's new `shop-1`); `kubectl logs -l app=shop -f` alone doesn't pick up new pods. Each line already carries the instance name (the app's log format), so no `--prefix` is needed. Short logger names (`checkout.CheckoutService`, the last two segments) keep lines within 120 columns. No new tool: `stern` would do it, but every maintainer would need it. |
+| F4 | Instance names | A **StatefulSet**, so the pods are `shop-0`, `shop-1`, `shop-2` (and `shop-3`): short, stable, and a restarted `shop-1` is still `shop-1`, which story 11 needs to read clearly. The agent's instance name is the pod's (#260). |
+| F5 | Story 10's trigger | **Scale up** to a fourth instance: "a new instance" is the concept, and a restart is story 11's. Alternative: delete a pod, which shows the same but overlaps story 11. |
+| F6 | Two workloads | Story 11 needs pods a hub doesn't manage (a managed instance refuses `--target` changes too). So two StatefulSets in two namespaces: `fleet-demo/shop` with `--hub` (stories 9 and 10) and `shop/shop` without (story 11). Only the one a story uses runs during it; `record.sh` scales the other to 0. |
+| F7 | The refusal | Folded into story 10 as its last two lines, not a story of its own: it is short, and it is the reason the hub's settings can be trusted. |
+| F8 | Where `logctl` runs | `--fleet`: in the hub's pod, through `kubectl exec`, as on AKS (`set-up-a-hub-on-aks.md`); the story's `logctl` function does this, so the screen shows `logctl --fleet shop …` as typed (D2). `--target`: on the host, with the built CLI jar and the host's `kubectl`, as a user would run it. The `kubectl` lines in stories 10 and 11 run on the host as shown. |
+| F9 | Fitting story 11 | `--target` prints a block per pod. `set logger` keeps each block to two or three lines, so three pods and the summary fit the 19-row pane with the story's other lines; `status --target` (about 7 lines a pod) is left out. Checked on the first recording: the whole story must fit in 19 rows (D6's rule). |
+| F10 | The cluster's life | A **persistent demo cluster**, not one per recording: `dev/demos/kindctl.sh up` creates it (about two minutes; eight with the images, as built), loads the images and installs the hub; `down` deletes it. `record.sh` resets the fleet (`--fleet shop reset loggers`, `reset handlers`, `reset rules`, each with `--include-sticky`, as `reset_server` does for the dev WildFly) and scales the shop back to three before each story. None of stories 9–11 touches storm detection, so the fleet reset leaves it alone (a fleet `disable storms` would be a setting the hub keeps, not a reset). A story chooses the cluster with `DEMO_SERVER=kind` (as story 8's `DEMO_SERVER=plain`, AT4). |
+| F11 | Guide and numbering | Stories 9–11: `fleet-every-instance.sh`, `fleet-new-instance.sh`, `target.sh`, and their `.cast` files. Films 9–11 on Now Showing, anchors `#fleet-every-instance`, `#fleet-new-instance`, `#target`. Embeds: story 9 on `fleets/daily-use.md`, story 10 on `fleets/index.md` (beside "Hub or `--target`?"), story 11 on `how-to/several-instances.md`. The README keeps its one GIF. |
+| F12 | Milestone and re-recording | **1.1.0**, so the release that ships the hub has its films (documentation and a test fixture only, so it can land late in the cycle). `record.sh all` includes them when `kind` and `kubectl` are installed and says it skipped them otherwise; the release step "re-record the demos" names the kind cluster. |
 
 ## Design
 
@@ -606,6 +713,29 @@ Details the agreed decisions left open, settled while building story 1:
   as agreed would otherwise have failed in the zip).
 - The flood is a WARN with a top-level `ConnectException` and no cause, so the story 3 rule
   matches it with plain `--throwable` and the default `--below ERROR`.
+
+Found while recording stories 9–11 (issue #505):
+
+- `logctl --fleet shop status` is left out of stories 9 and 10: it prints about seven lines an
+  instance, which do not fit. The change's own table, one `applied` row an instance, and the
+  console's `DEBUG` lines from each instance show the same thing.
+- Story 11's command carries `--yes`: through `--target`, a change lists the instances and asks
+  first on a terminal, and the recording runs on one.
+- Stories 10 and 11 need 21 `logctl` rows (the refusal wraps to three lines; three instances'
+  answers take 12), so both set `DEMO_CONSOLE_ROWS=9`, as story 7 does (V2). The console's title is
+  `every instance's log` for the kind stories.
+- Story 9 waits up to 90 s for the `DEBUG` lines to stop, then 4 s more and checks again: each
+  instance reverts on its own expiry sweep, a few seconds apart. Story 10 allows `shop-3` 60 s to
+  start, join and log at `DEBUG`.
+- The hub remembers a departed instance for an hour (`hub.md`), so after story 10 every change's
+  table would show `shop-3` as disconnected. When the fleet had more than three instances,
+  `record.sh` restarts the hub's pod after scaling back (the instances reconnect within seconds).
+- `kindctl.sh` lives in `dev/demos/kind/` with the images' files, and creates the cluster with
+  kubeadm's timeouts at 10 minutes (`kind/cluster.yaml`): on a workstation already running another
+  kind cluster, the control plane took longer than kubeadm's default four minutes and kind gave up
+  on a cluster that would have started.
+- asciinema reads a title that starts with `--` (story 11's) as an option, so `record.sh` passes
+  `--title=…`.
 
 Found while recording story 4 (issue #226), on a machine with podman's `docker` shim rather
 than Docker:

@@ -34,7 +34,8 @@ rules, copyright headers — see [CONTRIBUTING.md](CONTRIBUTING.md).
   first-parent history is therefore one merge commit per release, each with the
   same tree as the tagged release commit.
 - **Cutting a release:** first re-record the demo recordings with the release
-  version's agent in the dev WildFly (`dev/demos/record.sh all`), watch each one,
+  version's agent in the dev WildFly (`dev/demos/record.sh all`; the fleet films 9–11 also need the
+  demo kind cluster, rebuilt from the release's zip with `dev/demos/kind/kindctl.sh up`), watch each one,
   and commit the new `.cast` files; a recording whose output changed may mean the
   guide's example output needs the same update ([dev/demos/README.md](dev/demos/README.md)).
   Then run the **Maven Central dry run** (Actions →

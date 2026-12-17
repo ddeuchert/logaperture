@@ -9,6 +9,12 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Added
 
+- **Three demo recordings of a fleet.** The demo shop runs as three instances on Kubernetes, with all
+  their logs in one pane: one `--fleet` command changes every instance and ends on every instance; a
+  new instance starts with the fleet's settings, and a managed instance refuses a change of its own;
+  and `--target` changes the running pods through `kubectl`, with no hub. Films 9 to 11 on Now
+  Showing, embedded in Fleets: Change and read a fleet, Fleets: Manage a fleet, and How-to: Run a
+  command on several instances (issue #505).
 - **LogAperture Hub: change the logging of a whole fleet at once.** A service's instances (App Service
   instances, Kubernetes pods, VMs behind a load balancer) can now be managed as one **fleet**. Start
   each with the agent's `--hub=https://<hub>/?fleet=<name>`, the hub's key pins and a join token (or

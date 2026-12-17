@@ -10,6 +10,8 @@ sudo -u logaperture-hub logctl --fleet orders set logger com.acme.orders.Payment
 The examples below leave out `sudo -u logaperture-hub`. `--hub <name>` picks a hub when several run on
 one host.
 
+<div class="la-cast" data-cast="fleet-every-instance"></div>
+
 ## See the fleets
 
 ```
