@@ -21,6 +21,7 @@ import ch.qos.logback.classic.spi.LoggerContextListener;
 import org.logaperture.api.BackendInfo;
 import org.logaperture.api.Level;
 import org.logaperture.core.spi.LoggingAdapter;
+import org.logaperture.core.spi.RuleUnavailable;
 
 import java.util.List;
 import java.util.Objects;
@@ -65,6 +66,15 @@ public final class LogbackLoggingAdapter implements LoggingAdapter {
     public BackendInfo backendInfo() {
         Package pkg = LoggerContext.class.getPackage();
         return new BackendInfo("Logback", pkg == null ? null : pkg.getImplementationVersion());
+    }
+
+    /**
+     * No rule hooks yet (the guide's "Not on Logback yet"), so {@code add rule} refuses instead of storing a rule
+     * that does nothing -- doc/specs/rules-need-support.md R2, issue #440.
+     */
+    @Override
+    public Optional<RuleUnavailable> ruleUnavailable(String action) {
+        return Optional.of(new RuleUnavailable("rules aren't available on Logback yet"));
     }
 
     @Override

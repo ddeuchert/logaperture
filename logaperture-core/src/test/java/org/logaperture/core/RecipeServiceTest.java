@@ -204,10 +204,16 @@ class RecipeServiceTest {
                 });
     }
 
-    /** Only {@code listRules} is called, by {@code list recipes}: no rules. */
+    /**
+     * {@code listRules}, called by {@code list recipes}: no rules; and {@code ruleRefusal}, from the pre-check: every
+     * rule can be applied.
+     */
     private RuleOperations rules() {
         return (RuleOperations) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[] {RuleOperations.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("ruleRefusal")) {
+                        return java.util.Optional.empty();
+                    }
                     if (!method.getName().equals("listRules")) {
                         throw new UnsupportedOperationException(method.getName());
                     }

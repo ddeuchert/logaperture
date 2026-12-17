@@ -17,6 +17,8 @@ package org.logaperture.core;
 
 import org.logaperture.api.LogRule;
 
+import java.util.List;
+
 /**
  * A {@link LogRule} tagged with its owning context's stable key and its
  * current hit count -- {@link AggregateLevelControl#listRules()}'s row
@@ -41,9 +43,22 @@ import org.logaperture.api.LogRule;
  * @param altered  a vendor rule with an {@code alter rule} override on top of the vendor's
  *                 definition (doc/specs/alter-rule.md "Vendor rules", A7); always {@code false}
  *                 for an operator rule, whose alterations change it in place
+ * @param notAppliedIn the contexts this rule is in but can't act in, because their framework doesn't apply its
+ *                     action (doc/specs/rules-need-support.md R3); empty when it acts everywhere, and on a row
+ *                     a single-context {@link RuleService} produces
  */
 public record RuleView(LogRule rule, String context, long hitCount, String origin, boolean toNative,
-        boolean altered, String recipe) {
+        boolean altered, String recipe, List<NotApplied> notAppliedIn) {
+
+    public RuleView {
+        notAppliedIn = notAppliedIn == null ? List.of() : List.copyOf(notAppliedIn);
+    }
+
+    /** Acting in every context it is in. */
+    public RuleView(LogRule rule, String context, long hitCount, String origin, boolean toNative, boolean altered,
+            String recipe) {
+        this(rule, context, hitCount, origin, toNative, altered, recipe, List.of());
+    }
 
     /** Not made by a recipe. */
     public RuleView(LogRule rule, String context, long hitCount, String origin, boolean toNative, boolean altered) {
@@ -62,6 +77,11 @@ public record RuleView(LogRule rule, String context, long hitCount, String origi
 
     /** This same row, stamped with its owning context's stable key. */
     public RuleView withContext(String context) {
-        return new RuleView(rule, context, hitCount, origin, toNative, altered, recipe);
+        return new RuleView(rule, context, hitCount, origin, toNative, altered, recipe, notAppliedIn);
+    }
+
+    /** This same row, naming the contexts it can't act in. */
+    public RuleView withNotAppliedIn(List<NotApplied> contexts) {
+        return new RuleView(rule, context, hitCount, origin, toNative, altered, recipe, contexts);
     }
 }

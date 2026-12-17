@@ -370,8 +370,12 @@ public final class RecipeService implements RecipeOperations {
             boolean drop = "drop".equals(rule.action());
             String expression = RuleExpression.of(rule.matchers(), drop ? rule.sampleFull() : null,
                     drop ? null : rule.frames(), drop ? null : rule.collapseCauses());
+            // doc/specs/rules-need-support.md R8: a rule nothing here can apply refuses the recipe (#5).
+            String unavailable = rules.ruleRefusal(rule.action(), rule.loggerName())
+                    .map(refusal -> "refused: " + refusal).orElse(null);
             String note = protectedCategories.isProtected(rule.loggerName())
                     ? "refused: " + rule.loggerName() + " is a protected category"
+                    : unavailable != null ? unavailable
                     : missing(List.of(Capability.RULES_AUTHOR, Capability.SUPPRESS), persists);
             plan.add(new Planned(new RecipeDetail.Change("rule " + rule.action(), rule.loggerName(), null, null,
                     expression, note), false, note != null, null, null, rule));

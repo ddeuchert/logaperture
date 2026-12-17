@@ -39,6 +39,7 @@ import org.logaperture.bridge.Diagnostics;
 import org.logaperture.core.RuleGate;
 import org.logaperture.core.StormObserver;
 import org.logaperture.core.spi.LoggingAdapter;
+import org.logaperture.core.spi.RuleUnavailable;
 import org.logaperture.core.spi.UnknownHandlerException;
 
 import java.beans.PropertyChangeEvent;
@@ -187,6 +188,22 @@ final class Log4j2LoggingAdapter implements LoggingAdapter {
             return;
         }
         TrimSlots.wrapAll(context.getConfiguration(), trimShared, handlerLevels);
+    }
+
+    /**
+     * {@code drop} always; {@code trim} unless this Log4j can't render a trimmed exception (A4, the versions
+     * {@code log4j2.trim} names) -- doc/specs/rules-need-support.md R1. Before the probe has run, trim counts as
+     * available: core installs trim rendering when the context comes up, before any rule can be added.
+     */
+    @Override
+    public Optional<RuleUnavailable> ruleUnavailable(String action) {
+        if (!"trim".equals(action)) {
+            return Optional.empty();
+        }
+        Function<String, RuleUnavailable> cannotTrim = problem -> new RuleUnavailable(
+                "this Log4j can't cut a stack trace (" + problem + ")",
+                "use Log4j 2.25.4 or later (or 2.24.x), or a drop rule");
+        return trimDisabledReason().map(cannotTrim);
     }
 
     /** Why trim is off on this Log4j, or empty if it is on or has not been installed yet. */

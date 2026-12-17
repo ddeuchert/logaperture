@@ -26,6 +26,7 @@ import org.logaperture.core.RuleGate;
 import org.logaperture.core.StormObserver;
 import org.logaperture.core.spi.LevelFloorInfo;
 import org.logaperture.core.spi.LoggingAdapter;
+import org.logaperture.core.spi.RuleUnavailable;
 import org.logaperture.core.spi.UnknownHandlerException;
 
 import java.util.ArrayList;
@@ -701,6 +702,12 @@ public final class JulLoggingAdapter implements LoggingAdapter {
      * version is the JDK's own, already reported as {@code javaVersion} —
      * nothing distinct to add here.
      */
+    /** Both actions: the gate filter drops, and the trim formatter cuts (doc/specs/rules-need-support.md R1). */
+    @Override
+    public Optional<RuleUnavailable> ruleUnavailable(String action) {
+        return Optional.empty();
+    }
+
     @Override
     public BackendInfo backendInfo() {
         if (!isJBossLogManager()) {

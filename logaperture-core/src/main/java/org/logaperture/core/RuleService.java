@@ -27,7 +27,9 @@ import org.logaperture.api.RuleExpression;
 import org.logaperture.api.RuleResetOutcome;
 import org.logaperture.api.SampleFullPolicy;
 import org.logaperture.api.Trim;
+import org.logaperture.api.BackendInfo;
 import org.logaperture.core.spi.LoggingAdapter;
+import org.logaperture.core.spi.RuleUnavailable;
 import org.logaperture.core.spi.StateStore;
 
 import java.time.Duration;
@@ -44,6 +46,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -98,6 +101,11 @@ public final class RuleService implements RuleOperations {
 
     /** {@link #vendorBaselines}' ids in vendor defaults file order -- the export writes them in that order. */
     private final List<String> vendorRuleOrder = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /**
+     * Vendor rules left out because this framework can't apply them (doc/specs/rules-need-support.md R5), by id. Kept,
+     * in {@link #vendorRuleOrder}, so an export still writes them: the file serves frameworks that can.
+     */
+    private final Map<String, VendorDefaults.RuleDefault> leftOutVendorRules = new ConcurrentHashMap<>();
 
     /** Vendor rules switched off until restart with {@code reset … --to-native} (A8) -- detached, still listed. */
     private final Map<String, LogRule> toNativeVendorRules = new ConcurrentHashMap<>();
@@ -171,6 +179,19 @@ public final class RuleService implements RuleOperations {
     private final Map<String, String> recipes = new ConcurrentHashMap<>();
     /** Rules (and vendor-rule alterations) {@link #resumeFromStateStore} put back in force, for its return value. */
     private int resumedRules;
+    /**
+     * Vendor rules and saved rules this context left out because its framework can't apply their action
+     * (doc/specs/rules-need-support.md R5, R6), for {@code doctor}'s {@code rules.not-applied} (R7).
+     */
+    private final List<LeftOut> leftOut = new CopyOnWriteArrayList<>();
+
+    /** A rule this context was given at startup but left out: R5 (vendor defaults) and R6 (saved state). */
+    public record LeftOut(String id, String action, String loggerName, String source, String reason) {
+        /** {@link #source} of a rule from the vendor defaults file. */
+        public static final String VENDOR_DEFAULTS = "vendor defaults";
+        /** {@link #source} of a rule saved in the state file. */
+        public static final String SAVED_STATE = "saved state";
+    }
     /** {@code Long.MIN_VALUE} sentinel = "never sampled yet" -- doc/specs/drop-rule.md "The keep-one-in-N escape hatch": the very first match is always kept. */
     private final Map<String, AtomicLong> nextSampleAtNanos = new ConcurrentHashMap<>();
     /** Each drop rule's hits since its last summary (quieter-output.md Q4) -- distinct from {@link #hitCounters}, which never resets. */
@@ -510,6 +531,16 @@ public final class RuleService implements RuleOperations {
                 if (isOwnCategory(vendor.loggerName())) {
                     throw new IllegalArgumentException("'" + vendor.loggerName() + "' is LogAperture's own category");
                 }
+                Optional<RuleUnavailable> unavailable = unavailable(vendor.action());
+                if (unavailable.isPresent()) {
+                    // doc/specs/rules-need-support.md R5: left out, not refused -- startup never fails, and the
+                    // same vendor file serves frameworks that can apply it.
+                    leftOut.add(new LeftOut(vendor.id(), vendor.action(), vendor.loggerName(),
+                            LeftOut.VENDOR_DEFAULTS, unavailable.get().reason()));
+                    leftOutVendorRules.put(vendor.id(), vendor);
+                    vendorRuleOrder.add(vendor.id());
+                    continue;
+                }
                 LogRule rule = factory.create(vendor.id(), vendor.loggerName(), vendor.matchers(), vendor.reason(),
                         PersistenceTier.SESSION, null, now, Map.of());
                 vendorBaselines.put(rule.id(), rule);
@@ -520,6 +551,41 @@ public final class RuleService implements RuleOperations {
                         + e);
             }
         }
+        warnLeftOut(LeftOut.VENDOR_DEFAULTS);
+    }
+
+    /** The one startup line for the rules of {@code source} this context left out (R5, R6), if any. */
+    private void warnLeftOut(String source) {
+        List<LeftOut> left = leftOut.stream().filter(rule -> rule.source().equals(source)).toList();
+        if (left.isEmpty()) {
+            return;
+        }
+        String what = left.size() == 1 ? "1 rule" : left.size() + " rules";
+        String from = source.equals(LeftOut.VENDOR_DEFAULTS) ? " from the vendor defaults" : " saved in the state file";
+        Diagnostics.warn(what + from + " left out in context '" + context + "': " + left.get(0).reason()
+                + " (logctl doctor lists them)");
+    }
+
+    /**
+     * Whether this context's framework applies rules of {@code action}: empty when it does, else why not --
+     * doc/specs/rules-need-support.md R1.
+     */
+    public Optional<RuleUnavailable> unavailable(String action) {
+        return adapter.ruleUnavailable(action);
+    }
+
+    /** This context's framework and version, as {@code logctl env} names it, for a refusal or a finding. */
+    public String framework() {
+        BackendInfo info = adapter.backendInfo();
+        if (info == null || info.name() == null) {
+            return "this logging framework";
+        }
+        return info.version() == null ? info.name() : info.name() + " " + info.version();
+    }
+
+    /** The vendor and saved rules this context left out (R5, R6), for {@code doctor}. */
+    public List<LeftOut> leftOutRules() {
+        return List.copyOf(leftOut);
     }
 
     private boolean isVendorRule(String id) {
@@ -721,6 +787,11 @@ public final class RuleService implements RuleOperations {
         for (String id : vendorRuleOrder) {
             usedNames.add(id);
             if (toNativeVendorRules.containsKey(id)) {
+                continue;
+            }
+            VendorDefaults.RuleDefault leftOutHere = leftOutVendorRules.get(id);
+            if (leftOutHere != null) {
+                rules.add(leftOutHere); // as the vendor wrote it (R5)
                 continue;
             }
             LogRule baseline = vendorBaselines.get(id);
@@ -1098,6 +1169,7 @@ public final class RuleService implements RuleOperations {
                         + "', skipping it: " + e);
             }
         }
+        warnLeftOut(LeftOut.SAVED_STATE);
         return resumedRules;
     }
 
@@ -1133,6 +1205,14 @@ public final class RuleService implements RuleOperations {
             // doc/specs/doctor.md's own discipline for an unresolvable fact.
             Diagnostics.warn("rule '" + persisted.id() + "' (" + persisted.action()
                     + ") not resumed: no rule type registered for that action");
+            return;
+        }
+        Optional<RuleUnavailable> unavailable = unavailable(persisted.action());
+        if (unavailable.isPresent()) {
+            // doc/specs/rules-need-support.md R6: not resumed, and the row is left in the state file -- nothing
+            // an operator saved is deleted behind their back. Only a build before #440 could have saved one.
+            leftOut.add(new LeftOut(persisted.id(), persisted.action(), persisted.loggerName(), LeftOut.SAVED_STATE,
+                    unavailable.get().reason()));
             return;
         }
         LogRule rule = factory.create(persisted.id(), persisted.loggerName(), persisted.matchers(),

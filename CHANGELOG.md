@@ -80,6 +80,13 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Fixed
 
+- **`add rule` no longer reports success for a rule nothing can apply.** On Logback, which has no
+  rules yet, `add rule` stored and listed a rule that never took effect; a `trim` rule did the same on
+  Log4j 2.25.0 to 2.25.3. It now refuses such a rule with exit code 2 and says what to do instead, and a
+  recipe with one is refused whole. Where only some applications can apply a rule, `add rule` adds it and
+  names the others (`notAppliedIn` in `--json`), and a new `doctor` check, `rules.not-applied`, lists every
+  rule that does nothing somewhere, including vendor defaults rules and saved rules left out at startup
+  (issue #440; `doc/specs/rules-need-support.md`).
 - **Storm detection counts each record once on `java.util.logging` and WildFly.** A record that reached
   several handlers was counted once for each, and twice for a file handler, so a console and a file handler
   made one record three events: storms were found sooner and reported larger than they were (issue #500).

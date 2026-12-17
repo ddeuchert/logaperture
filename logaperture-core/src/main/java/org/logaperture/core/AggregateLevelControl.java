@@ -47,6 +47,7 @@ import org.logaperture.api.Storm;
 import org.logaperture.api.StormReport;
 import org.logaperture.core.loader.BindFailures;
 import org.logaperture.core.spi.ContextHandle;
+import org.logaperture.core.spi.RuleUnavailable;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -61,6 +62,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
@@ -500,7 +502,45 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
                         null).withContext(key));
             }
         }
+        result.addAll(rulesNotApplied());
         return List.copyOf(result);
+    }
+
+    /**
+     * {@code rules.not-applied} -- doc/specs/rules-need-support.md R7: each rule a context holds but whose action its
+     * framework doesn't apply (R3), and each vendor or saved rule a context left out at startup (R5, R6). Nothing
+     * when there is none, as for {@code vendor-defaults.unresolved-handler}: a framework without rules is not a
+     * problem when nobody asked it for one.
+     */
+    private List<DoctorFinding> rulesNotApplied() {
+        List<DoctorFinding> findings = new ArrayList<>();
+        for (ContextControl context : sortedByKey()) {
+            RuleService rules = context.ruleService();
+            for (RuleView view : rules.listRules()) {
+                LogRule rule = view.rule();
+                Optional<RuleUnavailable> unavailable = rules.unavailable(rule.actionName());
+                if (unavailable.isPresent()) {
+                    findings.add(new DoctorFinding("rules.not-applied", Severity.WARNING, rule.id(),
+                            "rule " + rule.id() + " (" + rule.actionName() + " on " + rule.loggerName()
+                                    + ") is in place but does nothing in this context.",
+                            rules.framework() + ": " + unavailable.get().reason() + ".",
+                            "if no other context needs it, remove it (logctl reset rule " + rule.id()
+                                    + ") and raise the logger's level instead.").withContext(context.stableKey()));
+                }
+            }
+            for (RuleService.LeftOut left : rules.leftOutRules()) {
+                boolean vendor = left.source().equals(RuleService.LeftOut.VENDOR_DEFAULTS);
+                findings.add(new DoctorFinding("rules.not-applied", Severity.WARNING, left.id(),
+                        (vendor ? "the vendor defaults rule " : "the saved rule ") + left.id() + " ("
+                                + left.action() + " on " + left.loggerName() + ") was left out in this context.",
+                        rules.framework() + ": " + left.reason() + ".",
+                        vendor ? "nothing to fix here: the rest of the vendor defaults applies, and the rule applies "
+                                + "wherever the framework can."
+                                : "it stays in the state file and resumes if the application moves to a framework "
+                                + "that can apply it.").withContext(context.stableKey()));
+            }
+        }
+        return findings;
     }
 
     /** Test seam: swaps in an {@link AgentOrderCheck} fed synthetic JVM arguments. */
@@ -655,7 +695,12 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
         }
         List<RuleView> result = new ArrayList<>();
         for (List<RuleView> perContext : byId.values()) {
-            result.add(rollUp(perContext));
+            String id = perContext.get(0).rule().id();
+            List<ContextControl> holding = sortedByKey().stream()
+                    .filter(context -> context.ruleService().holds(id))
+                    .toList();
+            result.add(rollUp(perContext).withNotAppliedIn(notAppliedIn(perContext.get(0).rule().actionName(),
+                    holding)));
         }
         return List.copyOf(result);
     }
@@ -826,7 +871,7 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
             SampleFullPolicy sampleFull) {
         BiFunction<RuleService, String, RuleView> attachDropInFirstContext = (first, id) ->
                 first.addRuleDrop(loggerName, matchers, options, sampleFull, id);
-        return attachInEveryContext(attachDropInFirstContext);
+        return attachInEveryContext("drop", loggerName, attachDropInFirstContext);
     }
 
     /**
@@ -840,7 +885,7 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
             boolean collapseCauses) {
         BiFunction<RuleService, String, RuleView> attachTrimInFirstContext = (first, id) ->
                 first.addRuleTrim(loggerName, matchers, options, frames, collapseCauses, id);
-        return attachInEveryContext(attachTrimInFirstContext);
+        return attachInEveryContext("trim", loggerName, attachTrimInFirstContext);
     }
 
     /**
@@ -853,7 +898,7 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
             RuleAttachOptions options, SampleFullPolicy sampleFull) {
         BiFunction<RuleService, String, RuleView> attachDropInFirstContext = (first, ruleId) ->
                 first.addRuleDrop(loggerName, matchers, options, sampleFull, ruleId);
-        return attachInEveryContext(attachDropInFirstContext, id);
+        return attachInEveryContext("drop", loggerName, attachDropInFirstContext, id);
     }
 
     /** As {@link #addRuleDropWithId}, for a {@code trim} rule. */
@@ -861,7 +906,7 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
             RuleAttachOptions options, int frames, boolean collapseCauses) {
         BiFunction<RuleService, String, RuleView> attachTrimInFirstContext = (first, ruleId) ->
                 first.addRuleTrim(loggerName, matchers, options, frames, collapseCauses, ruleId);
-        return attachInEveryContext(attachTrimInFirstContext, id);
+        return attachInEveryContext("trim", loggerName, attachTrimInFirstContext, id);
     }
 
     private void requireForeignId(String id) {
@@ -880,18 +925,27 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
      * mint the id, let the first context run the checks and write the row (a refusal hands the id back), then adopt
      * the rule in the others. {@code attachInFirstContext} is the verb-specific part.
      */
-    private RuleView attachInEveryContext(BiFunction<RuleService, String, RuleView> attachInFirstContext) {
-        return attachInEveryContext(attachInFirstContext, null);
+    private RuleView attachInEveryContext(String action, String loggerName,
+            BiFunction<RuleService, String, RuleView> attachInFirstContext) {
+        return attachInEveryContext(action, loggerName, attachInFirstContext, null);
     }
 
-    /** As above, with {@code fixedId} as the rule's id instead of a minted one, when it isn't {@code null}. */
-    private RuleView attachInEveryContext(BiFunction<RuleService, String, RuleView> attachInFirstContext,
-            String fixedId) {
+    /**
+     * As above, with {@code fixedId} as the rule's id instead of a minted one, when it isn't {@code null}. A rule no
+     * context's framework can apply is refused before an id is minted (doc/specs/rules-need-support.md R2); one
+     * that only some can apply is attached everywhere as usual, and the answer names the others (R3).
+     */
+    private RuleView attachInEveryContext(String action, String loggerName,
+            BiFunction<RuleService, String, RuleView> attachInFirstContext, String fixedId) {
         synchronized (ruleLock) {
             if (fixedId != null) {
                 requireForeignId(fixedId); // under the rule lock, so two attaches can't both pass it
             }
             List<ContextControl> contexts = contextsForNewRule();
+            Optional<String> refusal = refusal(action, loggerName, contexts);
+            if (refusal.isPresent()) {
+                throw new IllegalArgumentException(refusal.get());
+            }
             String id = fixedId != null ? fixedId : mintRuleId(contexts);
             RuleView first;
             try {
@@ -902,8 +956,57 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
                 }
                 throw refused;
             }
-            return adoptEverywhere(first, contexts).withContext(ContextHandle.SYSTEM);
+            return adoptEverywhere(first, contexts).withContext(ContextHandle.SYSTEM)
+                    .withNotAppliedIn(notAppliedIn(action, contexts));
         }
+    }
+
+    /**
+     * {@code add rule}'s refusal when no context's framework applies {@code action} -- doc/specs/rules-need-support.md
+     * R2 -- or empty when at least one does. Also asked by a recipe's pre-check (R8).
+     */
+    @Override
+    public Optional<String> ruleRefusal(String action, String loggerName) {
+        List<ContextControl> contexts = sortedByKey();
+        return contexts.isEmpty() ? Optional.empty() : refusal(action, loggerName, contexts);
+    }
+
+    private static Optional<String> refusal(String action, String loggerName, List<ContextControl> contexts) {
+        Map<String, RuleUnavailable> byFramework = new LinkedHashMap<>();
+        for (ContextControl context : contexts) {
+            Optional<RuleUnavailable> unavailable = context.ruleService().unavailable(action);
+            if (unavailable.isEmpty()) {
+                return Optional.empty();
+            }
+            byFramework.putIfAbsent(context.ruleService().framework(), unavailable.get());
+        }
+        StringJoiner why = new StringJoiner("; ");
+        Set<String> fixes = new LinkedHashSet<>();
+        for (Map.Entry<String, RuleUnavailable> entry : byFramework.entrySet()) {
+            why.add(entry.getKey() + " can't apply a " + action + " rule: " + entry.getValue().reason());
+            fixes.add(entry.getValue().fix() != null ? entry.getValue().fix()
+                    : "raise the logger's level instead (logctl set logger " + loggerName + " <level>)");
+        }
+        StringJoiner fix = new StringJoiner("; or ");
+        fixes.forEach(fix::add);
+        return Optional.of(capitalized(why.toString()) + ". " + capitalized(fix.toString()) + ".");
+    }
+
+    private static String capitalized(String text) {
+        return text.isEmpty() ? text : Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    /** The contexts of {@code contexts} whose framework doesn't apply {@code action} (R3). */
+    private static List<NotApplied> notAppliedIn(String action, List<ContextControl> contexts) {
+        List<NotApplied> result = new ArrayList<>();
+        for (ContextControl context : contexts) {
+            Optional<RuleUnavailable> unavailable = context.ruleService().unavailable(action);
+            if (unavailable.isPresent()) {
+                result.add(new NotApplied(context.stableKey(), context.ruleService().framework(),
+                        unavailable.get().reason()));
+            }
+        }
+        return result;
     }
 
     private static boolean holdsStickyCopy(ContextControl context, String ruleId) {

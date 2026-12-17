@@ -216,6 +216,18 @@ soon as the handler appears, which on WildFly is a few seconds after startup.
 
 **Fix:** if it never appears, check the name against `logctl list handlers --show-all`.
 
+### `rules.not-applied`
+
+A rule that does nothing somewhere it is in place, because that application's logging framework can't
+apply it: Logback, which has no rules yet, or a `trim` rule on Log4j 2.25.0 to 2.25.3. `WARNING`, one
+finding per rule and application. It covers a rule added where only some applications can apply it, a
+rule from the vendor defaults file that was left out (the rest of the file still applies), and a rule
+saved by an earlier version that was not resumed (it stays in the state file). Not reported when there
+is none.
+
+**Fix:** if no other application needs the rule, remove it with `logctl reset rule <id>` and raise the
+logger's level instead.
+
 ### `recipe-files`
 
 Whether every recipe file reads cleanly. `OK`, or `INFO` for each file that can't be read: its
