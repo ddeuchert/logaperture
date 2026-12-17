@@ -460,6 +460,21 @@ What slice 2 settled that the sections above leave open. Nothing here changes an
   join. It writes one stderr line when its state changes (connected, not connected and why) and never
   logs through the logging it controls (Q3). A JVM shutdown hook sends the goodbye with a 500 ms limit
   and writes nothing (C9). Settings that failed or are waiting are tried again every 30 s (C22).
+- **Why a node isn't connected, in plain words** ([#486](https://github.com/ddeuchert/logaperture/issues/486)).
+  The "not connected" line names the cause in the reader's words and ends `Keeping the current settings and
+  trying again.`, since every cause is retried and the node keeps what it holds. The causes, as the JDK's
+  HTTP client reports them on Java 17, 21 and 25 (checked 2026-12-16):
+
+  | Cause | The JDK says | The line says |
+  |---|---|---|
+  | Nothing listens at the address (hub stopped, host up) | `ConnectException` from a `ClosedChannelException` | `the hub isn't accepting connections` |
+  | Nothing answers the connection (host off or unreachable) | `HttpConnectTimeoutException`, or `ConnectException` ← `NoRouteToHostException` (no route, or no ARP answer on the same subnet) | `nothing answered at that address: the host may be off or unreachable` |
+  | The hub closed the connection (it stopped or restarted) | `EOFException` in the chain | `the hub closed the connection` |
+  | Connected, no answer within the limit | `HttpTimeoutException` | `the hub didn't answer in time` |
+
+  A firewall that rejects the connection answers like a closed port, so the first row can mean that too.
+  Any other cause keeps the JDK's own message (or the exception's name when it has none); the hub's
+  refusals and the pin check keep their own wording.
 - **Applying a snapshot.** The client keeps the diff: settings it holds unchanged are left alone; new
   ones are applied first, then old ones removed, so a level that replaces another on the same logger
   never lets the logger fall back in between. Only settings that were applied are removed. The status
