@@ -9,7 +9,7 @@ connection changes.
 
 ```
 [logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
-[logaperture] not connected to hub 10.1.0.4:8443: The hub's key (sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=) isn't one of the pinned keys.
+[logaperture] not connected to hub 10.1.0.4:8443: The hub's key (sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=) isn't one of the pinned keys. Keeping the current settings and trying again.
 ```
 
 Copy the pin from `logctl hub status` on the hub's host. If the hub's key was replaced, the instances
@@ -19,7 +19,7 @@ need the new key's pin, unless it was the spare they already pin.
 
 ```
 [logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
-[logaperture] not connected to hub 10.1.0.4:8443: The join token isn't one hub prod-hub accepts. (bad-token)
+[logaperture] not connected to hub 10.1.0.4:8443: The join token isn't one hub prod-hub accepts. (bad-token). Keeping the current settings and trying again.
 ```
 
 The hub logs the refusal too, at most once a minute for each address:
@@ -30,9 +30,23 @@ The hub logs the refusal too, at most once a minute for each address:
 
 Check the instance's token file or variable against the hub's token file.
 
-**No line at all after "managed by hub".** The instance can't reach the hub: check the address and
-port in `--hub`, and the firewalls between them. It keeps retrying, waiting up to 30 seconds between
-tries.
+**The hub can't be reached.** The line says what happened:
+
+```
+[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] not connected to hub 10.1.0.4:8443: the hub isn't accepting connections. Keeping the current settings and trying again.
+```
+
+| The line says | What it means |
+|---|---|
+| `the hub isn't accepting connections` | The host is up, but nothing listens on that port: the hub is stopped or still starting, or the port is wrong. |
+| `nothing answered at that address: the host may be off or unreachable` | No answer at all: the host is off, or a firewall drops the traffic. |
+| `the hub closed the connection` | The hub was stopped or restarted while the instance was connected. |
+| `the hub didn't answer in time` | The connection was made, but the hub didn't answer within the time allowed. |
+
+While a hub restarts these lines are expected and harmless: the instance keeps the settings it has
+and keeps trying, waiting up to 30 seconds between tries, and says `connected to fleet …` when it gets
+through. If it never does, check the address and port in `--hub`, and the firewalls between them.
 
 **A fleet name with a typo** creates a new fleet. `logctl list fleets` warns about fleets whose names
 are close.

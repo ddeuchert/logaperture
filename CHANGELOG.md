@@ -70,6 +70,10 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Changed
 
+- **A managed instance says in plain words why it isn't connected to its hub**, and that it keeps its
+  settings and keeps trying: `the hub isn't accepting connections`, `nothing answered at that address`,
+  `the hub closed the connection` or `the hub didn't answer in time`, instead of a Java exception's name
+  such as `ClosedChannelException` (issue #486).
 - **Each Azure App Service instance keeps its own state.** Every instance of an App Service app shares
   one `/home` and starts from the same directory, so they all used one state file: depending on the
   storage, either only one instance could keep `sticky` changes, or they overwrote each other's. On App

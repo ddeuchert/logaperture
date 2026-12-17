@@ -273,7 +273,7 @@ public final class HubLink {
                 if (stopped) {
                     return; // the stop's own cancel failed the request: nothing to report, and stop() says goodbye
                 }
-                state("not connected to hub " + settings.address() + ": " + e.getMessage());
+                state(notConnected(settings.address(), e.getMessage()));
                 wait = e.wait != null ? e.wait : backoff;
                 backoff = backoff.multipliedBy(2).compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : backoff.multipliedBy(2);
             } catch (InterruptedException e) {
@@ -282,7 +282,7 @@ public final class HubLink {
                 if (stopped) {
                     return;
                 }
-                state("not connected to hub " + settings.address() + ": " + e);
+                state(notConnected(settings.address(), e.toString()));
                 wait = backoff;
                 backoff = MAX_BACKOFF;
             }
@@ -558,8 +558,7 @@ public final class HubLink {
                 throw new Retry(root.contains("isn't one of the pinned keys") ? root
                         : "the TLS handshake with the hub failed (" + root + ")", REFUSED_BACKOFF);
             }
-            throw new Retry(cause instanceof java.net.http.HttpTimeoutException ? "no answer in time"
-                    : rootMessage(cause), null);
+            throw new Retry(plainReason(cause), null);
         } catch (java.util.concurrent.CancellationException e) {
             throw new InterruptedException("stopped");
         } finally {
@@ -605,6 +604,43 @@ public final class HubLink {
     private static boolean hasCertificateProblem(Throwable error) {
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof java.security.cert.CertificateException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The stderr line for a node that isn't connected: why, and that it keeps going (doc/specs/hub.md, #486). */
+    static String notConnected(String address, String why) {
+        return "not connected to hub " + address + ": " + why + (why.endsWith(".") ? " " : ". ")
+                + "Keeping the current settings and trying again.";
+    }
+
+    /**
+     * Why a request to the hub failed, in the reader's words where the cause is a known one -- doc/specs/hub.md
+     * "Why a node isn't connected, in plain words" (#486). The causes are as the JDK's HTTP client reports them on
+     * Java 17, 21 and 25; anything else keeps the JDK's own message.
+     */
+    static String plainReason(Throwable cause) {
+        if (cause instanceof java.net.http.HttpConnectTimeoutException) { // before its supertype, below
+            return "nothing answered at that address: the host may be off or unreachable";
+        }
+        if (cause instanceof java.net.http.HttpTimeoutException) {
+            return "the hub didn't answer in time";
+        }
+        if (inChain(cause, java.io.EOFException.class)) {
+            return "the hub closed the connection";
+        }
+        if (cause instanceof java.net.ConnectException && (inChain(cause, java.nio.channels.ClosedChannelException.class)
+                || String.valueOf(cause.getMessage()).contains("Connection refused"))) {
+            return "the hub isn't accepting connections";
+        }
+        return rootMessage(cause);
+    }
+
+    private static boolean inChain(Throwable error, Class<? extends Throwable> type) {
+        for (Throwable t = error; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (type.isInstance(t)) {
                 return true;
             }
         }
