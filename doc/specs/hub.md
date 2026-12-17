@@ -468,10 +468,11 @@ What slice 2 settled that the sections above leave open. Nothing here changes an
   | Cause | The JDK says | The line says |
   |---|---|---|
   | Nothing listens at the address (hub stopped, host up) | `ConnectException` from a `ClosedChannelException` | `the hub isn't accepting connections` |
-  | Nothing answers the connection (host off or unreachable) | `HttpConnectTimeoutException` | `nothing answered at that address: the host may be off or unreachable` |
+  | Nothing answers the connection (host off or unreachable) | `HttpConnectTimeoutException`, or `ConnectException` ← `NoRouteToHostException` (no route, or no ARP answer on the same subnet) | `nothing answered at that address: the host may be off or unreachable` |
   | The hub closed the connection (it stopped or restarted) | `EOFException` in the chain | `the hub closed the connection` |
   | Connected, no answer within the limit | `HttpTimeoutException` | `the hub didn't answer in time` |
 
+  A firewall that rejects the connection answers like a closed port, so the first row can mean that too.
   Any other cause keeps the JDK's own message (or the exception's name when it has none); the hub's
   refusals and the pin check keep their own wording.
 - **Applying a snapshot.** The client keeps the diff: settings it holds unchanged are left alone; new

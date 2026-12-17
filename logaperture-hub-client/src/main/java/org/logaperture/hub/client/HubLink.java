@@ -622,7 +622,8 @@ public final class HubLink {
      * Java 17, 21 and 25; anything else keeps the JDK's own message.
      */
     static String plainReason(Throwable cause) {
-        if (cause instanceof java.net.http.HttpConnectTimeoutException) { // before its supertype, below
+        if (cause instanceof java.net.http.HttpConnectTimeoutException // before its supertype, below
+                || inChain(cause, java.net.NoRouteToHostException.class)) {
             return "nothing answered at that address: the host may be off or unreachable";
         }
         if (cause instanceof java.net.http.HttpTimeoutException) {

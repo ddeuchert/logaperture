@@ -39,7 +39,7 @@ Check the instance's token file or variable against the hub's token file.
 
 | The line says | What it means |
 |---|---|
-| `the hub isn't accepting connections` | The host is up, but nothing listens on that port: the hub is stopped or still starting, or the port is wrong. |
+| `the hub isn't accepting connections` | The connection was turned away: the hub is stopped or still starting, the port is wrong, or a firewall rejects it. |
 | `nothing answered at that address: the host may be off or unreachable` | No answer at all: the host is off, or a firewall drops the traffic. |
 | `the hub closed the connection` | The hub was stopped or restarted while the instance was connected. |
 | `the hub didn't answer in time` | The connection was made, but the hub didn't answer within the time allowed. |

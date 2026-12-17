@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
@@ -42,6 +43,9 @@ class HubLinkReasonsTest {
                 HubLink.plainReason(new ConnectException().initCause(new ClosedChannelException())));
         assertEquals("nothing answered at that address: the host may be off or unreachable",
                 HubLink.plainReason(new HttpConnectTimeoutException("HTTP connect timed out")));
+        assertEquals("nothing answered at that address: the host may be off or unreachable", HubLink.plainReason(
+                new ConnectException("No route to host").initCause(new NoRouteToHostException("No route to host"))),
+                "a host off on the same subnet: no ARP answer");
         assertEquals("the hub didn't answer in time", HubLink.plainReason(new HttpTimeoutException("request timed out")));
         assertEquals("the hub closed the connection", HubLink.plainReason(
                 new IOException("HTTP/1.1 header parser received no bytes", new EOFException("EOF reached while reading"))));
