@@ -3124,6 +3124,7 @@ logctl add rule trim &lt;target&gt; [matchers] [--below level] [--frames n] [--c
 <p>Attaches a rule that acts on a logger's events before they are written, instead of changing its level. <code>drop</code> discards a matching event; <code>trim</code> keeps it but shortens its stack trace. The rule also covers the logger's descendants.</p>
 <p>The matchers say which events: a message substring, an exception type, an exception message. <code>--below</code> bounds the levels the rule acts on. <code>drop</code> needs at least one matcher; <code>trim</code> doesn't, since a level-bounded trim is a normal case.</p>
 <p>The target takes the same shapes as for <code>set logger</code>. Rules last <code>for 4h</code> unless you give a tier. <code>logctl list rules</code> shows them with their ids; <code>alter rule</code> changes one and <code>reset rule</code> removes one.</p>
+<p>Rules aren't available on Logback yet, and <code>trim</code> doesn't work on Log4j 2.25.0 to 2.25.3: a rule nothing in the JVM can apply is refused (exit 2). Where only some applications can apply it, the rule is added and <code>add rule</code> names the others.</p>
 <p>On a terminal, <code>logctl add rule</code> alone walks through every part, starting from a logger name such as <code>Deployer</code>.</p>
 <p><strong>Options</strong></p>
 <dl>

@@ -3270,7 +3270,8 @@ vendor defaults file if any, and storm detection's state.</p>
 <span class="w">      </span><span class="nt">"recipe"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"sampleFullEnabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"sampleFullEveryMillis"</span><span class="p">:</span><span class="w"> </span><span class="mi">300000</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"expression"</span><span class="p">:</span><span class="w"> </span><span class="s2">"--message-contains \"Matched default\" --below WARN --sample-full 5m"</span>
+<span class="w">      </span><span class="nt">"expression"</span><span class="p">:</span><span class="w"> </span><span class="s2">"--message-contains \"Matched default\" --below WARN --sample-full 5m"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"notAppliedIn"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
 <span class="w">    </span><span class="p">}</span>
 <span class="w">  </span><span class="p">],</span>
 <span class="w">  </span><span class="nt">"vendorDefaults"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
@@ -3423,8 +3424,11 @@ descendants under it. <code>reset loggers</code> and <code>reset handlers</code>
 <h2 id="rules">Rules<a class="headerlink" href="#rules" title="Permanent link">&para;</a></h2>
 <h3 id="add-rule">add rule<a class="headerlink" href="#add-rule" title="Permanent link">&para;</a></h3>
 <p>The rule as created. <code>levelAtMost</code> is the most severe level it acts on: <code>--below ERROR</code> makes it
-<code>WARN</code>. <code>expression</code> is the rule's options in the form <code>alter rule</code> takes. <code>list rules</code> prints
-<code>{"rules": [...]}</code> with the same object per rule.</p>
+<code>WARN</code>. <code>expression</code> is the rule's options in the form <code>alter rule</code> takes. <code>notAppliedIn</code> lists the
+applications the rule is in but does nothing in, because their logging framework can't apply it (Logback,
+or <code>trim</code> on Log4j 2.25.0 to 2.25.3): one <code>{"context", "framework", "reason"}</code> object each, and <code>[]</code> when
+it acts everywhere. A rule nothing in the JVM can apply is refused instead, with exit code <code>2</code>. <code>list rules</code>
+prints <code>{"rules": [...]}</code> with the same object per rule.</p>
 <div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>add<span class="w"> </span>rule<span class="w"> </span>drop<span class="w"> </span>io.undertow.request<span class="w"> </span>--message-contains<span class="w"> </span><span class="s2">"Matched default"</span><span class="w"> </span>--json
 </code></pre></div>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
@@ -3451,7 +3455,8 @@ descendants under it. <code>reset loggers</code> and <code>reset handlers</code>
 <span class="w">  </span><span class="nt">"recipe"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"sampleFullEnabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"sampleFullEveryMillis"</span><span class="p">:</span><span class="w"> </span><span class="mi">300000</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">"expression"</span><span class="p">:</span><span class="w"> </span><span class="s2">"--message-contains \"Matched default\" --below ERROR --sample-full 5m"</span>
+<span class="w">  </span><span class="nt">"expression"</span><span class="p">:</span><span class="w"> </span><span class="s2">"--message-contains \"Matched default\" --below ERROR --sample-full 5m"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"notAppliedIn"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
 <span class="p">}</span>
 </code></pre></div>
 <h3 id="alter-rule">alter rule<a class="headerlink" href="#alter-rule" title="Permanent link">&para;</a></h3>

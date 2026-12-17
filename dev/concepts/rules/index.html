@@ -2491,9 +2491,11 @@ logctl<span class="w"> </span>add<span class="w"> </span>rule<span class="w"> </
 <p class="admonition-title">Not on Logback yet</p>
 <p>Rules need <code>java.util.logging</code>, JBoss LogManager or Log4j 2: WildFly, Quarkus, or (from 1.1) a plain
 JVM that logs through <code>java.util.logging</code> or Log4j 2. On a plain JVM with Logback they aren't available
-yet. On Log4j 2, <code>trim</code> cuts the exception in text layouts only, and not on Log4j 2.25.0 to 2.25.3; a
+yet, and <code>logctl add rule</code> refuses them there and says so. On Log4j 2, <code>trim</code> cuts the exception in text layouts only, and not on Log4j 2.25.0 to 2.25.3; a
 rule that matches on the message text formats the message once more to read it, so a parameter's
-<code>toString()</code> runs an extra time. See <a href="../../get-started/install-plain-jvm/#limits-to-know">On Log4j 2</a>
+<code>toString()</code> runs an extra time. A <code>trim</code> rule is refused on those Log4j versions too. On a server where
+only some applications can apply a rule, <code>add rule</code> adds it and names the applications it doesn't reach,
+and <code>logctl doctor</code> lists them under <a href="../../reference/doctor-checks/#rulesnot-applied"><code>rules.not-applied</code></a>. See <a href="../../get-started/install-plain-jvm/#limits-to-know">On Log4j 2</a>
 and <a href="../../overhead/#on-log4j-2">Overhead on Log4j 2</a> for what it costs.</p>
 </div>
 <h2 id="what-a-rule-matches">What a rule matches<a class="headerlink" href="#what-a-rule-matches" title="Permanent link">&para;</a></h2>

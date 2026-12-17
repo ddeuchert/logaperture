@@ -3364,6 +3364,13 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong><code>add rule</code> no longer reports success for a rule nothing can apply.</strong> On Logback, which has no
+  rules yet, <code>add rule</code> stored and listed a rule that never took effect; a <code>trim</code> rule did the same on
+  Log4j 2.25.0 to 2.25.3. It now refuses such a rule with exit code 2 and says what to do instead, and a
+  recipe with one is refused whole. Where only some applications can apply a rule, <code>add rule</code> adds it and
+  names the others (<code>notAppliedIn</code> in <code>--json</code>), and a new <code>doctor</code> check, <code>rules.not-applied</code>, lists every
+  rule that does nothing somewhere, including vendor defaults rules and saved rules left out at startup
+  (issue #440; <code>doc/specs/rules-need-support.md</code>).</li>
 <li><strong>Storm detection counts each record once on <code>java.util.logging</code> and WildFly.</strong> A record that reached
   several handlers was counted once for each, and twice for a file handler, so a console and a file handler
   made one record three events: storms were found sooner and reported larger than they were (issue #500).</li>
