@@ -1086,6 +1086,90 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#fleet-every-instance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every instance at once
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Every instance at once">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fleet-every-instance-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands in this film
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fleet-new-instance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A new instance starts with the fleet's settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A new instance starts with the fleet&#39;s settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fleet-new-instance-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands in this film
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        --target, no hub needed
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="--target, no hub needed">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#target-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands in this film
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2793,6 +2877,90 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#fleet-every-instance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Every instance at once
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Every instance at once">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fleet-every-instance-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands in this film
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fleet-new-instance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A new instance starts with the fleet's settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A new instance starts with the fleet&#39;s settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fleet-new-instance-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands in this film
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        --target, no hub needed
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="--target, no hub needed">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#target-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands in this film
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2816,7 +2984,9 @@
 <h1 id="now-showing">Now Showing<a class="headerlink" href="#now-showing" title="Permanent link">&para;</a></h1>
 <p><em>Short films of LogAperture fixing real problems, recorded with <a href="https://asciinema.org">asciinema</a>.</em></p>
 <p>Each film runs against a real WildFly server with a small demo web shop deployed, and takes less
-than 90 seconds. The server's console is on top, and <code>logctl</code> runs below. Pause a film to copy a
+than 90 seconds. The server's console is on top, and <code>logctl</code> runs below. Films 9 to 11 run the same
+shop as three instances on a Kubernetes cluster instead, with all three instances' logs merged in the
+top pane, each line starting with the instance's name. Pause a film to copy a
 command straight out of it. After each film, every command in it is taken apart, with links to
 its reference and to the how-to that covers it.</p>
 <p><strong>The programme</strong></p>
@@ -2829,6 +2999,9 @@ its reference and to the how-to that covers it.</p>
 <li><a href="#doctor">Is my logging config going to hurt me?</a>: what <code>doctor</code> reports, and the one fix <code>logctl</code> can make.</li>
 <li><a href="#export">Ship what you tuned</a>: turn sticky changes into the file your product ships.</li>
 <li><a href="#attach">Try it, no restart</a>: load LogAperture into a server that is already running.</li>
+<li><a href="#fleet-every-instance">Every instance at once</a>: one command for every instance a hub manages.</li>
+<li><a href="#fleet-new-instance">A new instance starts with the fleet's settings</a>: what a hub keeps for you.</li>
+<li><a href="#target"><code>--target</code>, no hub needed</a>: one command on every pod, through your own <code>kubectl</code>.</li>
 </ol>
 <h2 id="why-no-trace">Why don't I see my TRACE?<a class="headerlink" href="#why-no-trace" title="Permanent link">&para;</a></h2>
 <p>A customer reports failed payments, so you turn on <code>TRACE</code> for the payment code, and the console
@@ -3069,6 +3242,66 @@ handler follows the change, so the <code>DEBUG</code> lines reach the console st
 by itself.</p>
 <p>Reference: <a href="../reference/logctl/#set-logger"><code>set logger</code></a> · How-to:
 <a href="../how-to/raise-a-level/">Raise a log level</a></p>
+<h2 id="fleet-every-instance">Every instance at once<a class="headerlink" href="#fleet-every-instance" title="Permanent link">&para;</a></h2>
+<p>A web shop runs as three instances behind a load balancer, and a problem could be on any of them.
+Raising a level on each one by hand is slow and easy to get wrong. With the instances managed by
+<a href="../fleets/">LogAperture Hub</a> as one fleet, one command changes them all, and each instance
+answers for itself. This is <a href="#debug-for-a-while">the second film</a> at fleet scale.</p>
+<div class="la-cast" data-cast="fleet-every-instance"></div>
+
+<h3 id="fleet-every-instance-commands">Commands in this film<a class="headerlink" href="#fleet-every-instance-commands" title="Permanent link">&para;</a></h3>
+<p><strong><code>logctl --fleet shop set logger com.example.shop.checkout DEBUG for 30s</code></strong>: raise the checkout
+code's level on every instance of fleet <code>shop</code>, for 30 seconds.</p>
+<ul>
+<li><code>--fleet shop</code>: the fleet, by its name on the hub. <code>logctl</code> runs on the hub's host (here, in the
+  hub's pod) and the hub sends the change to every connected instance.</li>
+<li>The rest is <code>set logger</code> as on one JVM: the logger, the level, and how long.</li>
+</ul>
+<p>The hub saves the change as the fleet's next revision, then prints one row per instance with whether it
+applied it. When the 30 seconds are up, every instance goes back to its own level, with nobody
+connected to it.</p>
+<p>Reference: <a href="../reference/logctl/#set-logger"><code>set logger</code></a> · Guide:
+<a href="../fleets/daily-use/">Change and read a fleet</a></p>
+<h2 id="fleet-new-instance">A new instance starts with the fleet's settings<a class="headerlink" href="#fleet-new-instance" title="Permanent link">&para;</a></h2>
+<p>Instances come and go: a deployment adds one under load, or replaces one that failed. A change made
+only to the instances that were running would be missing on the new ones. A hub keeps the fleet's
+settings itself, and every instance takes them when it connects, however long after the change it
+starts. And because the hub holds the settings, a managed instance refuses a change made on it alone,
+which would drift from the rest.</p>
+<div class="la-cast" data-cast="fleet-new-instance"></div>
+
+<h3 id="fleet-new-instance-commands">Commands in this film<a class="headerlink" href="#fleet-new-instance-commands" title="Permanent link">&para;</a></h3>
+<p><strong><code>logctl --fleet shop set logger com.example.shop.payment DEBUG for 1h</code></strong>: raise the payment code's
+level on fleet <code>shop</code> for an hour, as in <a href="#fleet-every-instance-commands">the film before</a>.</p>
+<p>Reference: <a href="../reference/logctl/#set-logger"><code>set logger</code></a> · Guide:
+<a href="../fleets/daily-use/">Change and read a fleet</a></p>
+<p><strong><code>kubectl scale statefulset shop --replicas=4</code></strong>: not a <code>logctl</code> command. Kubernetes starts a
+fourth instance, <code>shop-3</code>, as it would when traffic grows. It joins the fleet and logs the payment
+code at <code>DEBUG</code> within seconds of starting.</p>
+<p><strong><code>kubectl exec shop-1 -- logctl set logger com.example.shop.payment INFO</code></strong>: <code>logctl</code> run on one
+instance of the fleet, as anyone with access to the pod could. The instance is managed by the hub, so
+it refuses, names the fleet, and changes nothing: change the fleet instead.</p>
+<p>Guide: <a href="../fleets/managed-instances/">Start managed instances</a></p>
+<h2 id="target"><code>--target</code>, no hub needed<a class="headerlink" href="#target" title="Permanent link">&para;</a></h2>
+<p>The same shop on Kubernetes, but without a hub. <code>--target</code> runs one <code>logctl</code> command in every pod of
+a workload, through your own <code>kubectl</code>, and needs nothing new on the instances. It changes the
+instances that are running: a pod that restarts comes back at its own level. For instances that come
+and go and should all carry the same settings, <a href="../fleets/#hub-or-target">use a hub</a>.</p>
+<div class="la-cast" data-cast="target"></div>
+
+<h3 id="target-commands">Commands in this film<a class="headerlink" href="#target-commands" title="Permanent link">&para;</a></h3>
+<p><strong><code>logctl --target k8s:shop/statefulset/shop set logger com.example.shop.checkout DEBUG for 10m --yes</code></strong>:
+raise the checkout code's level in every running pod of the <code>shop</code> StatefulSet, for 10 minutes.</p>
+<ul>
+<li><code>--target k8s:shop/statefulset/shop</code>: the workload, as <code>k8s:&lt;namespace&gt;/&lt;kind&gt;/&lt;name&gt;</code>. <code>logctl</code>
+  asks <code>kubectl</code> for its pods and runs the command in each one.</li>
+<li><code>--yes</code>: don't ask first. On a terminal, a change through <code>--target</code> lists the instances and asks.</li>
+</ul>
+<p>Each pod's output comes under its name, then one line says how many instances did it.</p>
+<p>Reference: <a href="../reference/logctl/#set-logger"><code>set logger</code></a> · How-to:
+<a href="../how-to/several-instances/">Run a command on several instances</a></p>
+<p><strong><code>kubectl delete pod shop-1</code></strong>: not a <code>logctl</code> command. Kubernetes replaces the pod, as it does after
+a crash or a node change. The new <code>shop-1</code> is a new JVM, at the levels it was started with.</p>
 
 
 
