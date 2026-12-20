@@ -147,6 +147,9 @@ final class FanOut {
         if (request.setLogger() != null && (exitCode == CliError.OK || exitCode == CliError.MIXED)) {
             RecentLoggers.record(request.setLogger());
         }
+        if (exitCode == CliError.OK || exitCode == CliError.MIXED) { // remember-last-level.md M3
+            request.recordLastLevel();
+        }
         return exitCode;
     }
 

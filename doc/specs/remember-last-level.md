@@ -1,6 +1,6 @@
 # Remember the last level used (issue #407)
 
-Status: **draft, for review** (decisions M1–M5 below). Tracked as
+Status: **signed off 2026-12-19** (decisions M1–M5 below, all as recommended); implemented. Tracked as
 [#407](https://github.com/ddeuchert/logaperture/issues/407), milestone 1.1.0.
 Parent: [`doc/logaperture-spec.md`](../logaperture-spec.md) §18.15 (guided commands). Builds on:
 [`easier-logger-entry.md`](easier-logger-entry.md) (E1 the history, E5 one-letter levels),
@@ -38,7 +38,7 @@ handler` also takes `AUTO`.
   leaves the last level as it was).
 - **(c)** One per logger and handler: the level that one was last set to.
 
-**Recommended: (a).** Handlers and loggers are set to different levels for different reasons (a handler to let
+**Recommended: (a). Agreed.** Handlers and loggers are set to different levels for different reasons (a handler to let
 `DEBUG` through, a logger to make it), so one shared level would often be the wrong one. (c) offers each logger its
 own last level, which for a logger picked again is mostly the level it already has; and several picked at once
 can have several.
@@ -49,7 +49,7 @@ can have several.
   `-Dlogaperture.home`), with a line per kind, `logger=DEBUG` and `handler=AUTO`.
 - **(b)** In the `recent-loggers` file itself.
 
-**Recommended: (a).** An older `logctl` reads every line of `recent-loggers` as a logger name, so a level kept there
+**Recommended: (a). Agreed.** An older `logctl` reads every line of `recent-loggers` as a logger name, so a level kept there
 would show as a recent logger. As for the history, a file that can't be read or written is ignored: it never fails a
 command.
 
@@ -59,7 +59,7 @@ command.
   history records (E1).
 - **(b)** Only an answer typed at `Level?`.
 
-**Recommended: (a)**, as the history does: a level set from a script or a complete command is the one the operator
+**Recommended: (a). Agreed**, as the history does: a level set from a script or a complete command is the one the operator
 used last. With `--fleet` or `--target`, it is recorded when the change is sent (P11, as the history). `reset`
 records nothing.
 
@@ -69,11 +69,11 @@ records nothing.
   `Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF) [DEBUG]`.
 - **(b)** As the issue wrote it: `Level? (…) [last: DEBUG]`.
 
-**Recommended: (a).** The brackets already mean "Enter takes this" in these questions.
+**Recommended: (a). Agreed.** The brackets already mean "Enter takes this" in these questions.
 
 ### M5: With no last level
 
-**Proposed:** the question is exactly as today, and Enter is explained and asked again, as now. (Not a choice so much
+**Agreed:** the question is exactly as today, and Enter is explained and asked again, as now. (Not a choice so much
 as the issue's criterion 2; listed so it is agreed.)
 
 ## Not changing

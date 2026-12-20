@@ -9,6 +9,11 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Added
 
+- **Enter repeats the last level.** The `Level?` question of a guided `set logger` offers the level
+  you set last on a logger, `Level? (i=INFO, …, o=OFF) [TRACE]`, and Enter takes it; a guided `set
+  handler` offers the last handler level, `AUTO` included. Every `set logger` and `set handler` that
+  works records it, in `last-levels` beside the recent loggers (issue #407;
+  `doc/specs/remember-last-level.md`).
 - **Three demo recordings of a fleet.** The demo shop runs as three instances on Kubernetes, with all
   their logs in one pane: one `--fleet` command changes every instance and ends on every instance; a
   new instance starts with the fleet's settings, and a managed instance refuses a change of its own;

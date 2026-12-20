@@ -208,6 +208,40 @@ Which logger? A name or pattern, e.g. Deployer or *.deployment.* (Enter to cance
 Not applied.
 ```
 
+### Repeat the last level
+
+The level question offers the level you set last, in brackets, and Enter takes it. Here the last
+change was `set logger org.hibernate.SQL TRACE for 30m`, so the next guided `set logger` offers
+`TRACE`:
+
+```
+$ logctl set logger
+Which logger? A name or pattern, e.g. Deployer or *.deployment.* (Enter to cancel, ? for recent)
+> ?
+Recent:
+  1  org.hibernate.SQL   (TRACE, override)
+  2  com.shop.web.Router (DEBUG, override)
+Which? (e.g. 1,3 or 1-2 or all; Enter to cancel)
+> 2
+Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF) [TRACE]
+>
+How long? session, for <duration> (e.g. for 30m), or sticky [for 4h]
+> for 30m
+Reason (optional)
+> INC-4211 slow checkout
+
+This is the command:
+  logctl set logger com.shop.web.Router TRACE for 30m --reason "INC-4211 slow checkout"
+Apply? [Y/n]
+>
+com.shop.web.Router → TRACE   (FOR, reverts 19:45:08 local — in 29m)
+```
+
+Typing a level, or its letter, still wins. A guided `set handler` offers the level you last set on a
+handler, `AUTO` included, separately from the loggers'. Every `set logger` and `set handler` that
+works records its level, typed in full or answered here, on one JVM, with `--target` or with
+`--fleet`. Until you have set one, the question has no brackets and Enter isn't an answer.
+
 ### A long list is paged
 
 When more than 50 loggers match, `logctl` shows the first 50, and `n` shows the next page (`p` the
@@ -268,6 +302,7 @@ A name you type there is searched as a prefix: `com.shop.orders` became `com.sho
 
 Your recent loggers are kept for you, not for the JVM, in `~/.logaperture/recent-loggers` (the last
 50 names, one per line; under `-Dlogaperture.home` if you set it). Delete the file to clear them.
+The last levels are kept beside it, in `last-levels`.
 
 ## Put it back
 

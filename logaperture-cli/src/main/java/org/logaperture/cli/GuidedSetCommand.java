@@ -102,7 +102,8 @@ final class GuidedSetCommand implements EveryMode {
             out.println("Handlers:");
             refs = pick(mode, prompter, catalog);
         }
-        String level = Questions.askLevel(prompter, "Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF, or AUTO)", true);
+        String level = Questions.askLevel(prompter, "Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF, or AUTO)", true,
+                LastLevels.read(LastLevels.Kind.HANDLER));
         Parser.TierChoice tier = Questions.askTier(prompter, "How long?", !mode.isFleet());
         String chosenReason = reason != null ? reason : Questions.askOptional(prompter, "Reason (optional)");
 

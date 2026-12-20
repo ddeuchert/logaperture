@@ -117,6 +117,7 @@ final class SetLoggerCommand implements EveryMode {
             // already confirmed.
             SetLevelResultData result = setLogger(mbean, target, level, reason, tier, force, keepHandlers);
             RecentLoggers.record(target);
+            LastLevels.record(LastLevels.Kind.LOGGER, level);
             return render(out, level, result, target, tier, reason);
         }
         List<String> matches = Picker.matchingNames(mbean, target);
@@ -158,7 +159,7 @@ final class SetLoggerCommand implements EveryMode {
         boolean chosenForce = force;
         if (level == null) {
             chosenLevel = Questions.askLevel(prompter, "Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF)",
-                    false);
+                    false, LastLevels.read(LastLevels.Kind.LOGGER));
             chosenTier = Questions.askTier(prompter, "How long?", !mode.isFleet());
             chosenReason = reason != null ? reason : Questions.askOptional(prompter, "Reason (optional)");
             chosenForce = force || askForce(mode, prompter, names, chosenLevel);
@@ -291,6 +292,7 @@ final class SetLoggerCommand implements EveryMode {
             SetLevelResultData result = setLogger(mbean, names.get(0), chosenLevel, chosenReason, chosenTier,
                     chosenForce, keepHandlers);
             RecentLoggers.record(names.get(0));
+            LastLevels.record(LastLevels.Kind.LOGGER, chosenLevel);
             return render(out, chosenLevel, result, names.get(0), chosenTier, chosenReason);
         }
         List<LevelOverrideData> overrides = new ArrayList<>();
@@ -333,6 +335,9 @@ final class SetLoggerCommand implements EveryMode {
             }
         }
         RecentLoggers.recordAll(succeeded);
+        if (!succeeded.isEmpty()) {
+            LastLevels.record(LastLevels.Kind.LOGGER, chosenLevel);
+        }
         render(out, chosenLevel, new SetLevelResultData(overrides, new ArrayList<>(blocking.values()),
                 new ArrayList<>(descendants.values()), new ArrayList<>(following.values()), followDenied,
                 new ArrayList<>(belowFloor.values())), null, chosenTier, chosenReason);
