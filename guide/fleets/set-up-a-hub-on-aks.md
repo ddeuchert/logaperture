@@ -5,6 +5,11 @@ zip's `examples/hub/`. The hub runs as a StatefulSet with one replica, in a name
 its storage on an Azure Disk that is kept when the claim is deleted. The [Linux page](set-up-a-hub.md)
 explains what each setting means; this page says how it maps to Kubernetes.
 
+Nothing connects to the application's pods: you reach the hub with `kubectl exec`, and the pods connect
+out to it, checking its key before they send anything ([How it connects](../concepts/architecture.md)):
+
+--8<-- "guide/diagrams/hub-kubernetes.md"
+
 The examples are a starting point, written for kustomize (`kubectl apply -k`). How you deploy them,
 whether by Helm, Terraform or your own pipeline, is up to you; the comments in each file say what the
 hub needs from it.

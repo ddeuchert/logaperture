@@ -31,6 +31,14 @@ orders-2  applied
   <name> …`. It reaches the hub as it reaches any JVM, so whoever may run commands as the hub's
   account may change every fleet.
 
+Nothing connects to a node: it opens no port, and it sends nothing until the hub has proved, in the TLS
+handshake, that it holds the private key matching the node's pins. On Kubernetes:
+
+--8<-- "guide/diagrams/hub-kubernetes.md"
+
+[How it connects](../concepts/architecture.md) has the same picture for App Service, and explains the
+key check.
+
 A managed node takes its logging settings from the hub only. `logctl` on the node's own host refuses
 it, so nobody changes one instance behind the fleet's back.
 

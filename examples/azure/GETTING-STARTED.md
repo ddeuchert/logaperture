@@ -120,6 +120,8 @@ Run it whenever you need one of those.
 
 - [How to use the App Service environment](app-service/HOW-TO.md)
 - [How to use the AKS environment](aks/HOW-TO.md)
+- [How it connects](https://logaperture.org/dev/concepts/architecture/), in the user guide: diagrams of how you reach the
+  hub, how the instances connect to it and check its key, and why nothing can connect to an instance
 - [Manage a fleet](https://logaperture.org/dev/fleets/), in the user guide: how the hub works, and how to set one up for
   your own services
 
