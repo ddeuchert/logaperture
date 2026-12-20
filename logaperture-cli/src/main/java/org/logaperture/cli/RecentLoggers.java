@@ -46,11 +46,11 @@ final class RecentLoggers {
 
     /** Reads recent loggers, most recent first, without blanks or repeats, at most 50. Never throws. */
     static List<String> read() {
-        Path path = file();
-        if (!Files.isRegularFile(path)) {
-            return List.of();
-        }
         try {
+            Path path = file(); // inside: a -Dlogaperture.home that isn't a path fails nothing either
+            if (!Files.isRegularFile(path)) {
+                return List.of();
+            }
             return clean(Files.readAllLines(path));
         } catch (IOException | RuntimeException e) {
             return List.of();
@@ -78,8 +78,8 @@ final class RecentLoggers {
         if (fresh.isEmpty()) {
             return;
         }
-        Path path = file();
         try {
+            Path path = file();
             Files.createDirectories(path.getParent());
             List<String> merged = new ArrayList<>(fresh);
             if (Files.isRegularFile(path)) {

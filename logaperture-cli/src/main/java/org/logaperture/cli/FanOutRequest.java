@@ -248,6 +248,19 @@ record FanOutRequest(FanOutTarget target, Set<String> instances, int parallel, D
         return words.size() > 3 && words.get(0).equals("add") && words.get(1).equals("rule") ? words.get(3) : null;
     }
 
+    /** remember-last-level.md M3: a {@code set logger} or {@code set handler} sent is the level used last. */
+    void recordLastLevel() {
+        List<String> words = Parser.commandWords(commandArgs.toArray(String[]::new));
+        if (words.size() > 3 && words.get(0).equals("set")) {
+            switch (words.get(1)) {
+                case "logger" -> LastLevels.record(LastLevels.Kind.LOGGER, words.get(3));
+                case "handler" -> LastLevels.record(LastLevels.Kind.HANDLER, words.get(3));
+                default -> {
+                }
+            }
+        }
+    }
+
     /** The command as the confirmation names it: the command words and options, without {@code --json}. */
     String commandText() {
         StringBuilder text = new StringBuilder();

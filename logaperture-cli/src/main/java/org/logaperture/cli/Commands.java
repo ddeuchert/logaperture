@@ -442,6 +442,9 @@ final class Commands {
             boolean json) {
         return (mbean, out, in, interactive) -> {
             HandlerLevelOverrideData result = mbean.setHandlerLevel(handlerRef, level, reason, tierName, forSeconds);
+            if (result != null) {
+                LastLevels.record(LastLevels.Kind.HANDLER, level);
+            }
             if (result == null) {
                 // doc/specs/handler-floor-control.md "Logback / none" -- this
                 // framework's handlers have no level of their own.
@@ -578,6 +581,9 @@ final class Commands {
     static Command setHandlerAuto(String handlerRef, String reason, String tierName, long forSeconds, boolean json) {
         return (mbean, out, in, interactive) -> {
             HandlerLevelOverrideData result = mbean.setHandlerAuto(handlerRef, reason, tierName, forSeconds);
+            if (result != null) {
+                LastLevels.record(LastLevels.Kind.HANDLER, "AUTO");
+            }
             if (result == null) {
                 if (json) {
                     out.println(Json.handlerNoOp(handlerRef));

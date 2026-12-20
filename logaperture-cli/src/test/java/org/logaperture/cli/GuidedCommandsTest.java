@@ -15,6 +15,7 @@
  */
 package org.logaperture.cli;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.logaperture.control.jmx.HandlerInfoData;
@@ -24,6 +25,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -213,6 +215,104 @@ class GuidedCommandsTest {
     // --- set logger (#6, #7) --------------------------------------------------------------------
 
     /** The spec's sample session. */
+    // --- the last level used (doc/specs/remember-last-level.md, issue #407) -----------------------
+
+    @BeforeEach
+    void noLastLevel() throws java.io.IOException {
+        Files.deleteIfExists(LastLevels.file()); // the tests share one test home: each starts with none
+    }
+
+    @Test
+    void setLogger_enterTakesTheLastLevel_shownInBrackets() {
+        LastLevels.record(LastLevels.Kind.LOGGER, "TRACE");
+
+        int exit = guided(lines("", "", "", ""), "set", "logger", "com.acme.Worker");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF) [TRACE]\n"), out());
+        assertEquals("TRACE", mbean.setLevelCalls.get(0)[1]);
+    }
+
+    @Test
+    void setLogger_aTypedLetterStillWins_andBecomesTheLast() {
+        LastLevels.record(LastLevels.Kind.LOGGER, "TRACE");
+
+        guided(lines("d", "", "", ""), "set", "logger", "com.acme.Worker");
+
+        assertEquals("DEBUG", mbean.setLevelCalls.get(0)[1]);
+        assertEquals("DEBUG", LastLevels.read(LastLevels.Kind.LOGGER));
+    }
+
+    @Test
+    void setLogger_withNoLastLevel_theQuestionIsAsBefore_andEnterIsAskedAgain() {
+        guided(lines("", "w", "", "", ""), "set", "logger", "com.acme.Worker");
+
+        assertEquals(2, out().split("Level\\? \\(i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF\\)\n", -1).length - 1,
+                out());
+        assertFalse(out().contains("OFF) ["), out());
+        assertEquals("WARN", mbean.setLevelCalls.get(0)[1]);
+    }
+
+    @Test
+    void aCompleteCommand_recordsTheLevel_eachKindItsOwn() {
+        mbean.setHandlerAutoResult = new org.logaperture.control.jmx.HandlerLevelOverrideData(
+                "CONSOLE", "DEBUG", "AUTO", null, "2026-09-12T00:00:00Z", "jmx", "SESSION", null, List.of());
+        assertEquals(CliError.OK, scripted("set", "logger", "com.acme.Worker", "WARN"), err());
+        assertEquals(CliError.OK, scripted("set", "handler", "CONSOLE", "AUTO"), err());
+
+        assertEquals("WARN", LastLevels.read(LastLevels.Kind.LOGGER));
+        assertEquals("AUTO", LastLevels.read(LastLevels.Kind.HANDLER), "M1: AUTO, for a handler");
+    }
+
+    @Test
+    void setHandler_offersTheLastHandlerLevel_notTheLoggers() {
+        LastLevels.record(LastLevels.Kind.LOGGER, "TRACE");
+        LastLevels.record(LastLevels.Kind.HANDLER, "AUTO");
+        LastLevels.record(LastLevels.Kind.LOGGER, "AUTO"); // not a logger's level: ignored
+
+        guided(lines("1", "", "sticky", "", ""), "set", "handler");
+
+        assertTrue(out().contains("Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF, or AUTO) [AUTO]\n"), out());
+        assertEquals(1, mbean.setHandlerAutoCalls.size());
+        assertEquals("TRACE", LastLevels.read(LastLevels.Kind.LOGGER));
+    }
+
+    @Test
+    void aFileThatCantBeWritten_failsNothing() throws java.io.IOException {
+        // A directory, not empty, where the file goes: nothing can be read from it or moved over it.
+        Path inTheWay = Files.createDirectories(LastLevels.file()).resolve("inside");
+        Files.createFile(inTheWay);
+        try {
+            assertEquals(CliError.OK, scripted("set", "logger", "com.acme.Worker", "WARN"), err());
+            assertEquals(null, LastLevels.read(LastLevels.Kind.LOGGER));
+            assertEquals(CliError.OK, guided(lines("i", "", "", ""), "set", "logger", "com.acme.Worker"), err());
+        } finally {
+            Files.delete(inTheWay);
+            Files.delete(LastLevels.file());
+        }
+    }
+
+    /** Review of #407: a home that isn't a path on any system (a NUL in it) fails no change, guided or complete. */
+    @Test
+    void aHomeThatIsntAPath_failsNothing() {
+        String previousHome = System.getProperty("logaperture.home");
+        System.setProperty("logaperture.home", "bad\0home");
+        try {
+            mbean.setHandlerLevelResult = new org.logaperture.control.jmx.HandlerLevelOverrideData(
+                    "CONSOLE", "INFO", "DEBUG", null, "2026-09-12T00:00:00Z", "jmx", "SESSION", null, List.of());
+            assertEquals(CliError.OK, scripted("set", "handler", "CONSOLE", "DEBUG"), err());
+            assertEquals(CliError.OK, scripted("set", "logger", "com.acme.Worker", "WARN"), err());
+            assertEquals(CliError.OK, guided(lines("1", "d", "", "", ""), "set", "handler"), err());
+            assertEquals(CliError.OK, guided(lines("?", "com.acme.Worker", "i", "", "", ""), "set", "logger"), err());
+        } finally {
+            if (previousHome == null) {
+                System.clearProperty("logaperture.home");
+            } else {
+                System.setProperty("logaperture.home", previousHome);
+            }
+        }
+    }
+
     @Test
     void setLogger_theSampleSession() {
         int exit = guided(lines("DEBUG", "", "chasing the redeploy loop", ""), "set", "logger", "Deployer");

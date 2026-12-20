@@ -503,6 +503,13 @@ final class FleetCommand {
         if (names && (exitCode == CliError.OK || exitCode == CliError.MIXED)) {
             RecentLoggers.record(change.logger());
         }
+        if (exitCode == CliError.OK || exitCode == CliError.MIXED) { // remember-last-level.md M3
+            if (change.kind() == FleetChange.Kind.SET_LEVEL) {
+                LastLevels.record(LastLevels.Kind.LOGGER, change.level());
+            } else if (change.kind() == FleetChange.Kind.SET_HANDLER) {
+                LastLevels.record(LastLevels.Kind.HANDLER, change.level());
+            }
+        }
     }
 
     /** The words of the command line, without options and their values. */

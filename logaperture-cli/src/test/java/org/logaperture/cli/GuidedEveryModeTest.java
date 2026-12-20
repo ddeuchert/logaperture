@@ -121,6 +121,7 @@ class GuidedEveryModeTest {
     @BeforeEach
     void twoOfEach() throws IOException {
         Files.deleteIfExists(RecentLoggers.file());
+        Files.deleteIfExists(LastLevels.file());
         hub.connect("shop-1", "n1");
         hub.connect("shop-2", "n2");
         target.agents.put("pod-a", new FakeLevelControlMXBean());
@@ -196,6 +197,7 @@ class GuidedEveryModeTest {
         assertEquals("incident 4412", change.reason());
         assertTrue(out().contains("Fleet KeywordService, revision 42 (saved).\n"), out());
         assertEquals(List.of("com.acme.shop.OrderService"), RecentLoggers.read());
+        assertEquals("DEBUG", LastLevels.read(LastLevels.Kind.LOGGER), "remember-last-level.md M3: a fleet change too");
     }
 
     @Test
@@ -506,6 +508,7 @@ class GuidedEveryModeTest {
         assertEquals(4, target.reads(), "loggers and handlers once on each instance: " + target.ran);
         assertTrue(out().endsWith("2 of 2 instances done.\n"), out());
         assertEquals(List.of("com.acme.shop.OrderService"), RecentLoggers.read());
+        assertEquals("DEBUG", LastLevels.read(LastLevels.Kind.LOGGER), "remember-last-level.md M3: --target too");
     }
 
     @Test

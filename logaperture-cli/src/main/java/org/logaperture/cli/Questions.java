@@ -35,8 +35,20 @@ final class Questions {
      * Single-letter shortcuts: {@code i}=INFO, {@code d}=DEBUG, {@code t}=TRACE, {@code w}=WARN,
      * {@code e}=ERROR, {@code o}=OFF. */
     static String askLevel(Prompter prompter, String question, boolean autoAllowed) {
+        return askLevel(prompter, question, autoAllowed, null);
+    }
+
+    /**
+     * As above, offering {@code last} (doc/specs/remember-last-level.md, issue #407): shown in brackets, as {@code How
+     * long?} shows its default (M4), and taken by Enter. With none, the question is as before and Enter is asked again
+     * (M5).
+     */
+    static String askLevel(Prompter prompter, String question, boolean autoAllowed, String last) {
         while (true) {
-            String answer = prompter.ask("", question);
+            String answer = prompter.ask("", last == null ? question : question + " [" + last + "]");
+            if (answer.isEmpty() && last != null) {
+                return last;
+            }
             if (autoAllowed && answer.equalsIgnoreCase("auto")) {
                 return "AUTO";
             }
