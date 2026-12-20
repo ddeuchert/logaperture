@@ -8,7 +8,9 @@ don't open a shell on each and type the command again.
 `--target` uses the access you already have. `logctl` runs your own `az` or `kubectl`, with its
 current subscription or context and your rights; it stores no credential, and nothing new runs on the
 instances. Each
-instance runs its own `logctl`, which finds the JVM in its container as it does on a single server.
+instance runs its own `logctl`, which finds the JVM in its container as it does on a single server. Nothing
+new listens on the instances either: `logctl` attaches to the JVM from inside its container
+([How it connects](../concepts/architecture.md)).
 
 <div class="la-cast" data-cast="target"></div>
 
@@ -26,6 +28,8 @@ a deployment slot. The subscription is `az`'s current one; switch it with `az ac
 ```sh
 logctl status --target appservice:orders-rg/orders
 ```
+
+--8<-- "guide/diagrams/target-app-service.md"
 
 `logctl` lists the instances with `az webapp list-instances`. For each one, it opens a tunnel to the
 instance's SSH server with `az webapp create-remote-connection`, runs `logctl` there over `ssh` as
@@ -91,6 +95,8 @@ No active overrides.
 
 3 of 3 instances done.
 ```
+
+--8<-- "guide/diagrams/target-kubernetes.md"
 
 `logctl` asks `kubectl` for the workload's pods, runs `kubectl exec` into each one that is `Running`,
 and prints each pod's output under its name, then a summary line. Each pod needs `logctl` on its

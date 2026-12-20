@@ -4,12 +4,17 @@ Changing what an application logs is a security-relevant act. Raising a level ca
 passwords, tokens or personal data to disk. Silencing a logger can hide what an attacker is doing.
 This page says who can do either with LogAperture, and what it records.
 
-## No network, unless you name a hub
+## Nothing can reach an instance over the network
 
-The agent opens no port: a JVM with LogAperture is reachable over the network exactly as it was
-without it. It opens no network connection either, unless you start it with `--hub`, or set the
-Quarkus extension's `quarkus.logaperture.hub.*`, to make it a [managed instance](../fleets/index.md).
-Then it connects out to that one hub, and to nothing else.
+The agent opens no port: no JMX connector, no HTTP endpoint, nothing that listens. A JVM with
+LogAperture can be reached over the network exactly as it could be without it. The agent opens no
+network connection either, unless you start it with `--hub`, or set the Quarkus extension's
+`quarkus.logaperture.hub.*`, to make it a [managed instance](../fleets/index.md). Then it connects out
+to that one hub, and to nothing else, after checking the hub's key.
+
+Every change starts with a JVM attach, on the same host or in the same container as the JVM: to the
+application's JVM, or, for a fleet, to the hub's. [How it connects](architecture.md) shows the paths on
+one server, on Kubernetes and on App Service, with and without a hub.
 
 ## A hub
 
@@ -18,7 +23,9 @@ deserves the care of anything that can change many servers at once.
 
 - **The instances trust only the hub's pinned keys.** They check the hub by the SHA-256 of its
   public key, in place of a certificate authority, a host name or dates, and send nothing, not even
-  the join token, to a server that shows another key. A spare key pinned from the start lets you
+  the join token, to a server that shows another key. The hub proves it holds the matching private
+  key in the TLS handshake, so a server that only copied the public key fails too
+  ([How an instance knows it is the real hub](architecture.md#how-an-instance-knows-it-is-the-real-hub)). A spare key pinned from the start lets you
   replace a lost or exposed key without touching the instances.
 - **The join token lets an instance in; it doesn't prove which instance it is.** One token serves
   all of a hub's fleets. Anyone who has it can join any fleet, see the fleet's settings, and answer
@@ -48,6 +55,9 @@ service](../how-to/windows-service.md)). LogAperture adds no accounts or passwor
 whoever the operating system allows to attach to the JVM can use `logctl`, and nobody else can.
 
 If you can already attach a debugger to the JVM, LogAperture gives you no access you didn't have.
+The same holds for [`--target`](../how-to/several-instances.md): it reaches each instance through
+`kubectl exec` or App Service's SSH, so it works only for someone who could already open a shell on the
+instance and attach a debugger there.
 
 `logctl attach` goes one step further than the other commands: it loads LogAperture's agent into a
 JVM that doesn't have it. That is the same operation a debugger or `jcmd` can do, so it needs the same

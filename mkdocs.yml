@@ -39,6 +39,7 @@ docs_dir: guide
 # deletes both it and this line (doc/specs/coming-in-1-1.md, CS2).
 exclude_docs: |
   coming-in-1-1.md
+  diagrams/
 site_dir: site
 
 # A link to a missing #anchor is a warning, so a --strict build fails on it: a renamed heading
@@ -162,6 +163,7 @@ nav:
       - Repair a hub: fleets/repair.md
       - Troubleshooting: fleets/troubleshooting.md
   - Concepts:
+      - How it connects: concepts/architecture.md
       - Configuration layers: concepts/configuration-layers.md
       - Tiers and expiry: concepts/tiers-and-expiry.md
       - Rules: concepts/rules.md

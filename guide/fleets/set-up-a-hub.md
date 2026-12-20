@@ -11,6 +11,12 @@ This page sets up LogAperture Hub on a Linux host; to run it on Azure Kubernetes
   starting on an empty folder in its place.
 - **A port** the instances can reach. The examples use `8443`.
 
+This is how the pieces connect, here with App Service instances in the same virtual network. Nothing
+connects to the instances; you reach the hub by SSH to its host, and the instances check its key before
+they send anything ([How it connects](../concepts/architecture.md)):
+
+--8<-- "guide/diagrams/hub-app-service.md"
+
 How you install the files, create the account and keep the program running is up to your own
 tools. The steps below say what the hub needs from them.
 
