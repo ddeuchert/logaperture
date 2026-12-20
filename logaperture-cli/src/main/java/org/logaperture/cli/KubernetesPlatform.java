@@ -40,9 +40,21 @@ final class KubernetesPlatform implements FanOutPlatform {
             + "{\"\\t\"}{.metadata.deletionTimestamp}{\"\\n\"}{end}";
 
     private final ProcessRunner runner;
+    /** Whether {@code kubectl} is a Windows program, whose arguments need the C runtime's quoting (#447). */
+    private final boolean windows;
 
     KubernetesPlatform(ProcessRunner runner) {
+        this(runner, WindowsArgs.WINDOWS);
+    }
+
+    KubernetesPlatform(ProcessRunner runner, boolean windows) {
         this.runner = runner;
+        this.windows = windows;
+    }
+
+    /** Runs {@code kubectl}: every argument arrives as given, a {@code "} in a reason or a template included. */
+    private ProcessRunner.Result kubectlRun(List<String> command, Duration timeout) {
+        return runner.run(WindowsArgs.forProcessBuilder(command, windows), Map.of(), timeout);
     }
 
     @Override
@@ -92,10 +104,10 @@ final class KubernetesPlatform implements FanOutPlatform {
         }
         exec.add("--");
         exec.add(request.remoteLogctl() != null ? request.remoteLogctl() : "logctl");
-        exec.addAll(args); // passed as separate arguments, never through a shell, so nothing needs quoting
+        exec.addAll(args); // separate arguments, never through a shell; on Windows quoted for kubectl.exe (#447)
         ProcessRunner.Result result;
         try {
-            result = runner.run(exec, Map.of(), request.timeout());
+            result = kubectlRun(exec, request.timeout());
         } catch (ProcessRunner.NotFound e) {
             return Reply.failed("kubectl isn't installed or isn't on the PATH.");
         }
@@ -123,8 +135,8 @@ final class KubernetesPlatform implements FanOutPlatform {
     @Override
     public String operator() {
         try {
-            ProcessRunner.Result result = runner.run(List.of("kubectl", "auth", "whoami", "-o",
-                    "jsonpath={.status.userInfo.username}"), Map.of(), LIST_TIMEOUT);
+            ProcessRunner.Result result = kubectlRun(List.of("kubectl", "auth", "whoami", "-o",
+                    "jsonpath={.status.userInfo.username}"), LIST_TIMEOUT);
             if (result.exitCode() != null && result.exitCode() == 0 && !result.stdout().isBlank()) {
                 return result.stdout().trim();
             }
@@ -137,7 +149,7 @@ final class KubernetesPlatform implements FanOutPlatform {
     private String listStep(List<String> command) {
         ProcessRunner.Result result;
         try {
-            result = runner.run(command, Map.of(), LIST_TIMEOUT);
+            result = kubectlRun(command, LIST_TIMEOUT);
         } catch (ProcessRunner.NotFound e) {
             throw new CliError(CliError.NO_TARGET, "logctl: kubectl isn't installed or isn't on the PATH. Nothing ran.");
         }

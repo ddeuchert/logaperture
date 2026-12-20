@@ -75,7 +75,7 @@ class KubernetesPlatformTest {
                 ? ok("orders-1\tRunning\t\norders-2\tPending\t\norders-3\tRunning\t2026-12-04T10:00:00Z\n")
                 : ok("app=orders,tier=web,\n"));
 
-        FanOutPlatform.Listing listing = new KubernetesPlatform(runner).list(TARGET);
+        FanOutPlatform.Listing listing = new KubernetesPlatform(runner, false).list(TARGET);
 
         assertEquals(List.of("orders-1"), listing.instances());
         assertEquals(List.of(new FanOutPlatform.Skipped("orders-2", "Pending"),
@@ -89,7 +89,7 @@ class KubernetesPlatformTest {
     void aSelectorWithExpressionsCannotBeFollowed() {
         FakeRunner runner = new FakeRunner(command -> ok("app=orders,\nexpressions"));
 
-        CliError e = assertThrows(CliError.class, () -> new KubernetesPlatform(runner).list(TARGET));
+        CliError e = assertThrows(CliError.class, () -> new KubernetesPlatform(runner, false).list(TARGET));
         assertEquals(CliError.NO_TARGET, e.exitCode());
     }
 
@@ -98,7 +98,7 @@ class KubernetesPlatformTest {
         FakeRunner runner = new FakeRunner(command -> new ProcessRunner.Result(1, "",
                 "Error from server (NotFound): deployments.apps \"orders\" not found\n", false));
 
-        CliError e = assertThrows(CliError.class, () -> new KubernetesPlatform(runner).list(TARGET));
+        CliError e = assertThrows(CliError.class, () -> new KubernetesPlatform(runner, false).list(TARGET));
         assertEquals(CliError.NO_TARGET, e.exitCode());
         assertTrue(e.getMessage().contains("NotFound"), e.getMessage());
     }
@@ -110,7 +110,7 @@ class KubernetesPlatformTest {
         };
         FakeRunner runner = new FakeRunner(noKubectl);
 
-        CliError e = assertThrows(CliError.class, () -> new KubernetesPlatform(runner).list(TARGET));
+        CliError e = assertThrows(CliError.class, () -> new KubernetesPlatform(runner, false).list(TARGET));
         assertEquals(CliError.NO_TARGET, e.exitCode());
     }
 
@@ -118,12 +118,30 @@ class KubernetesPlatformTest {
     void runsLogctlThroughExecWithArgumentsUnquoted() {
         FakeRunner runner = new FakeRunner(command -> ok("done\n"));
 
-        FanOutPlatform.Reply reply = new KubernetesPlatform(runner).run(TARGET, "orders-1", request("--container", "app"),
-                List.of("set", "logger", "org.acme", "DEBUG", "--reason", "it's \"slow\" $HOME"));
+        FanOutPlatform.Reply reply = new KubernetesPlatform(runner, false).run(TARGET, "orders-1",
+                request("--container", "app"), List.of("set", "logger", "org.acme", "DEBUG", "--reason",
+                        "it's \"slow\" $HOME"));
 
         assertEquals(0, reply.exitCode());
         assertEquals(List.of("kubectl", "-n", "shop", "exec", "orders-1", "-c", "app", "--", "logctl", "set", "logger",
                 "org.acme", "DEBUG", "--reason", "it's \"slow\" $HOME"), runner.calls.get(0));
+    }
+
+    /** Issue #447: from a Windows client every kubectl argument is quoted for kubectl.exe, and arrives as given. */
+    @Test
+    void fromWindows_everyKubectlArgumentIsQuotedSoItArrivesAsGiven() {
+        FakeRunner runner = new FakeRunner(command -> ok("orders-1\tRunning\t\n"));
+        KubernetesPlatform windows = new KubernetesPlatform(runner, true);
+        List<String> args = List.of("set", "logger", "org.acme", "DEBUG", "--reason", "ticket \"4412\" hotfix");
+
+        windows.run(TARGET, "orders-1", request(), args);
+
+        List<String> sent = runner.calls.get(0);
+        assertEquals("\"ticket \\\"4412\\\" hotfix\"", sent.get(sent.size() - 1));
+        List<String> expected = new ArrayList<>(List.of("kubectl", "-n", "shop", "exec", "orders-1", "--", "logctl"));
+        expected.addAll(args);
+        assertEquals(expected, WindowsArgsTest.split(WindowsArgsTest.jdkLegacyCommandLine(sent)),
+                "what kubectl.exe receives");
     }
 
     @Test
@@ -131,7 +149,7 @@ class KubernetesPlatformTest {
         FakeRunner runner = new FakeRunner(command -> new ProcessRunner.Result(5, "",
                 "logctl: couldn't attach to the JVM.\ncommand terminated with exit code 5\n", false));
 
-        FanOutPlatform.Reply reply = new KubernetesPlatform(runner).run(TARGET, "orders-1", request(), List.of("status"));
+        FanOutPlatform.Reply reply = new KubernetesPlatform(runner, false).run(TARGET, "orders-1", request(), List.of("status"));
 
         assertEquals(5, reply.exitCode());
         assertEquals("logctl: couldn't attach to the JVM.\n", reply.stderr());
@@ -143,7 +161,7 @@ class KubernetesPlatformTest {
                 "OCI runtime exec failed: exec failed: unable to start container process: exec: \"logctl\": "
                         + "executable file not found in $PATH: unknown\ncommand terminated with exit code 126\n", false));
 
-        FanOutPlatform.Reply reply = new KubernetesPlatform(runner).run(TARGET, "orders-1", request(), List.of("status"));
+        FanOutPlatform.Reply reply = new KubernetesPlatform(runner, false).run(TARGET, "orders-1", request(), List.of("status"));
 
         assertNull(reply.exitCode());
         assertTrue(reply.error().contains("--remote-logctl"), reply.error());
@@ -154,7 +172,7 @@ class KubernetesPlatformTest {
         FakeRunner runner = new FakeRunner(command -> new ProcessRunner.Result(1, "",
                 "Error from server (NotFound): pods \"orders-1\" not found\n", false));
 
-        FanOutPlatform.Reply reply = new KubernetesPlatform(runner).run(TARGET, "orders-1", request(), List.of("status"));
+        FanOutPlatform.Reply reply = new KubernetesPlatform(runner, false).run(TARGET, "orders-1", request(), List.of("status"));
 
         assertNull(reply.exitCode());
         assertEquals("Error from server (NotFound): pods \"orders-1\" not found", reply.error());
@@ -166,7 +184,7 @@ class KubernetesPlatformTest {
         FanOutRequest change = FanOutRequest.parse(new String[] {"--target", "k8s:shop/deploy/orders",
                 "--instance-timeout", "30s", "reset", "loggers"});
 
-        FanOutPlatform.Reply reply = new KubernetesPlatform(runner).run(TARGET, "orders-1", change,
+        FanOutPlatform.Reply reply = new KubernetesPlatform(runner, false).run(TARGET, "orders-1", change,
                 List.of("reset", "loggers"));
 
         assertEquals("no reply within 30s; the change may or may not have been applied.", reply.error());
@@ -175,7 +193,7 @@ class KubernetesPlatformTest {
     @Test
     void operatorIsTheKubernetesUser() {
         FakeRunner runner = new FakeRunner(command -> ok("ops@example.com"));
-        assertEquals("ops@example.com", new KubernetesPlatform(runner).operator());
+        assertEquals("ops@example.com", new KubernetesPlatform(runner, false).operator());
 
         FakeRunner unknown = new FakeRunner(command -> new ProcessRunner.Result(1, "", "unknown command", false));
         assertNull(new KubernetesPlatform(unknown).operator());

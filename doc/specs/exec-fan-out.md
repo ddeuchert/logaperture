@@ -256,7 +256,8 @@ overview still fits on a screen. The topic has no examples: each would be anothe
    connection; if `az` exits first, the instance fails with `az`'s last line. `ssh` exit 255 is `ssh`'s
    own failure (login, connection), shown without an exit code. The remote shell runs
    `for p in <paths>; do if [ -x "$p" ]; then exec "$p" <args>; fi; done`, every argument in single
-   quotes, and prints a marker and exits 127 when none is found. The askpass program is a temporary
+   quotes, and prints a marker and exits 127 when none is found. `ssh`'s command line asks only for
+   `sh -s`; the command goes on `ssh`'s standard input, so no client-side quoting touches it (#447). The askpass program is a temporary
    script (`.cmd` on Windows, where `az` is started as `az.cmd`); the Windows path is untested. The
    operator is `az account show --query user.name`.
 3. **Checks on real platforms:** a local `kind` cluster, then the Azure test kit (O1, O6, E7's
@@ -291,9 +292,17 @@ A review of PR #446 changed these:
 - **OpenSSH older than 8.4** is refused before anything runs (exit 9): it reads the password from the
   terminal instead of `SSH_ASKPASS`, so every instance would wait for a password nobody types.
 - **Exit codes** renumbered to 8 and 9 (E9).
-- **A Windows client** passes an argument with a double quote incorrectly (Java doesn't escape it on
-  Windows): [#447](https://github.com/ddeuchert/logaperture/issues/447), with the rest of the untested
-  Windows path.
+- **A Windows client** passed an argument with a double quote incorrectly
+  ([#447](https://github.com/ddeuchert/logaperture/issues/447)): Java puts an argument with a space in
+  `"…"` without escaping a `"` inside it, and the program splits its command line by the C runtime's
+  rules. Fixed two ways. App Service sends the remote command on `ssh`'s standard input (`ssh … sh -s`),
+  where no quoting applies. Every `kubectl` argument (the `exec` command and the listing templates,
+  which hold `"` too) is escaped and quoted by the C runtime's rules on Windows; in its default mode the
+  JDK passes an argument already in `"…"` unchanged (checked in OpenJDK 17, 21 and 25's `ProcessImpl`).
+  With `-Djdk.lang.Process.allowAmbiguousCommands=false` the JDK escapes inner quotes itself, so the
+  arguments are left as they are. `az.cmd` is a batch file, split by `cmd.exe`'s own rules; its arguments
+  hold no quotes or spaces. Tested on Linux against models of the JDK's command line and the C runtime's
+  split; checked on a real Windows client before merging.
 
 ## Decisions
 

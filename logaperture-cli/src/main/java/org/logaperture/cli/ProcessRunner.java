@@ -18,7 +18,6 @@ package org.logaperture.cli;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -69,6 +68,14 @@ interface ProcessRunner {
      * @throws NotFound when the command's program can't be started
      */
     Result run(List<String> command, Map<String, String> environment, Duration timeout);
+
+    /**
+     * As above, with {@code input} written to the command's standard input, then closed. The App Service remote
+     * command goes this way: on standard input no client-side quoting applies (issue #447).
+     */
+    default Result run(List<String> command, Map<String, String> environment, Duration timeout, String input) {
+        throw new UnsupportedOperationException("this runner doesn't send standard input");
+    }
 
     /**
      * A tool left running in the background, such as the {@code az} tunnel to an App Service instance.
@@ -130,6 +137,11 @@ interface ProcessRunner {
 
         @Override
         public Result run(List<String> command, Map<String, String> environment, Duration timeout) {
+            return run(command, environment, timeout, null);
+        }
+
+        @Override
+        public Result run(List<String> command, Map<String, String> environment, Duration timeout, String input) {
             ProcessBuilder builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.PIPE);
             builder.environment().putAll(environment);
             Process process;
@@ -139,9 +151,17 @@ interface ProcessRunner {
                 return new Result(null, "", "", false);
             }
             try {
-                process.getOutputStream().close(); // the remote command never reads stdin
+                // Read both streams before writing, so a command that answers before it has read everything can't
+                // fill a pipe and stall the write.
                 Drain stdout = new Drain(process.getInputStream());
                 Drain stderr = new Drain(process.getErrorStream());
+                try (java.io.OutputStream stdin = process.getOutputStream()) {
+                    if (input != null) {
+                        stdin.write(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                } catch (IOException e) {
+                    // it ended without reading it all; its exit code and output say why
+                }
                 boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
                 if (!finished) {
                     process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -159,8 +179,6 @@ interface ProcessRunner {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
                 return new Result(null, "", "", false);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
             } finally {
                 running.remove(process);
             }

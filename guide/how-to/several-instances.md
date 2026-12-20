@@ -42,8 +42,7 @@ What it needs:
 - **OpenSSH 8.4 or later** on the machine you run `logctl` on. `logctl` gives `ssh` App Service's fixed
   SSH password through `SSH_ASKPASS`, never on a command line, and that needs 8.4; with an older one,
   `--target appservice:` stops before anything runs and says so. Windows 10's built-in OpenSSH is older:
-  install a newer one. From Windows, a `--reason` containing a double quote (`"`) doesn't arrive intact
-  yet ([#447](https://github.com/ddeuchert/logaperture/issues/447)).
+  install a newer one.
 - **`logctl` on each instance**, at `/home/logaperture/bin/logctl` or `/mnt/logaperture/bin/logctl`:
     - **Once per app:** unpack the release zip so that `bin/logctl` ends up at
       `/home/logaperture/bin/logctl`. `/home` is shared by every instance of the app and survives

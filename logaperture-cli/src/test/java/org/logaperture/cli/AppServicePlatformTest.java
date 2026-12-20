@@ -46,6 +46,8 @@ class AppServicePlatformTest {
     private static class FakeRunner implements ProcessRunner {
         final List<List<String>> calls = new ArrayList<>();
         final List<Map<String, String>> environments = new ArrayList<>();
+        /** What each run got on standard input, or null. */
+        final List<String> inputs = new ArrayList<>();
         final Function<List<String>, Result> answer;
         final AtomicBoolean tunnelAlive = new AtomicBoolean(true);
         final AtomicInteger tunnelsStopped = new AtomicInteger();
@@ -60,6 +62,14 @@ class AppServicePlatformTest {
             calls.add(command);
             environments.add(environment);
             return answer.apply(command);
+        }
+
+        @Override
+        public Result run(List<String> command, Map<String, String> environment, Duration timeout, String input) {
+            synchronized (this) {
+                inputs.add(input);
+            }
+            return run(command, environment, timeout); // a test's own override of the above still applies
         }
 
         @Override
@@ -155,6 +165,9 @@ class AppServicePlatformTest {
         assertEquals("ssh", ssh.get(0));
         assertTrue(ssh.containsAll(List.of("-p", "40123", "root@127.0.0.1")), ssh.toString());
         assertFalse(String.join(" ", ssh).contains(AppServicePlatform.SSH_PASSWORD), "never on the command line");
+        // issue #447: the remote command goes on standard input, so no client quoting touches it
+        assertEquals(AppServicePlatform.REMOTE_SHELL, ssh.get(ssh.size() - 1));
+        assertEquals(AppServicePlatform.remoteCommand(request(), List.of("status")) + "\n", runner.inputs.get(0));
         assertEquals("force", runner.environments.get(0).get("SSH_ASKPASS_REQUIRE"));
         assertTrue(Files.isRegularFile(Path.of(runner.environments.get(0).get("SSH_ASKPASS"))));
         assertEquals(1, runner.tunnelsStopped.get());
@@ -333,6 +346,25 @@ class AppServicePlatformTest {
 
         assertEquals(3, result.exitCode());
         assertEquals("[set]\n[logger]\n[org.acme]\n[--reason]\n[it's \"slow\" $HOME `id` ; rm -rf x]\n[]\n",
+                result.stdout());
+    }
+
+    /** Issue #447: the same, read by sh -s from standard input as ssh hands it over, through the real runner. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void theRemoteCommandOnStandardInputPassesArgumentsUnchanged(@TempDir Path dir) throws IOException {
+        Path logctl = dir.resolve("logctl");
+        Files.writeString(logctl, "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]\\n' \"$a\"; done\nexit 3\n");
+        logctl.toFile().setExecutable(true);
+        FanOutRequest request = request("--remote-logctl", logctl.toString());
+        String command = AppServicePlatform.remoteCommand(request,
+                List.of("set", "logger", "org.acme", "--reason", "ticket \"4412\" it's $HOME `id` ; rm -rf x", ""));
+
+        ProcessRunner.Result result = new ProcessRunner.Real().run(List.of("sh", "-s"), Map.of(),
+                Duration.ofSeconds(30), command + "\n");
+
+        assertEquals(3, result.exitCode(), result.stderr());
+        assertEquals("[set]\n[logger]\n[org.acme]\n[--reason]\n[ticket \"4412\" it's $HOME `id` ; rm -rf x]\n[]\n",
                 result.stdout());
     }
 

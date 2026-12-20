@@ -173,7 +173,10 @@ final class AppServicePlatform implements FanOutPlatform {
             Duration left = Duration.ofNanos(Math.max(deadline - System.nanoTime(), 1_000_000L));
             ProcessRunner.Result result;
             try {
-                result = runner.run(ssh(port, remoteCommand(request, args)), askpassEnvironment(), left);
+                // The remote command goes on ssh's standard input, read by the instance's shell (sh -s): on a command
+                // line, a Windows client would mangle its quotes on the way to ssh.exe (issue #447).
+                result = runner.run(ssh(port, REMOTE_SHELL), askpassEnvironment(), left,
+                        remoteCommand(request, args) + "\n");
             } catch (ProcessRunner.NotFound e) {
                 return Reply.failed("ssh isn't installed or isn't on the PATH.");
             }
@@ -287,6 +290,9 @@ final class AppServicePlatform implements FanOutPlatform {
     static String quote(String arg) {
         return "'" + arg.replace("'", "'\\''") + "'";
     }
+
+    /** What {@code ssh} asks the instance to run: a shell reading the command from standard input. */
+    static final String REMOTE_SHELL = "sh -s";
 
     private static List<String> ssh(int port, String remoteCommand) {
         return List.of("ssh", "-p", String.valueOf(port),
