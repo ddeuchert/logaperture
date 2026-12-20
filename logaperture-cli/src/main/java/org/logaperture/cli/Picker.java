@@ -115,7 +115,7 @@ final class Picker {
                         out.println("No history yet.");
                         showTopLevelPrefixes(mbean, out);
                     } else {
-                        List<String> picked = pickRecent(prompter, recent);
+                        List<String> picked = pickRecent(mbean, prompter, recent, detail);
                         if (picked != null) {
                             return picked;
                         }
@@ -384,20 +384,9 @@ final class Picker {
      * com.acme}) are more meaningful than one ({@code org}, {@code com}).
      */
     private static void showTopLevelPrefixes(LevelControlMXBean mbean, PrintStream out) {
-        TreeSet<String> prefixes = new TreeSet<>();
-        int seen = 0;
+        List<LoggerInfoData> all;
         try {
-            for (LoggerInfoData logger : mbean.listLoggers(null)) {
-                String name = logger.getName();
-                seen++;
-                int firstDot = name.indexOf('.');
-                if (firstDot < 0) {
-                    prefixes.add(name);
-                } else {
-                    int secondDot = name.indexOf('.', firstDot + 1);
-                    prefixes.add(secondDot < 0 ? name : name.substring(0, secondDot));
-                }
-            }
+            all = mbean.listLoggers(null);
         } catch (Instances.NoneAnswered none) {
             throw none;
         } catch (Instances.TooMany tooMany) {
@@ -406,6 +395,23 @@ final class Picker {
         } catch (RuntimeException e) {
             out.println("Could not list loggers: " + e);
             return;
+        }
+        showTopLevelPrefixes(all, out);
+    }
+
+    private static void showTopLevelPrefixes(List<LoggerInfoData> all, PrintStream out) {
+        TreeSet<String> prefixes = new TreeSet<>();
+        int seen = 0;
+        for (LoggerInfoData logger : all) {
+            String name = logger.getName();
+            seen++;
+            int firstDot = name.indexOf('.');
+            if (firstDot < 0) {
+                prefixes.add(name);
+            } else {
+                int secondDot = name.indexOf('.', firstDot + 1);
+                prefixes.add(secondDot < 0 ? name : name.substring(0, secondDot));
+            }
         }
         // A framework registers a logger for every level of a package (com, com.shop) and one for the root
         // (ROOT in Logback): neither says what to type, so keep only the deepest of each family. The set is
@@ -426,19 +432,81 @@ final class Picker {
         }
     }
 
-    /** Shows the recent-loggers history as a numbered pick list. Returns chosen names or null if cancelled. */
-    private static List<String> pickRecent(Prompter prompter, List<String> recent) {
-        prompter.out().println("Recent:");
-        List<String> rows = new ArrayList<>(recent);
-        List<Integer> chosen = choose(prompter, rows);
+    /** A recent logger as the list shows it: its name, and what follows it ({@code ""} for nothing). */
+    private record RecentRow(String name, String described, int under) {
+    }
+
+    /**
+     * Shows the recent-loggers history as a numbered pick list, each with its current level where the command's
+     * match list shows one, and without the loggers this JVM (or no instance) has now -- doc/specs/recent-list-levels.md
+     * L1-L6, issue #406. Returns chosen names, or null if cancelled or there was nothing to pick.
+     */
+    private static List<String> pickRecent(LevelControlMXBean mbean, Prompter prompter, List<String> recent,
+            Function<LoggerInfoData, String> detail) {
+        PrintStream out = prompter.out();
+        List<LoggerInfoData> all = null;
+        try {
+            all = mbean.listLoggers(null); // L4: one read, looked up locally
+        } catch (Instances.NoneAnswered none) {
+            // Nothing to look the names up in, but a fleet still takes one for the nodes that connect later:
+            // the names as they are, as before levels were shown.
+            out.println(none.getMessage());
+        } catch (Instances.TooMany tooMany) {
+            out.println("Too many loggers to show their levels.");
+        } catch (RuntimeException e) {
+            out.println("Could not read the loggers' levels: " + e);
+        }
+        List<RecentRow> rows = all == null ? recent.stream().map(name -> new RecentRow(name, "", 0)).toList()
+                : recentRows(recent, all, detail);
+        if (rows.isEmpty()) {
+            out.println("None of your recent loggers is here now.");
+            showTopLevelPrefixes(all, out);
+            return null;
+        }
+        out.println("Recent:");
+        int width = rows.stream().mapToInt(row -> row.name().length()).max().orElse(0);
+        List<String> lines = new ArrayList<>();
+        for (RecentRow row : rows) {
+            lines.add(row.described().isEmpty() ? row.name() : String.format("%-" + width + "s", row.name())
+                    + row.described());
+        }
+        List<Integer> chosen = choose(prompter, lines);
         if (chosen == null) {
             return null;
         }
         List<String> picked = new ArrayList<>();
         for (int index : chosen) {
-            picked.add(recent.get(index - 1));
+            RecentRow row = rows.get(index - 1);
+            if (row.under() > 0) { // L5: what a typed package name is told (#140)
+                out.println(row.name() + " isn't a logger itself yet; " + row.under() + " logger"
+                        + (row.under() == 1 ? "" : "s") + " under it inherit" + (row.under() == 1 ? "s" : "")
+                        + " from it.");
+            }
+            picked.add(row.name());
         }
         return picked;
+    }
+
+    /** L1-L3: each recent name the loggers in {@code all} have, at or under it, in the history's order. */
+    static List<RecentRow> recentRows(List<String> recent, List<LoggerInfoData> all,
+            Function<LoggerInfoData, String> detail) {
+        TreeMap<String, LoggerInfoData> byName = new TreeMap<>();
+        for (LoggerInfoData logger : all) {
+            byName.putIfAbsent(logger.getName(), logger);
+        }
+        List<RecentRow> rows = new ArrayList<>();
+        for (String name : recent) {
+            LoggerInfoData row = byName.get(name);
+            if (row != null) {
+                rows.add(new RecentRow(name, describe(detail, row), 0));
+                continue;
+            }
+            int under = byName.subMap(name + ".", name + "/").size(); // '/' sorts just after '.'
+            if (under > 0) {
+                rows.add(new RecentRow(name, " (not a logger itself; " + under + " under it)", under));
+            } // L2: not here now, so not offered; it stays in the history
+        }
+        return rows;
     }
 
     /** The known loggers named {@code name} or under it, in name order ({@code name} itself first if known). */

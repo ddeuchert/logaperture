@@ -16,6 +16,7 @@
 package org.logaperture.cli;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.logaperture.control.jmx.HandlerInfoData;
 import org.logaperture.control.jmx.LoggerInfoData;
 
@@ -23,6 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -97,6 +99,29 @@ class GuidedCommandsTest {
 
     private static String lines(String... answers) {
         return String.join("\n", answers) + "\n";
+    }
+
+    /** doc/specs/recent-list-levels.md L1 (issue #406): set logger's recent list shows what its match list shows. */
+    @Test
+    void theRecentList_showsEachLoggersLevelAndWhereItComesFrom(@TempDir Path home) {
+        String previousHome = System.getProperty("logaperture.home");
+        System.setProperty("logaperture.home", home.toString());
+        try {
+            RecentLoggers.record("com.acme.Worker");
+            RecentLoggers.record("com.acme.batch.Worker");
+
+            guided(lines("?", "2", "d", "", "", ""), "set", "logger");
+
+            assertTrue(out().contains("Recent:\n  1  com.acme.batch.Worker (WARN, override)\n"
+                    + "  2  com.acme.Worker       (INFO, native)\n"), out());
+            assertEquals("com.acme.Worker", mbean.setLevelCalls.get(0)[0]);
+        } finally {
+            if (previousHome == null) {
+                System.clearProperty("logaperture.home");
+            } else {
+                System.setProperty("logaperture.home", previousHome);
+            }
+        }
     }
 
     // --- list (#2, #4, #5) ----------------------------------------------------------------------

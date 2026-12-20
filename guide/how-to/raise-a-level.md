@@ -158,7 +158,8 @@ JVM, not WildFly.
 
 ### Pick from recent loggers
 
-Type `?` at the logger question to pick from the loggers you set or added rules to recently. Enter
+Type `?` at the logger question to pick from the loggers you set or added rules to recently. Each
+one shows its current level and where it comes from, as the lists of matching loggers do. Enter
 still cancels.
 
 ```
@@ -166,8 +167,8 @@ $ logctl set logger
 Which logger? A name or pattern, e.g. Deployer or *.deployment.* (Enter to cancel, ? for recent)
 > ?
 Recent:
-  1  org.hibernate.SQL
-  2  com.shop.web.Router
+  1  org.hibernate.SQL   (DEBUG, override)
+  2  com.shop.web.Router (DEBUG, native)
 Which? (e.g. 1,3 or 1-2 or all; Enter to cancel)
 > 1
 Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF)
@@ -181,14 +182,20 @@ This is the command:
   logctl set logger org.hibernate.SQL TRACE for 30m --reason "INC-4211 slow checkout"
 Apply? [Y/n]
 >
-org.hibernate.SQL → TRACE   (FOR, reverts 16:32:33 local — in 29m)
+org.hibernate.SQL → TRACE   (FOR, reverts 19:02:38 local — in 29m)
 ```
+
+A recent logger this JVM doesn't have now isn't listed; it stays in your history, and is listed
+again on a JVM that has it. A package name you set to reach the loggers under it says so, for
+example `com.shop (not a logger itself; 12 under it)`. In a guided `add rule`, the list shows the
+names without levels, as its list of matching loggers does.
 
 The level took one letter, `t`. The letters are `i` INFO, `d` DEBUG, `t` TRACE, `w` WARN, `e` ERROR
 and `o` OFF. The full name works too.
 
 If you have no recent loggers yet, `?` shows the top-level packages that have loggers, to give you
-something to type:
+something to type. It does the same, after `None of your recent loggers is here now.`, when none of
+them is on this JVM:
 
 ```
 $ logctl set logger

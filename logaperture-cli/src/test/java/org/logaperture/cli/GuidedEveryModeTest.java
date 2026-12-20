@@ -232,6 +232,21 @@ class GuidedEveryModeTest {
         assertTrue(out().endsWith("Not applied.\n"), out());
     }
 
+    /** doc/specs/recent-list-levels.md L6 (issue #406): the recent list says where nodes differ, as a match list does. */
+    @Test
+    void fleet_theRecentListSaysWhereNodesDiffer_andOnlyWhatSomeNodeHas() {
+        hub.agents.get("n2").loggers = new ArrayList<>(List.of(logger("com.acme.shop.OrderService", "DEBUG", true)));
+        RecentLoggers.record("com.gone.Batch");
+        RecentLoggers.record("com.acme.batch.OrderService"); // on n1 only
+        RecentLoggers.record("com.acme.shop.OrderService");
+
+        fleet(answers("?", "", ""), true, "set", "logger");
+
+        assertTrue(out().contains("Recent:\n  1  com.acme.shop.OrderService  (INFO, native on 1; DEBUG, override on 1)\n"
+                + "  2  com.acme.batch.OrderService (INFO, native)\n"), out());
+        assertFalse(out().contains("com.gone.Batch"), out());
+    }
+
     @Test
     void fleet_aNodeThatDoesNotAnswerIsNamedAndTheRestAreListed() {
         hub.silent.add("n2");
@@ -254,6 +269,19 @@ class GuidedEveryModeTest {
         assertEquals(CliError.OK, exit, err());
         assertTrue(out().contains("No node is connected.\n"), out());
         assertTrue(out().contains("Type the logger's exact name.\n"), out());
+        assertEquals("com.acme.Orders", sent(0).logger());
+    }
+
+    /** Review of #406: with no node to read levels from, the recent list is still there, names as they are. */
+    @Test
+    void fleet_withNoNodeTheRecentListStillOffersTheHistory() {
+        hub.nodes.clear();
+        RecentLoggers.record("com.acme.Orders");
+
+        int exit = fleet(answers("?", "1", "d", "", "", ""), true, "set", "logger");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("No node is connected.\nRecent:\n  1  com.acme.Orders\n"), out());
         assertEquals("com.acme.Orders", sent(0).logger());
     }
 
