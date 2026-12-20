@@ -2582,8 +2582,7 @@ instance's SSH server with <code>az webapp create-remote-connection</code>, runs
 <li><strong>OpenSSH 8.4 or later</strong> on the machine you run <code>logctl</code> on. <code>logctl</code> gives <code>ssh</code> App Service's fixed
   SSH password through <code>SSH_ASKPASS</code>, never on a command line, and that needs 8.4; with an older one,
   <code>--target appservice:</code> stops before anything runs and says so. Windows 10's built-in OpenSSH is older:
-  install a newer one. From Windows, a <code>--reason</code> containing a double quote (<code>"</code>) doesn't arrive intact
-  yet (<a href="https://github.com/ddeuchert/logaperture/issues/447">#447</a>).</li>
+  install a newer one.</li>
 <li><strong><code>logctl</code> on each instance</strong>, at <code>/home/logaperture/bin/logctl</code> or <code>/mnt/logaperture/bin/logctl</code>:<ul>
 <li><strong>Once per app:</strong> unpack the release zip so that <code>bin/logctl</code> ends up at
   <code>/home/logaperture/bin/logctl</code>. <code>/home</code> is shared by every instance of the app and survives
