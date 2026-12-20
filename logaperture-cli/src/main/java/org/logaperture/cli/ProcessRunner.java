@@ -18,7 +18,6 @@ package org.logaperture.cli;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -69,6 +68,14 @@ interface ProcessRunner {
      * @throws NotFound when the command's program can't be started
      */
     Result run(List<String> command, Map<String, String> environment, Duration timeout);
+
+    /**
+     * As above, with {@code input} written to the command's standard input, then closed. The App Service remote
+     * command goes this way: on standard input no client-side quoting applies (issue #447).
+     */
+    default Result run(List<String> command, Map<String, String> environment, Duration timeout, String input) {
+        throw new UnsupportedOperationException("this runner doesn't send standard input");
+    }
 
     /**
      * A tool left running in the background, such as the {@code az} tunnel to an App Service instance.
@@ -130,6 +137,11 @@ interface ProcessRunner {
 
         @Override
         public Result run(List<String> command, Map<String, String> environment, Duration timeout) {
+            return run(command, environment, timeout, null);
+        }
+
+        @Override
+        public Result run(List<String> command, Map<String, String> environment, Duration timeout, String input) {
             ProcessBuilder builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.PIPE);
             builder.environment().putAll(environment);
             Process process;
@@ -139,9 +151,9 @@ interface ProcessRunner {
                 return new Result(null, "", "", false);
             }
             try {
-                process.getOutputStream().close(); // the remote command never reads stdin
                 Drain stdout = new Drain(process.getInputStream());
                 Drain stderr = new Drain(process.getErrorStream());
+                feed(process, input);
                 boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
                 if (!finished) {
                     process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -159,8 +171,6 @@ interface ProcessRunner {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
                 return new Result(null, "", "", false);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
             } finally {
                 running.remove(process);
             }
@@ -208,6 +218,34 @@ interface ProcessRunner {
     }
 
     /** Reads one of a child's streams to the end on its own thread, so a full pipe never blocks the child. */
+    /**
+     * Writes {@code input} to the process's standard input and closes it, on a thread of its own: a command that
+     * doesn't read it yet (ssh still logging in) must not hold up the time limit, which starts at once. When the
+     * process is stopped, its end of the pipe closes and the write ends with it.
+     */
+    private static void feed(Process process, String input) {
+        java.io.OutputStream stdin = process.getOutputStream();
+        if (input == null) {
+            try {
+                stdin.close();
+            } catch (IOException e) {
+                // already gone
+            }
+            return;
+        }
+        byte[] bytes = input.getBytes(StandardCharsets.UTF_8);
+        Runnable writeAndClose = () -> {
+            try (stdin) {
+                stdin.write(bytes);
+            } catch (IOException e) {
+                // it ended or was stopped before reading it all; its exit code and output say why
+            }
+        };
+        Thread writer = new Thread(writeAndClose, "logctl-fan-out-stdin");
+        writer.setDaemon(true);
+        writer.start();
+    }
+
     final class Drain {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final Thread thread;

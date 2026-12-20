@@ -173,7 +173,10 @@ final class AppServicePlatform implements FanOutPlatform {
             Duration left = Duration.ofNanos(Math.max(deadline - System.nanoTime(), 1_000_000L));
             ProcessRunner.Result result;
             try {
-                result = runner.run(ssh(port, remoteCommand(request, args)), askpassEnvironment(), left);
+                // The remote command goes on ssh's standard input, read by the instance's shell (sh -s): on a command
+                // line, a Windows client would mangle its quotes on the way to ssh.exe (issue #447).
+                result = runner.run(ssh(port, REMOTE_SHELL), askpassEnvironment(), left,
+                        remoteCommand(request, args) + "\n");
             } catch (ProcessRunner.NotFound e) {
                 return Reply.failed("ssh isn't installed or isn't on the PATH.");
             }
@@ -190,7 +193,11 @@ final class AppServicePlatform implements FanOutPlatform {
             }
             if (result.exitCode() == 255) {
                 // ssh's own failure: the login or the connection, not the node-side logctl
-                return Reply.failed("ssh failed: " + lastLine(result.stderr()));
+                // LogLevel=ERROR hides negotiation failures, so ssh can exit 255 without a word (issue #513)
+                String why = result.stderr().isBlank()
+                        ? "exit 255 with no message; run ssh -v through the tunnel to see why."
+                        : lastLine(result.stderr());
+                return Reply.failed("ssh failed: " + why);
             }
             return new Reply(result.exitCode(), result.stdout(), result.stderr(), null);
         } finally {
@@ -288,11 +295,17 @@ final class AppServicePlatform implements FanOutPlatform {
         return "'" + arg.replace("'", "'\\''") + "'";
     }
 
+    /** What {@code ssh} asks the instance to run: a shell reading the command from standard input. */
+    static final String REMOTE_SHELL = "sh -s";
+
     private static List<String> ssh(int port, String remoteCommand) {
         return List.of("ssh", "-p", String.valueOf(port),
                 "-o", "StrictHostKeyChecking=no",
                 "-o", "UserKnownHostsFile=" + (WINDOWS ? "NUL" : "/dev/null"),
                 "-o", "LogLevel=ERROR",
+                // App Service's sshd offers only hmac-sha1 MACs, which newer OpenSSH clients (Windows') don't offer
+                // by default (issue #513)
+                "-o", "MACs=+hmac-sha1,hmac-sha1-96",
                 "-o", "PreferredAuthentications=password,keyboard-interactive",
                 "-o", "PubkeyAuthentication=no",
                 "-o", "NumberOfPasswordPrompts=1",

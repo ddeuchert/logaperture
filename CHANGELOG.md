@@ -94,6 +94,11 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Fixed
 
+- **`--target` from Windows passes a `"` intact.** A `--reason` (or any argument) containing a double
+  quote arrived split or without its quotes when `logctl` ran on Windows, for App Service and Kubernetes
+  alike; listing a Kubernetes workload's pods was affected too. App Service now sends the command on
+  `ssh`'s standard input, and `kubectl`'s arguments are quoted the way Windows programs split them
+  (issue #447).
 - **`add rule` no longer reports success for a rule nothing can apply.** On Logback, which has no
   rules yet, `add rule` stored and listed a rule that never took effect; a `trim` rule did the same on
   Log4j 2.25.0 to 2.25.3. It now refuses such a rule with exit code 2 and says what to do instead, and a
