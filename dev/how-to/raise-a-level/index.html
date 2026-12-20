@@ -1042,6 +1042,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#repeat-the-last-level" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repeat the last level
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-long-list-is-paged" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2523,6 +2534,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#repeat-the-last-level" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repeat the last level
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-long-list-is-paged" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2719,6 +2741,35 @@ Which logger? A name or pattern, e.g. Deployer or *.deployment.* (Enter to cance
 &gt;
 Not applied.
 </code></pre></div>
+<h3 id="repeat-the-last-level">Repeat the last level<a class="headerlink" href="#repeat-the-last-level" title="Permanent link">&para;</a></h3>
+<p>The level question offers the level you set last, in brackets, and Enter takes it. Here the last
+change was <code>set logger org.hibernate.SQL TRACE for 30m</code>, so the next guided <code>set logger</code> offers
+<code>TRACE</code>:</p>
+<div class="highlight"><pre><span></span><code>$ logctl set logger
+Which logger? A name or pattern, e.g. Deployer or *.deployment.* (Enter to cancel, ? for recent)
+&gt; ?
+Recent:
+  1  org.hibernate.SQL   (TRACE, override)
+  2  com.shop.web.Router (DEBUG, override)
+Which? (e.g. 1,3 or 1-2 or all; Enter to cancel)
+&gt; 2
+Level? (i=INFO, d=DEBUG, t=TRACE, w=WARN, e=ERROR, o=OFF) [TRACE]
+&gt;
+How long? session, for &lt;duration&gt; (e.g. for 30m), or sticky [for 4h]
+&gt; for 30m
+Reason (optional)
+&gt; INC-4211 slow checkout
+
+This is the command:
+  logctl set logger com.shop.web.Router TRACE for 30m --reason "INC-4211 slow checkout"
+Apply? [Y/n]
+&gt;
+com.shop.web.Router → TRACE   (FOR, reverts 19:45:08 local — in 29m)
+</code></pre></div>
+<p>Typing a level, or its letter, still wins. A guided <code>set handler</code> offers the level you last set on a
+handler, <code>AUTO</code> included, separately from the loggers'. Every <code>set logger</code> and <code>set handler</code> that
+works records its level, typed in full or answered here, on one JVM, with <code>--target</code> or with
+<code>--fleet</code>. Until you have set one, the question has no brackets and Enter isn't an answer.</p>
 <h3 id="a-long-list-is-paged">A long list is paged<a class="headerlink" href="#a-long-list-is-paged" title="Permanent link">&para;</a></h3>
 <p>When more than 50 loggers match, <code>logctl</code> shows the first 50, and <code>n</code> shows the next page (<code>p</code> the
 previous one; Enter cancels). Pick by number (<code>1,3-5</code>, or <code>all</code>, which means every match on every
@@ -2772,7 +2823,8 @@ com.shop.orders.audit → DEBUG   (FOR, reverts 16:12:34 local — in 9m)
 <p>A name you type there is searched as a prefix: <code>com.shop.orders</code> became <code>com.shop.orders.*</code>.</p>
 <h3 id="where-the-history-is-kept">Where the history is kept<a class="headerlink" href="#where-the-history-is-kept" title="Permanent link">&para;</a></h3>
 <p>Your recent loggers are kept for you, not for the JVM, in <code>~/.logaperture/recent-loggers</code> (the last
-50 names, one per line; under <code>-Dlogaperture.home</code> if you set it). Delete the file to clear them.</p>
+50 names, one per line; under <code>-Dlogaperture.home</code> if you set it). Delete the file to clear them.
+The last levels are kept beside it, in <code>last-levels</code>.</p>
 <h2 id="put-it-back">Put it back<a class="headerlink" href="#put-it-back" title="Permanent link">&para;</a></h2>
 <p>A timed change reverts by itself. To undo it sooner, <code>logctl reset logger io.undertow.request</code>.
 See <a href="../undo-changes/">Undo changes</a>.</p>
