@@ -370,6 +370,48 @@ class GuidedAddRuleTest {
         assertEquals("com.acme.batch.Deployer", mbean.addRuleTrimCalls.get(0)[0]);
     }
 
+    // --- levels in the recent list (doc/specs/recent-list-levels.md, issue #406) ------------------
+
+    @Test
+    void theRecentList_leavesOutLoggersNotHereNow_andMarksAPackage_withNoLevelsInAddRule() {
+        RecentLoggers.record("com.gone.Batch");   // L2: not on this JVM now
+        RecentLoggers.record("com.acme");         // L3: a package node, two loggers under it
+        RecentLoggers.record("com.acme.Worker");  // the most recent
+
+        guided(lines("?", "2", "trim", "", "", "", "", "", "", "", "", ""), "add", "rule");
+
+        assertTrue(out().contains("Recent:\n  1  com.acme.Worker\n  2  com.acme        (not a logger itself; 2 under it)\n"),
+                "L1: add rule's match list shows no level, so neither does its recent list:\n" + out());
+        assertFalse(out().contains("com.gone.Batch"), out());
+        assertTrue(out().contains("com.acme isn't a logger itself yet; 2 loggers under it inherit from it."),
+                "L5: what a typed package name is told:\n" + out());
+        assertEquals("com.acme", mbean.addRuleTrimCalls.get(0)[0]);
+        assertTrue(RecentLoggers.read().contains("com.gone.Batch"), "L2: still in the history, for a JVM that has it");
+    }
+
+    @Test
+    void whenNoRecentLoggerIsHere_theQuestionMarkSaysSo_andShowsThePackages() {
+        RecentLoggers.record("com.gone.Batch");
+
+        guided(lines("?", ""), "add", "rule");
+
+        assertTrue(out().contains("None of your recent loggers is here now."), out());
+        assertTrue(out().contains("2 top-level packages (from 4 loggers): com.acme, org.jboss."), out());
+        assertEquals(1, mbean.listLoggersFilters.stream().filter(java.util.Objects::isNull).count(),
+                "L4: the loggers are read once:\n" + mbean.listLoggersFilters);
+    }
+
+    @Test
+    void whenTheLevelsCantBeRead_theNamesAreListedAsTheyAre() {
+        RecentLoggers.record("com.gone.Batch");
+        mbean.throwOnNextCall = new IllegalStateException("connection lost");
+
+        guided(lines("?", "", ""), "add", "rule");
+
+        assertTrue(out().contains("Could not read the loggers' levels: "), out());
+        assertTrue(out().contains("  1  com.gone.Batch\n"), "nothing left out:\n" + out());
+    }
+
     @Test
     void cancellingTheRecentList_asksWhichLoggerAgain() {
         RecentLoggers.record("com.acme.Worker");

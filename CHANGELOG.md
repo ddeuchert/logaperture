@@ -70,6 +70,11 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Changed
 
+- **The recent-loggers list shows each logger's current level.** Typing `?` at `Which logger?` in a
+  guided `set logger` lists each recent logger with its level and where it comes from, `(INFO,
+  native)` or `(TRACE, override)`, as the lists of matching loggers do. A recent logger the JVM doesn't
+  have now is left out (it stays in the history), and a package name says how many loggers are under
+  it (issue #406; `doc/specs/recent-list-levels.md`).
 - **A managed instance says in plain words why it isn't connected to its hub**, and that it keeps its
   settings and keeps trying: `the hub isn't accepting connections`, `nothing answered at that address`,
   `the hub closed the connection` or `the hub didn't answer in time`, instead of a Java exception's name
