@@ -35,6 +35,34 @@ class ProcessRunnerTest {
 
     private final ProcessRunner runner = new ProcessRunner.Real();
 
+    /**
+     * Review of #447: standard input that the command doesn't read (ssh still logging in), larger than a pipe holds,
+     * must not hold up the time limit.
+     */
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void inputTheCommandNeverReads_doesNotHoldUpTheTimeLimit() {
+        String twoMegabytes = "x".repeat(2 * 1024 * 1024);
+        long started = System.nanoTime();
+
+        ProcessRunner.Result result = new ProcessRunner.Real().run(List.of("sleep", "30"), Map.of(),
+                Duration.ofMillis(500), twoMegabytes);
+
+        assertTrue(result.timedOut());
+        assertTrue(Duration.ofNanos(System.nanoTime() - started).compareTo(Duration.ofSeconds(10)) < 0,
+                "ended near its limit, not when sleep did");
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void inputIsWrittenToTheCommand() {
+        ProcessRunner.Result result = new ProcessRunner.Real().run(List.of("sh", "-s"), Map.of(),
+                Duration.ofSeconds(30), "echo read it\n");
+
+        assertEquals(0, result.exitCode());
+        assertEquals("read it\n", result.stdout());
+    }
+
     @Test
     void collectsBothStreamsAndTheExitCode() {
         ProcessRunner.Result result = runner.run(List.of("sh", "-c", "echo out; echo \"$EXTRA\" >&2; exit 3"),

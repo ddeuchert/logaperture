@@ -151,17 +151,9 @@ interface ProcessRunner {
                 return new Result(null, "", "", false);
             }
             try {
-                // Read both streams before writing, so a command that answers before it has read everything can't
-                // fill a pipe and stall the write.
                 Drain stdout = new Drain(process.getInputStream());
                 Drain stderr = new Drain(process.getErrorStream());
-                try (java.io.OutputStream stdin = process.getOutputStream()) {
-                    if (input != null) {
-                        stdin.write(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    }
-                } catch (IOException e) {
-                    // it ended without reading it all; its exit code and output say why
-                }
+                feed(process, input);
                 boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
                 if (!finished) {
                     process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -226,6 +218,34 @@ interface ProcessRunner {
     }
 
     /** Reads one of a child's streams to the end on its own thread, so a full pipe never blocks the child. */
+    /**
+     * Writes {@code input} to the process's standard input and closes it, on a thread of its own: a command that
+     * doesn't read it yet (ssh still logging in) must not hold up the time limit, which starts at once. When the
+     * process is stopped, its end of the pipe closes and the write ends with it.
+     */
+    private static void feed(Process process, String input) {
+        java.io.OutputStream stdin = process.getOutputStream();
+        if (input == null) {
+            try {
+                stdin.close();
+            } catch (IOException e) {
+                // already gone
+            }
+            return;
+        }
+        byte[] bytes = input.getBytes(StandardCharsets.UTF_8);
+        Runnable writeAndClose = () -> {
+            try (stdin) {
+                stdin.write(bytes);
+            } catch (IOException e) {
+                // it ended or was stopped before reading it all; its exit code and output say why
+            }
+        };
+        Thread writer = new Thread(writeAndClose, "logctl-fan-out-stdin");
+        writer.setDaemon(true);
+        writer.start();
+    }
+
     final class Drain {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final Thread thread;
