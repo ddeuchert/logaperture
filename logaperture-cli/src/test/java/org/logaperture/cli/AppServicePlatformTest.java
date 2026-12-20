@@ -165,6 +165,8 @@ class AppServicePlatformTest {
         assertEquals("ssh", ssh.get(0));
         assertTrue(ssh.containsAll(List.of("-p", "40123", "root@127.0.0.1")), ssh.toString());
         assertFalse(String.join(" ", ssh).contains(AppServicePlatform.SSH_PASSWORD), "never on the command line");
+        // issue #513: App Service's sshd only offers hmac-sha1, which a newer client leaves out by default
+        assertTrue(ssh.contains("MACs=+hmac-sha1,hmac-sha1-96"), ssh.toString());
         // issue #447: the remote command goes on standard input, so no client quoting touches it
         assertEquals(AppServicePlatform.REMOTE_SHELL, ssh.get(ssh.size() - 1));
         assertEquals(AppServicePlatform.remoteCommand(request(), List.of("status")) + "\n", runner.inputs.get(0));
@@ -218,6 +220,16 @@ class AppServicePlatformTest {
 
         assertNull(reply.exitCode());
         assertEquals("ssh failed: root@127.0.0.1: Permission denied (password).", reply.error());
+    }
+
+    @Test
+    void aSilentSshFailureSaysSoInsteadOfNoMessage() {
+        FakeRunner runner = new FakeRunner(command -> new ProcessRunner.Result(255, "", "", false));
+
+        FanOutPlatform.Reply reply = platform(runner, 0).run(TARGET, "5c9d1ea0", request(), List.of("status"));
+
+        assertNull(reply.exitCode());
+        assertEquals("ssh failed: exit 255 with no message; run ssh -v through the tunnel to see why.", reply.error());
     }
 
     @Test

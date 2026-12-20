@@ -193,7 +193,11 @@ final class AppServicePlatform implements FanOutPlatform {
             }
             if (result.exitCode() == 255) {
                 // ssh's own failure: the login or the connection, not the node-side logctl
-                return Reply.failed("ssh failed: " + lastLine(result.stderr()));
+                // LogLevel=ERROR hides negotiation failures, so ssh can exit 255 without a word (issue #513)
+                String why = result.stderr().isBlank()
+                        ? "exit 255 with no message; run ssh -v through the tunnel to see why."
+                        : lastLine(result.stderr());
+                return Reply.failed("ssh failed: " + why);
             }
             return new Reply(result.exitCode(), result.stdout(), result.stderr(), null);
         } finally {
@@ -299,6 +303,9 @@ final class AppServicePlatform implements FanOutPlatform {
                 "-o", "StrictHostKeyChecking=no",
                 "-o", "UserKnownHostsFile=" + (WINDOWS ? "NUL" : "/dev/null"),
                 "-o", "LogLevel=ERROR",
+                // App Service's sshd offers only hmac-sha1 MACs, which newer OpenSSH clients (Windows') don't offer
+                // by default (issue #513)
+                "-o", "MACs=+hmac-sha1,hmac-sha1-96",
                 "-o", "PreferredAuthentications=password,keyboard-interactive",
                 "-o", "PubkeyAuthentication=no",
                 "-o", "NumberOfPasswordPrompts=1",
