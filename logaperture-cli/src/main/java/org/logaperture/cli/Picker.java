@@ -448,7 +448,9 @@ final class Picker {
         try {
             all = mbean.listLoggers(null); // L4: one read, looked up locally
         } catch (Instances.NoneAnswered none) {
-            throw none;
+            // Nothing to look the names up in, but a fleet still takes one for the nodes that connect later:
+            // the names as they are, as before levels were shown.
+            out.println(none.getMessage());
         } catch (Instances.TooMany tooMany) {
             out.println("Too many loggers to show their levels.");
         } catch (RuntimeException e) {

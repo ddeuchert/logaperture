@@ -124,6 +124,9 @@ it can each differ. (a) says what picking it will do: reach the loggers under it
 
 - L4: a failure other than "too many" while reading the levels is handled like it: one line, `Could not read the
   loggers' levels: <why>`, and the names as today, nothing left out.
+- L4, from review: when no instance answers (`--fleet` with no node connected), the reason is said and the names
+  are listed as today, so the history can still be picked; the hub keeps the change for the nodes that connect
+  later (guided-commands-every-mode.md P3).
 - L5: the line for a picked package name is the typed one's without its example logger:
   `com.shop isn't a logger itself yet; 12 loggers under it inherit from it.`
 

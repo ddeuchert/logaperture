@@ -272,6 +272,19 @@ class GuidedEveryModeTest {
         assertEquals("com.acme.Orders", sent(0).logger());
     }
 
+    /** Review of #406: with no node to read levels from, the recent list is still there, names as they are. */
+    @Test
+    void fleet_withNoNodeTheRecentListStillOffersTheHistory() {
+        hub.nodes.clear();
+        RecentLoggers.record("com.acme.Orders");
+
+        int exit = fleet(answers("?", "1", "d", "", "", ""), true, "set", "logger");
+
+        assertEquals(CliError.OK, exit, err());
+        assertTrue(out().contains("No node is connected.\nRecent:\n  1  com.acme.Orders\n"), out());
+        assertEquals("com.acme.Orders", sent(0).logger());
+    }
+
     @Test
     void fleet_severalPicksAreARevisionEachAndOneWait() {
         hub.results.add(List.of(new org.logaperture.hub.control.HubNodeResultData("shop-1", "n1", "applied", "", true,
