@@ -60,8 +60,8 @@ final class LastLevels {
         if (valid == null) {
             return;
         }
-        Path path = file();
         try {
+            Path path = file(); // inside: a -Dlogaperture.home that isn't a path fails nothing either
             Map<String, String> levels = readAll();
             levels.put(kind.key(), valid);
             List<String> lines = new ArrayList<>();
@@ -82,8 +82,8 @@ final class LastLevels {
 
     private static Map<String, String> readAll() {
         Map<String, String> levels = new LinkedHashMap<>();
-        Path path = file();
         try {
+            Path path = file();
             if (Files.isRegularFile(path)) {
                 for (String line : Files.readAllLines(path)) {
                     int equals = line.indexOf('=');

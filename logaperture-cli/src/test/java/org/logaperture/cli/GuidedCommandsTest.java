@@ -292,6 +292,27 @@ class GuidedCommandsTest {
         }
     }
 
+    /** Review of #407: a home that isn't a path on any system (a NUL in it) fails no change, guided or complete. */
+    @Test
+    void aHomeThatIsntAPath_failsNothing() {
+        String previousHome = System.getProperty("logaperture.home");
+        System.setProperty("logaperture.home", "bad\0home");
+        try {
+            mbean.setHandlerLevelResult = new org.logaperture.control.jmx.HandlerLevelOverrideData(
+                    "CONSOLE", "INFO", "DEBUG", null, "2026-09-12T00:00:00Z", "jmx", "SESSION", null, List.of());
+            assertEquals(CliError.OK, scripted("set", "handler", "CONSOLE", "DEBUG"), err());
+            assertEquals(CliError.OK, scripted("set", "logger", "com.acme.Worker", "WARN"), err());
+            assertEquals(CliError.OK, guided(lines("1", "d", "", "", ""), "set", "handler"), err());
+            assertEquals(CliError.OK, guided(lines("?", "com.acme.Worker", "i", "", "", ""), "set", "logger"), err());
+        } finally {
+            if (previousHome == null) {
+                System.clearProperty("logaperture.home");
+            } else {
+                System.setProperty("logaperture.home", previousHome);
+            }
+        }
+    }
+
     @Test
     void setLogger_theSampleSession() {
         int exit = guided(lines("DEBUG", "", "chasing the redeploy loop", ""), "set", "logger", "Deployer");
