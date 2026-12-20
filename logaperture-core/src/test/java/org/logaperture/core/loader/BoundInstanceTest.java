@@ -413,6 +413,23 @@ class BoundInstanceTest {
         assertTrue(diagnosticsText().contains("adapter could not be created"), diagnosticsText());
     }
 
+    /**
+     * Issue #325: an instance still waiting when its test ends must not open in the next test, which shares the
+     * fake's state; FakeFrameworkState.reset() stops it.
+     */
+    @Test
+    void aWaiterLeftByAnEarlierTest_doesNotOpenInTheNext() throws Exception {
+        start(new FixtureOwnerLoader(), FAST, ADAPTER_CLASSES);
+        await(() -> FakeFrameworkState.readyCalls.get() >= 1);
+
+        FakeFrameworkState.reset(); // the next test's @BeforeEach
+        FakeFrameworkState.ready.set(true);
+        Thread.sleep(50); // ten of its polls
+
+        assertEquals(0, FakeFrameworkState.opened.get());
+        assertEquals(null, FakeFrameworkState.shutdown.get());
+    }
+
     /** TC7: the waiting thread is not attributed to the owner. */
     @Test
     void theWaitingThreadTakesTheSystemLoaderAsContextLoader() throws Exception {

@@ -48,7 +48,13 @@ public final class FakeFrameworkState {
     private FakeFrameworkState() {
     }
 
+    /**
+     * Stops what an earlier test left behind, then clears the state. An instance still waiting when its test ended
+     * polls this shared state on its own thread: left running, it opens when the next test sets {@link #ready} and
+     * takes {@link #shutdown} for itself, so the next test's shutdown closes the wrong instance (issue #325).
+     */
     public static void reset() {
+        stopBindThreads();
         ready.set(false);
         opened.set(0);
         closed.set(0);
@@ -62,6 +68,24 @@ public final class FakeFrameworkState {
         closeStarted.set(false);
         keys.clear();
         keys.add("fake:one");
+    }
+
+    /** Interrupts each waiting fake instance (it lets go, as on a shutdown) and waits for its thread to end. */
+    private static void stopBindThreads() {
+        List<Thread> waiting = Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.getName().equals("logaperture-fake-bind")).toList();
+        waiting.forEach(Thread::interrupt);
+        for (Thread thread : waiting) {
+            try {
+                thread.join(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("interrupted while stopping an earlier test's bind thread", e);
+            }
+            if (thread.isAlive()) {
+                throw new AssertionError("an earlier test's bind thread did not stop within 5 s");
+            }
+        }
     }
 
     /** A context with no adapter behind it: the instance only passes handles on. */
