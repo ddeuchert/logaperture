@@ -3354,6 +3354,11 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>The recent-loggers list shows each logger's current level.</strong> Typing <code>?</code> at <code>Which logger?</code> in a
+  guided <code>set logger</code> lists each recent logger with its level and where it comes from, <code>(INFO,
+  native)</code> or <code>(TRACE, override)</code>, as the lists of matching loggers do. A recent logger the JVM doesn't
+  have now is left out (it stays in the history), and a package name says how many loggers are under
+  it (issue #406; <code>doc/specs/recent-list-levels.md</code>).</li>
 <li><strong>A managed instance says in plain words why it isn't connected to its hub</strong>, and that it keeps its
   settings and keeps trying: <code>the hub isn't accepting connections</code>, <code>nothing answered at that address</code>,
   <code>the hub closed the connection</code> or <code>the hub didn't answer in time</code>, instead of a Java exception's name
