@@ -368,7 +368,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../concepts/configuration-layers/" class="md-tabs__link">
+        <a href="../../concepts/architecture/" class="md-tabs__link">
           
   
   
@@ -1717,6 +1717,8 @@
       
         
       
+        
+      
     
     
     
@@ -1761,6 +1763,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it connects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -2554,7 +2584,9 @@ don't open a shell on each and type the command again.</p>
 <p><code>--target</code> uses the access you already have. <code>logctl</code> runs your own <code>az</code> or <code>kubectl</code>, with its
 current subscription or context and your rights; it stores no credential, and nothing new runs on the
 instances. Each
-instance runs its own <code>logctl</code>, which finds the JVM in its container as it does on a single server.</p>
+instance runs its own <code>logctl</code>, which finds the JVM in its container as it does on a single server. Nothing
+new listens on the instances either: <code>logctl</code> attaches to the JVM from inside its container
+(<a href="../../concepts/architecture/">How it connects</a>).</p>
 <div class="la-cast" data-cast="target"></div>
 
 <h2 id="what-each-instance-needs">What each instance needs<a class="headerlink" href="#what-each-instance-needs" title="Permanent link">&para;</a></h2>
@@ -2568,6 +2600,24 @@ instance runs its own <code>logctl</code>, which finds the JVM in its container 
 a deployment slot. The subscription is <code>az</code>'s current one; switch it with <code>az account set</code>.</p>
 <div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>status<span class="w"> </span>--target<span class="w"> </span>appservice:orders-rg/orders
 </code></pre></div>
+<pre class="mermaid"><code>flowchart LR
+    subgraph op["Operator's machine"]
+        cli["logctl --target appservice:…"]
+        az["az, signed in"]
+        ssh["ssh"]
+        cli --&gt; az
+        cli --&gt; ssh
+    end
+    scm["The app's SCM site&lt;br/&gt;tunnel per instance"]
+    subgraph inst["Each App Service instance"]
+        sshd["App Service's SSH server"]
+        node["logctl"]
+        jvm["Application JVM&lt;br/&gt;with the agent"]
+        sshd --&gt; node
+        node == "attach" ==&gt; jvm
+    end
+    az -- "HTTPS (Azure sign-in)" --&gt; scm
+    ssh -- "through the tunnel" --&gt; scm --&gt; sshd</code></pre>
 <p><code>logctl</code> lists the instances with <code>az webapp list-instances</code>. For each one, it opens a tunnel to the
 instance's SSH server with <code>az webapp create-remote-connection</code>, runs <code>logctl</code> there over <code>ssh</code> as
 <code>root</code>, and closes the tunnel. Each instance is named by its instance id, as <code>logctl env</code> shows it.</p>
@@ -2626,6 +2676,20 @@ No active overrides.
 
 3 of 3 instances done.
 </code></pre></div>
+<pre class="mermaid"><code>flowchart LR
+    subgraph op["Operator's machine"]
+        cli["logctl --target k8s:…"]
+        kubectl["kubectl"]
+        cli --&gt; kubectl
+    end
+    api["Kubernetes API server"]
+    kubelet["kubelet"]
+    subgraph pod["Each pod's container"]
+        node["logctl"]
+        jvm["Application JVM&lt;br/&gt;with the agent"]
+        node == "attach" ==&gt; jvm
+    end
+    kubectl -- "exec (RBAC)" --&gt; api --&gt; kubelet --&gt; node</code></pre>
 <p><code>logctl</code> asks <code>kubectl</code> for the workload's pods, runs <code>kubectl exec</code> into each one that is <code>Running</code>,
 and prints each pod's output under its name, then a summary line. Each pod needs <code>logctl</code> on its
 container's <code>PATH</code>: in the application's image (which keeps it at the agent's version), or in an

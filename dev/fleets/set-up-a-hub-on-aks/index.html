@@ -368,7 +368,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../concepts/configuration-layers/" class="md-tabs__link">
+        <a href="../../concepts/architecture/" class="md-tabs__link">
           
   
   
@@ -1750,6 +1750,8 @@
       
         
       
+        
+      
     
     
     
@@ -1794,6 +1796,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it connects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -2617,6 +2647,29 @@
 zip's <code>examples/hub/</code>. The hub runs as a StatefulSet with one replica, in a namespace of its own, with
 its storage on an Azure Disk that is kept when the claim is deleted. The <a href="../set-up-a-hub/">Linux page</a>
 explains what each setting means; this page says how it maps to Kubernetes.</p>
+<p>Nothing connects to the application's pods: you reach the hub with <code>kubectl exec</code>, and the pods connect
+out to it, checking its key before they send anything (<a href="../../concepts/architecture/">How it connects</a>):</p>
+<pre class="mermaid"><code>flowchart LR
+    subgraph op["Operator's machine"]
+        kubectl["kubectl"]
+    end
+    api["Kubernetes API server"]
+    subgraph cluster["Cluster"]
+        subgraph hubpod["Hub pod"]
+            cli["logctl --fleet"]
+            hub["Hub JVM&lt;br/&gt;HTTPS :8443&lt;br/&gt;holds the private key"]
+            cli == "attach" ==&gt; hub
+        end
+        svc["Hub Service&lt;br/&gt;in-cluster, internal load balancer"]
+        svc --&gt; hub
+        subgraph app["Application pods"]
+            n1["Pod: JVM + agent&lt;br/&gt;holds the pins"]
+            n2["Pod: JVM + agent&lt;br/&gt;holds the pins"]
+        end
+    end
+    kubectl -- "exec (RBAC)" --&gt; api --&gt; cli
+    n1 -- "connects out, checks the hub's key" --&gt; svc
+    n2 -- "connects out" --&gt; svc</code></pre>
 <p>The examples are a starting point, written for kustomize (<code>kubectl apply -k</code>). How you deploy them,
 whether by Helm, Terraform or your own pipeline, is up to you; the comments in each file say what the
 hub needs from it.</p>

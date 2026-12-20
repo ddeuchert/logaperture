@@ -368,7 +368,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../concepts/configuration-layers/" class="md-tabs__link">
+        <a href="../concepts/architecture/" class="md-tabs__link">
           
   
   
@@ -1582,6 +1582,8 @@
       
         
       
+        
+      
     
     
     
@@ -1626,6 +1628,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it connects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -2405,6 +2435,31 @@ orders-2  applied
   &lt;name&gt; …</code>. It reaches the hub as it reaches any JVM, so whoever may run commands as the hub's
   account may change every fleet.</li>
 </ul>
+<p>Nothing connects to a node: it opens no port, and it sends nothing until the hub has proved, in the TLS
+handshake, that it holds the private key matching the node's pins. On Kubernetes:</p>
+<pre class="mermaid"><code>flowchart LR
+    subgraph op["Operator's machine"]
+        kubectl["kubectl"]
+    end
+    api["Kubernetes API server"]
+    subgraph cluster["Cluster"]
+        subgraph hubpod["Hub pod"]
+            cli["logctl --fleet"]
+            hub["Hub JVM&lt;br/&gt;HTTPS :8443&lt;br/&gt;holds the private key"]
+            cli == "attach" ==&gt; hub
+        end
+        svc["Hub Service&lt;br/&gt;in-cluster, internal load balancer"]
+        svc --&gt; hub
+        subgraph app["Application pods"]
+            n1["Pod: JVM + agent&lt;br/&gt;holds the pins"]
+            n2["Pod: JVM + agent&lt;br/&gt;holds the pins"]
+        end
+    end
+    kubectl -- "exec (RBAC)" --&gt; api --&gt; cli
+    n1 -- "connects out, checks the hub's key" --&gt; svc
+    n2 -- "connects out" --&gt; svc</code></pre>
+<p><a href="../concepts/architecture/">How it connects</a> has the same picture for App Service, and explains the
+key check.</p>
 <p>A managed node takes its logging settings from the hub only. <code>logctl</code> on the node's own host refuses
 it, so nobody changes one instance behind the fleet's back.</p>
 <p>If the hub can't be reached, nodes keep the settings they have until those expire or the JVM stops,
