@@ -1,6 +1,6 @@
 # Deployment how-tos: installing LogAperture with the tools teams already use
 
-Status: **draft, in review.** Decisions D1 to D10 below are open. Release `1.1.0`.
+Status: **draft, in review.** Decisions D1 to D11 below are open. Release `1.1.0`.
 
 Parent specs: [`user-documentation.md`](user-documentation.md) (the guide),
 [`exec-fan-out.md`](exec-fan-out.md) (E5: `logctl` at a known path on every instance, however it gets
@@ -18,10 +18,13 @@ After this feature, the user will be able to:
 - Copy each step's file (a Terraform module, a pipeline step, a Dockerfile or manifest fragment) from
   the guide or from `examples/deploy/`, knowing it has been run as shown.
 - Upgrade LogAperture on those instances the same way they installed it.
+- Stand up a LogAperture Hub with Terraform: on an Azure VM with its own data disk, or on AKS from a
+  Kustomize base, with its keys and join token kept in Azure Key Vault rather than in Terraform's state.
 
 Guide pages this changes: a new **Deploy** section (`deploy/index.md`, `deploy/app-service.md`,
-`deploy/kubernetes.md`), links to it from `how-to/several-instances.md` and
-`fleets/managed-instances.md`, and the changelog.
+`deploy/kubernetes.md`, `deploy/hub.md`), links to it from `how-to/several-instances.md`,
+`fleets/set-up-a-hub.md`, `fleets/set-up-a-hub-on-aks.md` and `fleets/managed-instances.md`, and the
+changelog.
 
 ## Why
 
@@ -41,6 +44,8 @@ In:
   unpacks the release into the app's `/home` through the Kudu API, shown for GitHub Actions and
   Azure DevOps.
 - Kubernetes: the application's image, and an init container that fills an `emptyDir`.
+- The hub (D4 (c)): Terraform for a VM, its data disk and network rule, with cloud-init installing the
+  hub; the AKS manifests as a Kustomize base; the keys and join token in Key Vault (D11).
 - The files the pages show, kept in `examples/deploy/` and checked in CI (D5).
 
 Out:
@@ -48,8 +53,9 @@ Out:
 - Ansible and plain Linux servers (D8). Installing on a server is already the
   [Install](../../guide/get-started/install-plain-jvm.md) pages; a role adds little.
 - A Helm chart or Terraform module published as a product (D9).
-- Installing the hub itself: [`fleets/set-up-a-hub.md`](../../guide/fleets/set-up-a-hub.md) and
-  [`set-up-a-hub-on-aks.md`](../../guide/fleets/set-up-a-hub-on-aks.md) already cover it.
+- Changing how the hub is installed by hand: [`fleets/set-up-a-hub.md`](../../guide/fleets/set-up-a-hub.md)
+  and [`set-up-a-hub-on-aks.md`](../../guide/fleets/set-up-a-hub-on-aks.md) stay the reference, and
+  `deploy/hub.md` scripts their steps.
 - Any code change. `--remote-logctl`, the known paths and the agent options stay as they are.
 
 ## The pages
@@ -63,8 +69,9 @@ A short page every tool page links back to:
 - **`logctl` and a JDK**, only if you use `--target` (or run `logctl` in a shell on the instance).
   The known paths: `/home/logaperture/bin/logctl`, `/mnt/logaperture/bin/logctl`, or `logctl` on the
   container's `PATH`.
-- **For a managed instance**, the join token as a file and the hub options, linking to
-  [Start managed instances](../../guide/fleets/managed-instances.md).
+- **For a managed instance**, the hub options and the join token: on App Service as an app setting
+  that is a Key Vault reference, read with `--hub-token-env`; on Kubernetes as a secret mounted as a
+  file (D11). Details stay on [Start managed instances](../../guide/fleets/managed-instances.md).
 - Where to get the release in a script (D6), with its checksum.
 - A table: platform × tool → page and section.
 
@@ -93,6 +100,22 @@ A short page every tool page links back to:
    YAML and as a Kustomize patch.
 3. Checking it: `logctl status --target k8s:<ns>/deploy/<name>`.
 
+### `deploy/hub.md`
+
+1. **Keys and token first** (D11): the hub key and spare key generated inside Key Vault, the join token
+   stored there once by the operator; the pins come out as Terraform outputs, as they are public.
+2. **On an Azure VM:** only what the hub needs from the team's own VM module: a separate data disk, a
+   managed identity that may read the three Key Vault entries, port 8443 open to the apps' subnet. Then
+   cloud-init runs the steps of Set up a hub: unpack the release, create the account, mount the disk
+   by its label, fetch the keys and token, write the config, install the systemd unit, start the hub.
+3. **Storage setup without a person** (the check `hub setup` asks for): cloud-init runs
+   `logctl hub setup --yes` only when the disk mounted is the one Terraform made (by its label) and the
+   storage folder is new and empty. Anything else leaves the hub in maintenance for a person to look
+   at; a rerun on set-up storage changes nothing.
+4. **On AKS:** the manifests from Set up a hub on AKS as a Kustomize base, with the keys and token from
+   Key Vault through the Secrets Store CSI driver, applied with `kubectl apply -k` from a pipeline.
+5. Checking it: `logctl hub status` on the VM, and an instance from the other pages joining.
+
 ## Decisions
 
 | # | Question | Options | Recommendation |
@@ -100,13 +123,14 @@ A short page every tool page links back to:
 | D1 | Which tools for 1.1.0 | (a) App Service via Terraform and pipelines, Kubernetes via image and init container. (b) (a) plus Ansible. (c) Kubernetes only, App Service later. | **(a).** These are the platforms `--target` and the hub support today, and the tools the issue names for them. Ansible fits servers, which the Install pages cover (D8). |
 | D2 | Where the pages go | (a) A new top-level **Deploy** section after Get started. (b) Under How-to. (c) Under Manage a fleet. | **(a).** They serve `--target` and the hub alike, and a platform team looks for "deploy", not a task name. How-to is already 13 pages. |
 | D3 | One page per tool or per platform | (a) Per platform, tools as sections or content tabs. (b) Per tool (Terraform, GitHub Actions, …). | **(a).** What an instance needs differs by platform, not by tool; per tool would repeat the App Service facts on three pages. |
-| D4 | What the pages install | (a) The agent and `logctl`. (b) `logctl` only (the issue's wording). | **(a).** A team setting up an app needs both, and placing them is related (D7). Hub options stay on Start managed instances, linked. |
+| D4 | What the pages install | (a) The agent and `logctl`. (b) `logctl` only (the issue's wording). (c) (a), plus the hub: Terraform for a VM with cloud-init, and a Kustomize base for AKS. | **(c).** The install is the six steps of Set up a hub and scripts cleanly; the provisioning is plain Azure, shown only as far as the hub needs. Managed instances need the token and pins anyway, so the secret handling (D11) is shared. Costs one more Azure run (a hub built from Terraform). |
 | D5 | How the snippets stay right | (a) Real files in `examples/deploy/`, included into the pages with `--8<--`, checked in CI (`terraform fmt -check` + `validate`, `kubeconform` on the manifests, `actionlint` on the workflow), and each run once on Azure and kind before merge. (b) Snippets only in the Markdown, run once by hand. | **(a).** The guide's rule is that examples come from a real run; CI keeps them parsing after provider and API changes. The Azure run reuses the paused test environments (no new resources beyond a storage account). |
 | D6 | Where a script downloads the release | (a) Maven Central (`org.logaperture:logaperture`, zip), with its `.sha1`/`.asc`. (b) The GitHub release asset. (c) Both, Central first. | **(c).** Central is immutable and is what corporate mirrors (Artifactory, Nexus) proxy; GitHub is simpler for a quick try. Each example takes a version variable and checks a SHA-256. |
 | D7 | Where the agent lives on App Service, and how upgrades work | (a) Agent in the app's package; `logctl` in the shared place, upgraded independently (any same-major pair works). (b) Both from `/home/logaperture`; upgrade unpacks over it. (c) Versioned directories under `/home/logaperture/<version>`. | **(a).** The agent then moves with the application's own deploys, and replacing a jar under running JVMs (b) can crash them. `logctl` is safe to replace: unpack to a temporary directory, then rename. (c) breaks the known path or needs symlinks, which `/home`'s SMB share doesn't give reliably. |
 | D8 | Ansible and plain servers | (a) Out of 1.1.0, a follow-up issue on `1.x`. (b) In. | **(a).** No `--target` platform uses it yet; file it so it isn't lost. |
 | D9 | Publish a Helm chart or Terraform module | (a) No, examples only. (b) Yes. | **(a).** A published module is a product with its own versioning and support; examples to copy answer the issue. |
 | D10 | Kudu push method in pipelines | (a) `az webapp deploy --type zip --target-path /home/logaperture` (b) The Kudu `api/zip` endpoint with `curl` and an Entra token. | **(a), with (b) noted** for runners without `az`. `az` is in both hosted runners and handles auth; `--basic-auth Disabled` apps (as in our examples) rule out publishing-profile credentials. To verify: that `--target-path` outside `wwwroot` works for type zip; if not, (b). |
+| D11 | Where the hub's keys and join token live | (a) Azure Key Vault: the keys generated in the vault, the token stored once by the operator (`az keyvault secret set`); the hub VM reads them with its managed identity, App Service instances through a Key Vault reference, AKS through the Secrets Store CSI driver. Terraform only names them. (b) Generated on the VM by cloud-init; the operator copies the pins and token out. (c) Generated by Terraform (`tls_private_key`, `random_password`). | **(a).** Nothing secret lands in Terraform's state (c puts the private keys and token there in plain text), and nothing is copied by hand (b). The pins are public and come out as outputs. To verify: that a Key Vault-generated EC P-256 certificate, downloaded as PKCS#12, is a keystore the hub accepts, and how its pin is computed from Terraform. |
 
 ## Testing
 
@@ -114,6 +138,8 @@ A short page every tool page links back to:
   `examples/deploy/`.
 - By hand before merge: each App Service path applied to the paused App Service test environment
   (`examples/azure/app-service`), each Kubernetes path on kind and once on the AKS test environment;
+  the hub built from the Terraform on a new VM, with the test app's instances joining it, and the
+  cloud-init rerun once to show it changes nothing on set-up storage;
   `logctl status --target` output on the pages is captured from those runs.
 - The docs build (`mkdocs build --strict`) for the new section and links.
 
