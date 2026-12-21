@@ -92,13 +92,25 @@ A short page every tool page links back to:
 
 ### `deploy/kubernetes.md`
 
-1. **In the image:** `COPY` (or a multi-stage `ADD` of the release) into `/opt/logaperture`, `logctl`
-   on `PATH`, the `-javaagent` in `JAVA_TOOL_OPTIONS` or the command line. Keeps agent and `logctl` at
-   one version, and is the recommendation.
-2. **From an init container**, when the image can't change: an init container that unpacks the release
-   into an `emptyDir` mounted into the application container, plus `JAVA_TOOL_OPTIONS`. Shown as plain
-   YAML and as a Kustomize patch.
+1. **In the image:** a build stage downloads the release, checks its SHA-256 and keeps `bin/logctl`,
+   the agent and the CLI jar; the application's image copies them to `/opt/logaperture` and puts
+   `bin` on `PATH`. The agent goes on the container's `command`/`args`, never `JAVA_TOOL_OPTIONS`
+   ([Give the agent to the application only](../../guide/fleets/managed-instances.md)). Keeps agent and
+   `logctl` at one version, and is the recommendation.
+2. **From an init container**, when the image can't change: a small image of LogAperture's own (BusyBox
+   plus the same build stage), built once per version and pushed to the team's registry; the init
+   container copies it into an `emptyDir` that the application's container mounts read-only at
+   `/opt/logaperture`. The pods then need no network path to Maven Central when they start. A Kustomize
+   patch adds the init container, the volume and the `kubectl.kubernetes.io/default-container`
+   annotation (without it, `kubectl exec` notes which container it picked on every call); a JSON patch
+   puts `-javaagent` first in the container's `args`. `logctl` isn't on `PATH` here, so `--target`
+   takes `--remote-logctl /opt/logaperture/bin/logctl`.
 3. Checking it: `logctl status --target k8s:<ns>/deploy/<name>`.
+
+Changed during implementation (2026-12-21), from the first draft: the agent goes on the command, not
+`JAVA_TOOL_OPTIONS`, as the guide already says for managed instances; the init container copies from
+an image instead of downloading at every pod start; the default-container annotation was found on
+kind.
 
 ### `deploy/hub.md`
 
@@ -134,8 +146,9 @@ A short page every tool page links back to:
 
 ## Testing
 
-- CI: a job in the docs workflow (or `check-azure-examples.sh`) runs the static checks in D5 on
-  `examples/deploy/`.
+- CI: `.github/scripts/check-deploy-examples.sh`, in `ci.yml`'s `azure-examples` job, runs the static
+  checks in D5 on `examples/deploy/`: copyright headers, the Dockerfiles' version and checksum
+  arguments, `kubectl kustomize`, and `kubeconform` where installed.
 - By hand before merge: each App Service path applied to the paused App Service test environment
   (`examples/azure/app-service`), each Kubernetes path on kind and once on the AKS test environment;
   the hub built from the Terraform on a new VM, with the test app's instances joining it, and the

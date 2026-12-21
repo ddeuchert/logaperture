@@ -138,6 +138,9 @@ nav:
       - Install on Tomcat: get-started/install-tomcat.md
       - Install on a plain JVM: get-started/install-plain-jvm.md
       - Quick start: get-started/quick-start.md
+  - Deploy:
+      - Overview: deploy/index.md
+      - Kubernetes: deploy/kubernetes.md
   - Now Showing: now-showing.md
   - How-to:
       - Raise a log level: how-to/raise-a-level.md
