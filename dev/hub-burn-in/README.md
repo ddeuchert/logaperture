@@ -1,0 +1,102 @@
+# Hub burn-in
+
+48 hours of light load and slow operator changes against a hub with 3 managed instances, to see that
+nothing grows, leaks or drifts over time (issue #518). It runs on the App Service test environment in
+[`examples/azure/app-service`](../../examples/azure/app-service/HOW-TO.md), which must be set up first.
+
+## What runs
+
+- **Each instance** (`instance/`): App Service starts `startup.sh`, which starts `sampler.sh` beside the
+  shop. The sampler starts the shop's demo traffic, a steady trickle of mixed-level lines, whenever a new
+  JVM appears. Every 5 minutes it writes one line about the shop's JVM (threads, open files, RSS, CPU,
+  GC counts, heap use) to `/home/burnin/instance-<id>.csv`.
+- **The hub's VM** (`hub/`), on two systemd timers:
+  - `burnin-sample`, every 5 minutes: the hub's JVM, its storage size and node count go to
+    `/var/lib/burnin/hub.csv`, and `logctl hub status --json` goes to `hub-status.jsonl`.
+  - `burnin-drive`, every 15 minutes, acts as an operator against fleet `shop`:
+    - once: a sticky change that should hold for the whole run
+    - hourly: a `for 20m` change, which should expire by itself
+    - every 6 hours: a drop rule and a trim rule `for 1h`
+    - every run: `status`, `list loggers`, `list rules` and `top`
+
+    Every command and its exit code goes to `commands.log`, and each read's JSON to `reads.jsonl`.
+
+## Running it
+
+```sh
+./burnin.sh deploy    # install everything and start the clock (the instances restart)
+./burnin.sh status    # time so far, the hub's latest samples, any failed commands
+./burnin.sh collect   # copy everything recorded so far into results/<start time>/
+./burnin.sh stop      # stop the timers and put the shop's own startup command back
+```
+
+`state/` (the start time) and `results/` are not committed.
+
+## Watching it in Log Analytics
+
+The instances' console output goes to the app's Log Analytics workspace. Open **Logs** on the
+web app and paste one of these queries. The hub's VM doesn't send logs there: use `./burnin.sh status`
+for it.
+
+### Activity over time
+
+Log volume by kind, every 5 minutes. The hourly change shows up as about 20 minutes of `App DEBUG`
+lines that stop once it expires.
+
+```kusto
+AppServiceConsoleLogs
+| where TimeGenerated > ago(6h)
+| parse ResultDescription with * " " * " " Node " " LogLevel " [" Logger "] (" *
+| extend Kind = case(
+    ResultDescription startswith "[logaperture-audit]", "LogAperture: change applied",
+    ResultDescription startswith "[logaperture]", "LogAperture: agent",
+    isnotempty(Logger), strcat("App ", trim(" ", LogLevel)),
+    "Other")
+| summarize Lines = count() by bin(TimeGenerated, 5m), Kind
+| render timechart
+```
+
+### Changes across the fleet
+
+One row per change: what the hub set, what expired, and which instances applied it. Every row
+should list all 3 instances. A row with fewer means drift.
+
+```kusto
+AppServiceConsoleLogs
+| where TimeGenerated > ago(24h)
+| where ResultDescription startswith "[logaperture-audit]"
+| extend Action = extract(@"action=(\S+)", 1, ResultDescription),
+         Source = extract(@"source=(\S+)", 1, ResultDescription),
+         Target = coalesce(extract(@"logger=(\S+)", 1, ResultDescription), strcat("handler ", extract(@"handler=(\S+)", 1, ResultDescription))),
+         Change = strcat(extract(@"previous=(\S+)", 1, ResultDescription), " -> ", extract(@"new=(\S+)", 1, ResultDescription)),
+         Reason = extract(@"reason=(.*?)( fleet=| instance=|$)", 1, ResultDescription),
+         Instance = substring(extract(@"instance=(\S+)", 1, ResultDescription), 0, 8)
+| summarize Instances = make_set(Instance) by bin(TimeGenerated, 1m), Action, Source, Target, Change, Reason
+| order by TimeGenerated desc
+```
+
+### Agent events
+
+Connects, disconnects and startups. In a healthy run this stays almost empty after the start. A
+"not connected" line or a new "active" line marks a disconnect or an instance restart.
+
+```kusto
+AppServiceConsoleLogs
+| where TimeGenerated > ago(24h)
+| where ResultDescription startswith "[logaperture]"
+| project TimeGenerated, Host, Message = ResultDescription
+| order by TimeGenerated desc
+```
+
+### Is every instance alive?
+
+Each instance's last line and its volume over the past 15 minutes. There should be 3 rows with
+recent times.
+
+```kusto
+AppServiceConsoleLogs
+| where TimeGenerated > ago(15m)
+| parse ResultDescription with * " " * " " Node " " *
+| where Node matches regex "^[0-9a-f]{8}$"
+| summarize LastLine = max(TimeGenerated), Lines = count() by Node, Host
+```
