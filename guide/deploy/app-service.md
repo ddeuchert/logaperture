@@ -4,9 +4,11 @@ On Linux App Service with the built-in Java stack, LogAperture goes in two place
 
 - **The agent with the application.** It travels in the package you already deploy, so each
   deployment brings its own copy and a restart picks it up.
-- **`logctl` in `/home/logaperture`**, once per app. `/home` is shared by every instance of the app and
-  kept across deployments, so one copy serves them all, and `logctl --target` finds it there
-  ([Run a command on several instances](../how-to/several-instances.md#azure-app-service)).
+- **`logctl` where `logctl --target` looks for it**
+  ([Run a command on several instances](../how-to/several-instances.md#azure-app-service)): in
+  `/home/logaperture`, once per app, or on an Azure Files share mounted at `/mnt/logaperture`, once for
+  many apps. `/home` is shared by every instance of an app and kept across deployments, and a share is
+  shared by every app that mounts it, so one copy serves them all.
 
 `logctl` works with any agent of the same major version, so the two are upgraded apart: the agent with
 the application's next deployment, `logctl` when you run the install again. The files are in
@@ -87,6 +89,55 @@ upgrade LogAperture, and keeps the version and its SHA-256 in one place.
     ```
 
 The identity needs the **Website Contributor** role on the app, or one that includes it.
+
+### Once for many apps: an Azure Files share, with Terraform
+
+When Terraform manages your apps, one storage account with a file share can hold `logctl` for all of
+them. Terraform makes the share:
+
+```hcl
+--8<-- "examples/deploy/app-service/terraform/main.tf:share"
+```
+
+and each app mounts it at `/mnt/logaperture`, with this block in its `azurerm_linux_web_app`:
+
+```hcl
+--8<-- "examples/deploy/app-service/terraform/main.tf:mount"
+```
+
+Adding the mount restarts the app once. The example
+[`main.tf`](https://github.com/ddeuchert/logaperture/blob/develop/examples/deploy/app-service/terraform/main.tf)
+has both, with an app standing in for yours. Its `service_plan_id` must be spelled with
+`serverFarms`, as the provider wants it; `az appservice plan show` prints `serverfarms`.
+
+Terraform handles uploading files badly, so `fill-share.sh` puts `logctl` on the share after
+`terraform apply`, from the same release download and check as `install-logctl.sh`:
+
+```sh
+LOGAPERTURE_VERSION={{ logaperture.version }} LOGAPERTURE_SHA256=<sha256> \
+    ./fill-share.sh <storage-account>
+```
+
+```
+/tmp/tmp.MaXJ1kSWsz/logaperture.zip: OK
+logctl {{ logaperture.version }} is on share logaperture of logaperturetools, at /mnt/logaperture/bin/logctl in each app.
+```
+
+The upload itself is one `az` command:
+
+```sh
+--8<-- "examples/deploy/app-service/fill-share.sh:upload"
+```
+
+Run it again to upgrade: every app sees the new files at once, with no restart.
+
+Two things to know about the share:
+
+- **The mount uses the storage account's key**, and Terraform keeps that key in its state. Keep the
+  state where only the people who deploy can read it, as for any other secret in it.
+- **Every app that mounts the share can write to it**, since App Service mounts Azure Files read-write.
+  Give the share to `logctl` alone, and mount it only into apps you trust with every other app's
+  `logctl`.
 
 ## 3. Check it
 

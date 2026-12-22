@@ -95,6 +95,13 @@ what the pipelines run), `github-actions.yml` (OpenID Connect sign-in) and `azur
 Run on Azure: the script and `--target` against a temporary unmanaged app on the test environment's plan. The
 two pipeline files were checked as YAML only; neither was run in GitHub or Azure DevOps.
 
+Step 3 implemented 2026-12-21: `examples/deploy/app-service/terraform/main.tf` (storage account, share, an app
+with the `storage_account` mount) and `fill-share.sh` (`az storage file upload-batch` with the account key).
+Applied on the test environment's plan; `--target` reached all three instances through `/mnt/logaperture`, and
+a second fill (the upgrade) worked. Found: the provider wants `serverFarms` in the plan id where `az` prints
+`serverfarms`. The mount needs the account key, which lands in Terraform's state; App Service mounts Azure
+Files read-write. The page says both. CI runs `terraform fmt -check` and `validate`.
+
 ### `deploy/kubernetes.md`
 
 1. **In the image:** a build stage downloads the release, checks its SHA-256 and keeps `bin/logctl`,

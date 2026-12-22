@@ -152,6 +152,10 @@ jobs:
       - name: Check the scripts, the manifests and that nothing private is committed
         run: .github/scripts/check-azure-examples.sh
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
       - name: Check the deployment examples the guide includes
         run: .github/scripts/check-deploy-examples.sh
 

@@ -10,6 +10,7 @@ copy. Each one has been run as shown.
 | Kubernetes | In the application's image | [Kubernetes](kubernetes.md#in-the-applications-image) |
 | Kubernetes | From an init container, without changing the image | [Kubernetes](kubernetes.md#from-an-init-container) |
 | Azure App Service | The agent in the application's package, `logctl` from a script or pipeline (GitHub Actions, Azure DevOps) | [Azure App Service](app-service.md) |
+| Azure App Service | `logctl` on an Azure Files share for many apps, with Terraform | [Azure App Service](app-service.md#once-for-many-apps-an-azure-files-share-with-terraform) |
 
 The files are in [`examples/deploy/`](https://github.com/ddeuchert/logaperture/tree/develop/examples/deploy)
 in LogAperture's repository.

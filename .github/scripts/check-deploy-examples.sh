@@ -15,7 +15,7 @@
 
 # Checks examples/deploy without a cloud or a cluster (doc/specs/deployment-how-tos.md, D5): every file has its
 # copyright header, the Dockerfiles take the release's version and checksum, and the Kubernetes examples build with
-# kustomize (and pass kubeconform, where it is installed). The guide includes these files, so a change here shows there.
+# kustomize (and pass kubeconform, where it is installed), and the Terraform is formatted and validates. The guide includes these files, so a change here shows there.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 failed=0
@@ -25,7 +25,7 @@ mapfile -t files < <(git ls-files -co --exclude-standard examples/deploy)
 [ ${#files[@]} -gt 0 ] || { echo "no files under examples/deploy" >&2; exit 1; }
 
 for f in "${files[@]}"; do
-  grep -q 'Copyright [0-9]\{4\} David Deuchert' "$f" || bad "$f has no copyright header"
+  case "$f" in */.gitignore) ;; *) grep -q 'Copyright [0-9]\{4\} David Deuchert' "$f" || bad "$f has no copyright header" ;; esac
   case "$f" in
     *.sh) bash -n "$f" || bad "$f has a syntax error" ;;
     */Dockerfile)
@@ -45,6 +45,17 @@ if command -v kubectl > /dev/null; then
   command -v kubeconform > /dev/null || echo "SKIP  kubeconform: it isn't installed"
 else
   echo "SKIP  the Kubernetes examples: kubectl isn't installed"
+fi
+if command -v terraform > /dev/null; then
+  for d in $(git ls-files -co --exclude-standard 'examples/deploy/*.tf' | xargs -r -n1 dirname | sort -u); do
+    terraform fmt -check -diff "$d" > /dev/null || bad "$d isn't formatted: run terraform fmt"
+    data=$(mktemp -d)
+    { TF_DATA_DIR=$data terraform -chdir="$d" init -backend=false -input=false > /dev/null \
+        && TF_DATA_DIR=$data terraform -chdir="$d" validate -no-color > /dev/null; } || bad "$d doesn't validate"
+    rm -rf "$data" "$d/.terraform.lock.hcl"
+  done
+else
+  echo "SKIP  the Terraform examples: terraform isn't installed"
 fi
 [ $failed = 0 ] && echo "PASS  ${#files[@]} files under examples/deploy"
 exit $failed
