@@ -43,8 +43,8 @@ RUN test -n "$LOGAPERTURE_VERSION" -a -n "$LOGAPERTURE_SHA256" \
     && cp LICENSE /opt/logaperture/
 # --8<-- [end:stage]
 
-# --8<-- [start:app]
 FROM ${APP_IMAGE}
+# --8<-- [start:app]
 COPY --from=logaperture /opt/logaperture /opt/logaperture
 ENV PATH=/opt/logaperture/bin:$PATH
 # --8<-- [end:app]

@@ -88,7 +88,7 @@ resource "azurerm_linux_web_app" "app" {
       java_server_version = "21"
       java_version        = "21"
     }
-    app_command_line = "java -javaagent:/home/site/wwwroot/logaperture-agent.jar -jar /home/site/wwwroot/app.jar"
+    app_command_line = "java -javaagent:/home/site/wwwroot/logaperture-agent.jar -Dlogaperture.home=/home/.logaperture -jar /home/site/wwwroot/app.jar"
   }
 
   # --8<-- [start:mount]

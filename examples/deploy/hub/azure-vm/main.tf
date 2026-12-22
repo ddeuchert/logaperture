@@ -30,6 +30,10 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.7"
     }
+    time = {
+      source  = "hashicorp/time"
+      version = "~> 0.13"
+    }
   }
 }
 
@@ -122,6 +126,13 @@ resource "azurerm_role_assignment" "deployer" {
   principal_id         = data.azurerm_client_config.current.object_id
 }
 
+# A new role assignment can take a few minutes to reach Key Vault; without the wait, the first apply
+# can fail with 403 Forbidden.
+resource "time_sleep" "deployer_role" {
+  create_duration = "90s"
+  depends_on      = [azurerm_role_assignment.deployer]
+}
+
 # The hub's key and its spare, made inside Key Vault: their private keys never pass through Terraform.
 # No automatic renewal: a new key has a new pin, which every instance would have to learn first.
 resource "azurerm_key_vault_certificate" "key" {
@@ -148,7 +159,7 @@ resource "azurerm_key_vault_certificate" "key" {
       key_usage          = ["digitalSignature"]
     }
   }
-  depends_on = [azurerm_role_assignment.deployer]
+  depends_on = [time_sleep.deployer_role]
 }
 
 # The join token, written once. Ephemeral and write-only: it is never in Terraform's plan or state.
@@ -162,7 +173,7 @@ resource "azurerm_key_vault_secret" "join_tokens" {
   key_vault_id     = azurerm_key_vault.hub.id
   value_wo         = ephemeral.random_password.join_token.result
   value_wo_version = var.join_token_version
-  depends_on       = [azurerm_role_assignment.deployer]
+  depends_on       = [time_sleep.deployer_role]
 }
 # --8<-- [end:vault]
 

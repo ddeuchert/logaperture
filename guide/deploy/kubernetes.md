@@ -22,7 +22,7 @@ image. In your own Dockerfile, the stage goes before the application's `FROM`:
 --8<-- "examples/deploy/kubernetes/in-image/Dockerfile:stage"
 ```
 
-and these lines after it:
+and these lines after it, below the application's own `FROM` line:
 
 ```dockerfile
 --8<-- "examples/deploy/kubernetes/in-image/Dockerfile:app"

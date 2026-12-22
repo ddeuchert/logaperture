@@ -165,6 +165,17 @@ identity feature isn't needed, only its OIDC issuer, since the driver asks for t
 The token for the instances' own namespaces is out of scope: they keep the secret `logaperture-join` of Start
 managed instances.
 
+### Code review, 2026-12-21
+
+Fixed: the App Service startup commands (guide and Terraform) set `-Dlogaperture.home=/home/.logaperture`, as
+`agent-options.md` asks for App Service, or `sticky` changes are lost at restarts; both hub Terraform examples wait
+90 s (`time_sleep`) after the deployer's Key Vault role before making keys and the token, since a new role can take
+minutes to reach Key Vault; the Dockerfile's `app` snippet no longer starts with `FROM ${APP_IMAGE}`, so it pastes
+under a user's own `FROM`; the pipeline examples pass their inputs to the shell as environment variables, not as
+script text. Not changed: a hub whose disk mounts late after a reboot starts in maintenance and serves by itself once
+the disk is there (the release's unit leaves out `RequiresMountsFor` on purpose). The `time_sleep` and the
+`-Dlogaperture.home` change were checked offline (`terraform validate`), not re-run on Azure.
+
 ## Decisions
 
 | # | Question | Options | Recommendation |

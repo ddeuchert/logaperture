@@ -29,12 +29,15 @@ and name it in the app's startup command:
 
 ```sh
 az webapp config set -g orders-rg -n orders \
-    --startup-file "java -javaagent:/home/site/wwwroot/logaperture-agent.jar -jar /home/site/wwwroot/app.jar"
+    --startup-file "java -javaagent:/home/site/wwwroot/logaperture-agent.jar \
+        -Dlogaperture.home=/home/.logaperture -jar /home/site/wwwroot/app.jar"
 az webapp deploy -g orders-rg -n orders --src-path app.zip --type zip
 ```
 
 A deployment replaces `/home/site/wwwroot`, so the agent is always the one deployed with the
-application. Don't put it in `JAVA_TOOL_OPTIONS`: App Service's SSH console starts JVMs too
+application. `-Dlogaperture.home` keeps LogAperture's state under `/home`, which App Service
+keeps: the JVM runs as `root`, and `/root` is lost at every restart, `sticky` changes with it
+([why](../reference/agent-options.md)). Don't put it in `JAVA_TOOL_OPTIONS`: App Service's SSH console starts JVMs too
 ([why](../fleets/managed-instances.md#give-the-agent-to-the-application-only)). For a
 [managed instance](../fleets/managed-instances.md), the agent argument also takes the hub's address
 and pins, and `--hub-token-env` with the app setting that holds the join token.

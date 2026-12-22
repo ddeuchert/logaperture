@@ -40,7 +40,10 @@ steps:
     inputs:
       azureSubscription: my-service-connection
       scriptType: bash
-      scriptLocation: scriptPath
-      scriptPath: deploy/install-logctl.sh
-      arguments: ${{ parameters.resourceGroup }} ${{ parameters.app }}
+      scriptLocation: inlineScript
+      # The parameters reach the shell as variables, never as part of the script.
+      inlineScript: deploy/install-logctl.sh "$RESOURCE_GROUP" "$APP"
+    env:
+      RESOURCE_GROUP: ${{ parameters.resourceGroup }}
+      APP: ${{ parameters.app }}
 # --8<-- [end:body]

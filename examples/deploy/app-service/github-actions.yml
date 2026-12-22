@@ -46,5 +46,9 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Put logctl in /home/logaperture
-        run: deploy/install-logctl.sh "${{ inputs.resource-group }}" "${{ inputs.app }}"
+        # The inputs reach the shell as variables, never as part of the script.
+        env:
+          RESOURCE_GROUP: ${{ inputs.resource-group }}
+          APP: ${{ inputs.app }}
+        run: deploy/install-logctl.sh "$RESOURCE_GROUP" "$APP"
 # --8<-- [end:body]
