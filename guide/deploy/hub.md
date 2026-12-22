@@ -1,10 +1,17 @@
 # Deploy a hub with Terraform
 
-[Set up a hub](../fleets/set-up-a-hub.md) installs LogAperture Hub on a Linux host by hand. This page
-does the same with Terraform on Azure: the hub's keys and join token in Key Vault, a VM with a disk of
-its own for the hub's storage, and a cloud-init script that runs the setup steps on the VM's first
-boot. The files are in
-[`examples/deploy/hub/azure-vm/`](https://github.com/ddeuchert/logaperture/tree/develop/examples/deploy/hub/azure-vm).
+[Set up a hub](../fleets/set-up-a-hub.md) installs LogAperture Hub on a Linux host by hand, and
+[Set up a hub on AKS](../fleets/set-up-a-hub-on-aks.md) on Kubernetes. This page does the same with
+Terraform, with the hub's keys and join token in Azure Key Vault:
+
+- **[On an Azure VM](#on-an-azure-vm):** a VM with a disk of its own for the hub's storage, and a
+  cloud-init script that runs the setup steps on the VM's first boot. The files are in
+  [`examples/deploy/hub/azure-vm/`](https://github.com/ddeuchert/logaperture/tree/develop/examples/deploy/hub/azure-vm).
+- **[On AKS](#on-aks):** the example manifests, with the keys read from Key Vault by the Secrets Store
+  CSI driver instead of a Kubernetes secret. The files are in
+  [`examples/deploy/hub/aks/`](https://github.com/ddeuchert/logaperture/tree/develop/examples/deploy/hub/aks).
+
+## On an Azure VM
 
 Nothing secret passes through Terraform's state: the keys are made inside Key Vault, and the join
 token is written to it as a write-only value. The VM reads the key and the token with its own
@@ -14,7 +21,7 @@ The example makes the whole VM, so it runs as it is. If your team has its own mo
 from it only what the hub needs: the identity and its two role assignments, the storage disk at
 LUN 0, port 8443 open to the instances, and `cloud-init.sh` as the VM's custom data.
 
-## 1. The keys and the join token, in Key Vault
+### 1. The keys and the join token, in Key Vault
 
 ```hcl
 --8<-- "examples/deploy/hub/azure-vm/main.tf:vault"
@@ -31,7 +38,7 @@ LUN 0, port 8443 open to the instances, and `cloud-init.sh` as the VM's custom d
 - **Purge protection** keeps a deleted vault, and its keys, for 90 days. Turn it off only for a test
   you mean to delete.
 
-## 2. The VM's identity
+### 2. The VM's identity
 
 The VM reads the hub's key and the join token, and nothing else. The spare stays out of its reach.
 
@@ -42,7 +49,7 @@ The VM reads the hub's key and the join token, and nothing else. The spare stays
 The role is on the key's **secret**, not its certificate: Key Vault gives a certificate's private key
 out only as the secret of the same name.
 
-## 3. The network
+### 3. The network
 
 The VM has no public address. Port 8443 is open to the instances' address range only, such as the
 App Service apps' integration subnet:
@@ -51,7 +58,7 @@ App Service apps' integration subnet:
 --8<-- "examples/deploy/hub/azure-vm/main.tf:network"
 ```
 
-## 4. The VM and its storage disk
+### 4. The VM and its storage disk
 
 ```hcl
 --8<-- "examples/deploy/hub/azure-vm/main.tf:vm"
@@ -61,7 +68,7 @@ The storage disk is a resource of its own, kept if the VM is replaced, and Terra
 destroy it (`prevent_destroy`). The size is a variable, since not every size is available in every
 region.
 
-## 5. What cloud-init does
+### 5. What cloud-init does
 
 `cloud-init.sh` runs on the first boot, as root, and follows Set up a hub step by step:
 
@@ -100,7 +107,7 @@ Storage: /var/lib/logaperture-hub/disk/state on /dev/sdb (ext4), 14.8 GB free
 No fleets yet.
 ```
 
-## 6. Apply it
+### 6. Apply it
 
 ```sh
 terraform apply -var-file=prod.tfvars
@@ -115,7 +122,7 @@ az vm run-command invoke -g hub-rg -n prod-hub --command-id RunShellScript \
     --scripts "tail -20 /var/log/cloud-init-output.log"
 ```
 
-## 7. Give the instances the address, the pins and the token
+### 7. Give the instances the address, the pins and the token
 
 `terraform output hub_address` is the hub's address. The pins come from the certificates Terraform
 outputs, which are public:
@@ -145,4 +152,72 @@ sudo -u logaperture-hub logctl list fleets
 ```
 FLEET  REVISION  SETTINGS  NODES  STATE
 shop   0         0         3      available
+```
+
+## On AKS
+
+The hub runs from the manifests in the release's `examples/hub/aks/hub`, as on
+[Set up a hub on AKS](../fleets/set-up-a-hub-on-aks.md). One thing changes: the key and the join token
+come from Key Vault, read by the
+[Secrets Store CSI driver](https://learn.microsoft.com/azure/aks/csi-secrets-store-driver), so you
+don't make the secret `logaperture-hub-keys`. The cluster needs its OIDC issuer and the driver's
+add-on, with secret rotation:
+
+```sh
+az aks update -g aks-rg -n prod-aks --enable-oidc-issuer
+az aks enable-addons -g aks-rg -n prod-aks --addons azure-keyvault-secrets-provider --enable-secret-rotation
+```
+
+### 1. The keys, the token and the hub's identity
+
+`terraform/main.tf` makes the vault, the two keys and the join token as for a VM, and an identity that
+the hub's pod uses through workload identity. Its service account, `logaperture-hub`, is trusted
+through the cluster's OIDC issuer, and the identity can read the hub's key and the join token only:
+
+```hcl
+--8<-- "examples/deploy/hub/aks/terraform/main.tf:identity"
+```
+
+`oidc_issuer_url` is what `az aks show --query oidcIssuerProfile.issuerUrl` prints.
+
+### 2. Point the manifests at Key Vault
+
+Put Terraform's outputs `client_id`, `tenant_id` and `key_vault_name` into `serviceaccount.yaml` and
+`secretproviderclass.yaml`, where they are marked. The SecretProviderClass says what the driver reads
+and what file each becomes in `/etc/logaperture-hub/secrets`:
+
+```yaml
+--8<-- "examples/deploy/hub/aks/secretproviderclass.yaml:body"
+```
+
+and a patch mounts it in place of the secret, with the empty keystore password in the config map:
+
+```yaml
+--8<-- "examples/deploy/hub/aks/keys-from-key-vault.yaml:body"
+```
+
+The driver also writes the key and certificate as PEM files beside `hub.p12`, `hub.p12.key` and
+`hub.p12.crt`; the hub doesn't use them. With rotation on, a new join token in Key Vault reaches the
+file within the add-on's poll interval, two minutes by default, and the hub takes it without a
+restart.
+
+### 3. Apply it
+
+`kustomization.yaml` adds all of it to the example manifests and names your image:
+
+```yaml
+--8<-- "examples/deploy/hub/aks/kustomization.yaml:body"
+```
+
+```sh
+kubectl apply -k examples/deploy/hub/aks
+```
+
+Run it from your pipeline as any other `kubectl apply`. Then set up the hub's storage once, as on
+[Set up a hub on AKS](../fleets/set-up-a-hub-on-aks.md#4-set-up-its-storage-once), and work out the pins from Terraform's
+outputs [as for a VM](#7-give-the-instances-the-address-the-pins-and-the-token). The hub prints its
+own pin when it starts:
+
+```
+logaperture-hub: hub 'prod-hub' {{ logaperture.version }} listening on 0.0.0.0:8443; key pin sha256/4Y4YTPZ2jxtTV6TTQCt7bkLz0IW4MwS2pxAGLzAk7/8=
 ```

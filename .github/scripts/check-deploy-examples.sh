@@ -35,7 +35,7 @@ for f in "${files[@]}"; do
 done
 
 if command -v kubectl > /dev/null; then
-  for k in examples/deploy/kubernetes/*/kustomization.yaml; do
+  for k in $(git ls-files -co --exclude-standard 'examples/deploy/*kustomization.yaml'); do
     d=$(dirname "$k")
     out=$(kubectl kustomize "$d") || { bad "$d doesn't build"; continue; }
     if command -v kubeconform > /dev/null; then

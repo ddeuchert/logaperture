@@ -154,7 +154,16 @@ run on the App Service test environment's network, then destroyed. Found while r
   the app setting `--hub-token-env` names, through a system identity with Key Vault Secrets User on the secret; a
   rerun of the cloud-init script restarted the hub on its existing storage without `setup`.
 
-The AKS part (step 4) is still to do.
+AKS part implemented 2026-12-21 (`examples/deploy/hub/aks/`: `terraform/main.tf` for the vault, keys, token, a
+user-assigned identity with a federated credential for the `logaperture-hub` service account; a Kustomize overlay on
+`examples/hub/aks/hub` with a ServiceAccount, a SecretProviderClass and a patch that mounts the CSI volume in place
+of the secret). Run on the AKS test cluster in its own namespace, with the add-on enabled for the run and disabled
+after; two shop pods joined, then everything was removed. Found: the driver gives the key as PKCS#12 with
+`objectFormat: pfx` and `objectEncoding: base64`, and also writes `hub.p12.key` and `hub.p12.crt` as PEM; the
+keystore's empty password can't be a file in the CSI mount, so it comes from the config map; the cluster's workload
+identity feature isn't needed, only its OIDC issuer, since the driver asks for the service account's token itself.
+The token for the instances' own namespaces is out of scope: they keep the secret `logaperture-join` of Start
+managed instances.
 
 ## Decisions
 
