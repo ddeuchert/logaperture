@@ -39,7 +39,10 @@ if command -v kubectl > /dev/null; then
     d=$(dirname "$k")
     out=$(kubectl kustomize "$d") || { bad "$d doesn't build"; continue; }
     if command -v kubeconform > /dev/null; then
-      kubeconform -strict -summary - <<< "$out" > /dev/null || bad "$d fails kubeconform"
+      # Kubernetes' own schemas, and the CRDs catalog for the SecretProviderClass of the hub on AKS.
+      kubeconform -strict -summary -schema-location default \
+          -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+          - <<< "$out" || bad "$d fails kubeconform"
     fi
   done
   command -v kubeconform > /dev/null || echo "SKIP  kubeconform: it isn't installed"

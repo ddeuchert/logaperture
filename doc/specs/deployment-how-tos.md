@@ -185,7 +185,8 @@ managed instances.
 
 - CI: `.github/scripts/check-deploy-examples.sh`, in `ci.yml`'s `azure-examples` job, runs the static
   checks in D5 on `examples/deploy/`: copyright headers, the Dockerfiles' version and checksum
-  arguments, `kubectl kustomize`, and `kubeconform` where installed.
+  arguments, `kubectl kustomize`, `kubeconform` (v0.8.0, checksum-pinned in `ci.yml`, with the CRDs catalog for
+  the SecretProviderClass), and `terraform fmt -check` and `validate`.
 - By hand before merge: each App Service path applied to the paused App Service test environment
   (`examples/azure/app-service`), each Kubernetes path on kind and once on the AKS test environment;
   the hub built from the Terraform on a new VM, with the test app's instances joining it, and the
