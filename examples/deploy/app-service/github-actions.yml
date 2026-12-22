@@ -1,0 +1,50 @@
+# Copyright 2026 David Deuchert
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# A GitHub Actions workflow that puts logctl on an App Service app (https://logaperture.org/deploy/app-service/).
+# Copy it to .github/workflows/ with install-logctl.sh next to it in your repository, at
+# deploy/install-logctl.sh. It signs in to Azure with OpenID Connect: no secret is stored, only the
+# ids of an Entra app registration (or managed identity) with a federated credential for this
+# repository, and the Website Contributor role on the app. Run it from the Actions tab when you
+# add an app or upgrade LogAperture.
+# --8<-- [start:body]
+name: Install logctl on App Service
+
+on:
+  workflow_dispatch:
+    inputs:
+      resource-group: {description: The app's resource group, required: true}
+      app: {description: The app's name, required: true}
+
+permissions:
+  id-token: write   # for the OpenID Connect sign-in
+  contents: read
+
+env:
+  LOGAPERTURE_VERSION: "1.1.0"
+  LOGAPERTURE_SHA256: "<sha256 of logaperture-1.1.0.zip>"
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Put logctl in /home/logaperture
+        run: deploy/install-logctl.sh "${{ inputs.resource-group }}" "${{ inputs.app }}"
+# --8<-- [end:body]
