@@ -1,0 +1,48 @@
+# Copyright 2026 David Deuchert
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Mounts the keys from Key Vault where the secret logaperture-hub-keys was, and runs the pod as the
+# service account Terraform trusts. The keystore's password is empty, so it comes from the config map.
+# --8<-- [start:body]
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: logaperture-hub
+spec:
+  template:
+    spec:
+      serviceAccountName: logaperture-hub
+      volumes:
+        - name: secrets
+          secret: null
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: logaperture-hub-keys
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logaperture-hub-config
+data:
+  hub.p12.password: ""
+  hub.conf: |
+    name=prod-hub
+    listen=0.0.0.0:8443
+    tls.keystore=/etc/logaperture-hub/secrets/hub.p12
+    tls.keystore.password-file=/etc/logaperture-hub/config/hub.p12.password
+    tokens.file=/etc/logaperture-hub/secrets/join-tokens
+    storage=/var/lib/logaperture-hub/disk/state
+# --8<-- [end:body]

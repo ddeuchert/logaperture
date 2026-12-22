@@ -6,7 +6,8 @@ creates it.
 
 ## With the agent
 
-Add the hub's settings to the agent's argument:
+Add the hub's settings to the agent's argument. [Deploy with your tools](../deploy/index.md) shows
+where the agent goes in an image or a Kubernetes workload.
 
 ```sh
 java '-javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://10.1.0.4:8443/?fleet=orders,--hub-pin=sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=,--hub-pin=sha256/<spare>,--hub-token-file=/run/secrets/logaperture-join' \

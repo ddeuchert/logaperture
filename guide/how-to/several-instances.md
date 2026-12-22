@@ -18,7 +18,8 @@ new listens on the instances either: `logctl` attaches to the JVM from inside it
 
 - **The agent**, as on a single server.
 - **`logctl` on the instance**, at a known path (below, per platform); `--remote-logctl <path>` names
-  another place. How it gets there is up to you. Like everywhere, `logctl` needs a JDK, not just a JRE.
+  another place. How it gets there is up to you; [Deploy with your tools](../deploy/index.md) has the
+  steps for the usual ways. Like everywhere, `logctl` needs a JDK, not just a JRE.
 
 ## Azure App Service
 
@@ -101,7 +102,8 @@ No active overrides.
 `logctl` asks `kubectl` for the workload's pods, runs `kubectl exec` into each one that is `Running`,
 and prints each pod's output under its name, then a summary line. Each pod needs `logctl` on its
 container's `PATH`: in the application's image (which keeps it at the agent's version), or in an
-`emptyDir` volume that an init container fills from the release. You need the rights to
+`emptyDir` volume that an init container fills from the release (both on
+[Deploy to Kubernetes](../deploy/kubernetes.md)). You need the rights to
 `kubectl exec` into the pods (`pods/exec`). A pod that isn't `Running` (still
 starting, or shutting down) is skipped and named at the end. The command runs in the pod's default
 container; `--container <name>` picks another.

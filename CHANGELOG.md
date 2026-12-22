@@ -9,6 +9,15 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Added
 
+- **Deploy with your tools.** A new Deploy section in the guide shows, step by step, how to put the
+  agent and `logctl` on every instance of a clustered application, with files to copy from
+  `examples/deploy/`. On Kubernetes, LogAperture in the application's image, or added by an init
+  container without changing the image. On Azure App Service, the agent in the application's package
+  and `logctl` in the shared `/home`, from a script, GitHub Actions or Azure DevOps, or on an Azure Files
+  share for many apps, with Terraform. And LogAperture Hub with Terraform, on an Azure VM or on AKS, its keys and join token
+  kept in Key Vault and out of Terraform's state. Each is checked with
+  `logctl status --target` (issue #442;
+  `doc/specs/deployment-how-tos.md`).
 - **Enter repeats the last level.** The `Level?` question of a guided `set logger` offers the level
   you set last on a logger, `Level? (i=INFO, …, o=OFF) [TRACE]`, and Enter takes it; a guided `set
   handler` offers the last handler level, `AUTO` included. Every `set logger` and `set handler` that
