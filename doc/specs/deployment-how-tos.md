@@ -140,6 +140,22 @@ kind.
    Key Vault through the Secrets Store CSI driver, applied with `kubectl apply -k` from a pipeline.
 5. Checking it: `logctl hub status` on the VM, and an instance from the other pages joining.
 
+VM part implemented 2026-12-21 (`examples/deploy/hub/azure-vm/main.tf`, `cloud-init.sh`, `guide/deploy/hub.md`) and
+run on the App Service test environment's network, then destroyed. Found while running it:
+- **D11 holds.** Key Vault's EC P-256 certificate, read as its secret, is a PKCS#12 file with an empty password, and
+  the hub loads it with an empty password file. The pins worked out from Terraform's `certificate_data_base64`
+  outputs with `openssl` match the pin the hub prints; Terraform can't hash the key itself (`base64sha256` takes
+  text), so the page gives the one-liner.
+- **The join token** is an `ephemeral "random_password"` written as `value_wo`, so it is in neither plan nor state
+  (Terraform 1.11+, azurerm 4.x).
+- **The VM's role** must be on `<vault>/secrets/hub`, not the certificate: the private key is read as the secret.
+- **`Standard_B2s` had no capacity** in westus3, so the size is a variable.
+- The test kit's shop joined the new hub with its token as a Key Vault reference (`@Microsoft.KeyVault(...)`) in
+  the app setting `--hub-token-env` names, through a system identity with Key Vault Secrets User on the secret; a
+  rerun of the cloud-init script restarted the hub on its existing storage without `setup`.
+
+The AKS part (step 4) is still to do.
+
 ## Decisions
 
 | # | Question | Options | Recommendation |

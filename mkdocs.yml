@@ -142,6 +142,7 @@ nav:
       - Overview: deploy/index.md
       - Kubernetes: deploy/kubernetes.md
       - Azure App Service: deploy/app-service.md
+      - A hub, with Terraform: deploy/hub.md
   - Now Showing: now-showing.md
   - How-to:
       - Raise a log level: how-to/raise-a-level.md

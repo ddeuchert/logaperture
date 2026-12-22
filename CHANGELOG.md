@@ -14,7 +14,8 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
   `examples/deploy/`. On Kubernetes, LogAperture in the application's image, or added by an init
   container without changing the image. On Azure App Service, the agent in the application's package
   and `logctl` in the shared `/home`, from a script, GitHub Actions or Azure DevOps, or on an Azure Files
-  share for many apps, with Terraform. Each is checked with
+  share for many apps, with Terraform. And LogAperture Hub on an Azure VM with Terraform, its keys and join token kept in
+  Key Vault and out of Terraform's state. Each is checked with
   `logctl status --target` (issue #442;
   `doc/specs/deployment-how-tos.md`).
 - **Enter repeats the last level.** The `Level?` question of a guided `set logger` offers the level
