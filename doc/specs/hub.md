@@ -929,6 +929,63 @@ decision.
   which stay from `kind`: the test app was Quarkus, not the page's plain JVM.
 - Slice 7 is done. The environment was kept, stopped, for any later check.
 
+### Burn-in, 48 hours (2026-12-22 to 2026-12-24)
+
+Issue [#518](https://github.com/ddeuchert/logaperture/issues/518). The App Service test environment in
+`examples/azure/app-service` ran the release zip built from `develop` at `5f078d26` (1.1.0-alpha.2-SNAPSHOT),
+with three `B1` instances of the sample shop and the hub on a `D2s_v4` VM. The harness is in
+`dev/hub-burn-in` and its README. Each instance ran the shop's demo traffic, a steady trickle of mixed-level
+lines with no storms, about 75 lines a minute per instance. An operator script on the hub's VM ran every
+15 minutes against fleet `shop`: one `sticky` change for the whole run, a `for 20m` change every hour, a drop
+rule and a trim rule `for 1h` every 6 hours, and `status`, `list loggers`, `list rules` and `top` every time.
+The hub and every instance were sampled every 5 minutes. The run started at 02:49 UTC and was stopped after
+49 hours. Nothing here changes an agreed decision.
+
+- **Commands and drift.** All 863 commands exited 0: 51 level changes, 16 rule changes and 796 reads. No
+  node disconnected after the start. The hub's log shows only the three joins and the three old nodes
+  dropped when the instances restarted at the start. In all 199 `status` reads, the three instances held
+  the same loggers, levels, tiers and rules. Every `for` change and rule expired on time on all three, and
+  each console handler followed the timed change and went back.
+- **The hub.** One process for the whole run, with 3 nodes throughout. Heap after GC and metaspace
+  settled within about 12 hours, and RSS grew by 2 MB in the last 36:
+
+  | UTC | RSS | Old gen | Metaspace | Threads | Open files |
+  |---|---|---|---|---|---|
+  | 12-22 02:50 | 137 MB | 3.8 MB | 15.1 MB | 35 | 22 |
+  | 12-22 08:50 | 193 MB | 3.8 MB | 16.3 MB | 34 | 20 |
+  | 12-22 14:50 | 198 MB | 5.5 MB | 16.5 MB | 35 | 20 |
+  | 12-23 02:50 | 200 MB | 6.5 MB | 16.5 MB | 34 | 20 |
+  | 12-23 14:50 | 200 MB | 6.6 MB | 16.5 MB | 35 | 20 |
+  | 12-24 02:50 | 200 MB | 6.6 MB | 16.5 MB | 35 | 20 |
+
+  CPU was about 7 s an hour, 0.2% of one core. No full GC was needed.
+- **The hub's storage.** The fleet file stayed at 739 bytes: changes that expire leave nothing in it. The
+  audit file grew by one line of about 500 bytes per change, to 33 KB, and it is never rotated. The guide
+  doesn't say so, or how to archive it safely: [#519](https://github.com/ddeuchert/logaperture/issues/519).
+- **The instances.** Each kept one JVM for the whole run. Figures are for the three instances:
+
+  | UTC | RSS | Old gen | Metaspace | Threads | Open files |
+  |---|---|---|---|---|---|
+  | 12-22 02:50 | 108–113 MB | 8.5–8.7 MB | 28.4–28.9 MB | 26–29 | 40–41 |
+  | 12-22 08:50 | 88–93 MB | 9.8–10.3 MB | 31.8–31.9 MB | 29–30 | 41–42 |
+  | 12-22 14:50 | 81–83 MB | 10.4–11.0 MB | 32.1–32.2 MB | 29 | 41–44 |
+  | 12-23 02:50 | 74–81 MB | 11.6–11.9 MB | 32.6 MB | 29–30 | 41–42 |
+  | 12-23 14:50 | 81–85 MB | 12.7–12.9 MB | 32.9 MB | 29 | 41–45 |
+  | 12-24 02:50 | 72–80 MB | 13.5–13.8 MB | 33.3–33.4 MB | 29 | 41–42 |
+
+  Old gen rose about 0.1 MB an hour with no full GC. The old generation had 17.8 MB committed, so a
+  full GC would have come once that filled, about a day and a half later. A full GC forced at the end (`burnin.sh gc-check`) brought
+  it down to 8.7–8.9 MB, below where it was after six hours, so the growth was uncollected garbage. In the
+  live-object histogram afterwards, nothing of LogAperture's was near the top. That full GC paused the JVM
+  for 2.6–3.8 s on the `B1`'s shared CPU.
+- **Metaspace on the instances** kept rising, by about 0.8 MB a day over the last 36 hours, while the
+  hub's stayed flat. The forced full GC freed only 0.25 MB of it. This run can't tell whether it is the
+  shop, Quarkus or the agent, or whether it levels off later: there is no class histogram from the start
+  to compare against. A longer run, with histograms of classes at the start and end, would answer it.
+- **Running `jcmd` on App Service.** The shop's working folder is on `/home`, an Azure Files share, so
+  `jcmd` can't attach until the JVM's attach listener is started with a trigger file in `/tmp` and
+  `SIGQUIT`, as `logctl` does on such storage (#468). `burnin.sh gc-check` does this.
+
 ## Testing
 
 - **Unit:** the JSON reader (malformed, deep, huge, duplicate keys, numbers out of range, fuzzed);
@@ -950,7 +1007,8 @@ decision.
   App Service Environment and from AKS (outbound HTTPS, the hub's own key seen through the network, 30
   minutes of polling with quiet periods and Always On both ways); A4–A7 and A11–A12 on AKS; A8 is done
   on the VM (2026-12-02). Done from the ASE, with A8, Q7.5, Q7.10 and A12 on the
-  hub's VM: "Slice 7, part 1" above (2026-12-07). Done on AKS: "Slice 7, part 2" above (2026-12-08).
+  hub's VM: "Slice 7, part 1" above (2026-12-07). Done on AKS: "Slice 7, part 2" above (2026-12-08). A 48-hour burn-in with three App Service instances, light load and
+  slow operator changes: "Burn-in, 48 hours" above (2026-12-24).
   A9 and A10 were settled by review on 2026-12-09. **A9:** the hub refuses `cifs`, `smb*` and `nfs*`
   storage (Q7.4), and Java reported App Service's `/home`, an Azure Files share, as `cifs` (#468), so
   the lock on Azure Files was not run. **A10:** the AKS example has a Role whose members may exec into
@@ -970,6 +1028,11 @@ Filed at the final review (2026-12-09):
   proxies and idle timeouts, fleets larger than a few nodes, and several operators at once:
   [#476](https://github.com/ddeuchert/logaperture/issues/476), 1.2.0.
 - A wrong-disk check (C14): [#449](https://github.com/ddeuchert/logaperture/issues/449), 1.x.
+
+Filed from the burn-in (2026-12-24):
+
+- The hub's audit file grows without limit, and the guide doesn't say how to archive it:
+  [#519](https://github.com/ddeuchert/logaperture/issues/519), 1.1.0.
 
 Not filed until someone needs them: WebSocket (C2), message text (C13), a locked fleet list (spike
 #16), client certificates (S2.1), signed commands (S2), moving a fleet between hubs (spike #18).

@@ -26,11 +26,17 @@ nothing grows, leaks or drifts over time (issue #518). It runs on the App Servic
 ```sh
 ./burnin.sh deploy    # install everything and start the clock (the instances restart)
 ./burnin.sh status    # time so far, the hub's latest samples, any failed commands
+./burnin.sh gc-check  # force a full GC on each instance, to tell garbage from a leak (needs sshpass)
 ./burnin.sh collect   # copy everything recorded so far into results/<start time>/
 ./burnin.sh stop      # stop the timers and put the shop's own startup command back
 ```
 
-`state/` (the start time) and `results/` are not committed.
+Run `gc-check` at the end, before `collect`: old-gen growth with no full GC during the run is
+usually garbage, and the check shows whether it drops back. It reaches each instance through
+`az webapp create-remote-connection` and App Service's own SSH, and works round #468 to attach `jcmd`.
+
+`state/` (the start time) and `results/` are not committed. The findings of the first run are in
+[`doc/specs/hub.md`](../../doc/specs/hub.md), "Burn-in, 48 hours".
 
 ## Watching it in Log Analytics
 

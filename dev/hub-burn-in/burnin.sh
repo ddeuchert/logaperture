@@ -18,6 +18,7 @@
 #
 #   burnin.sh deploy    install the samplers and the driver, and start the clock (environment resumed first)
 #   burnin.sh status    how long it has run, and the latest samples
+#   burnin.sh gc-check  force a full GC on each instance: old-gen growth that drops back is garbage, not a leak
 #   burnin.sh collect   copy everything recorded so far into results/<start time>/
 #   burnin.sh stop      stop the driver and samplers, and put the shop's own startup command back
 set -euo pipefail
@@ -64,6 +65,20 @@ status() {
   vfs burnin/ | python3 -c 'import json,sys; [print(f["name"], f["size"]) for f in json.load(sys.stdin)]' || true
 }
 
+gc_check() { # needs sshpass: App Service's SSH has a fixed password, Docker!, behind a tunnel only Azure can open
+  need sshpass
+  local i p=9300 tp
+  for i in $(azc webapp list-instances -g "$RG" -n "$APP" --query "[].name" -o tsv); do
+    p=$((p + 1))
+    azc webapp create-remote-connection -g "$RG" -n "$APP" --instance "$i" -p $p > "$burnin/tunnel.log" 2>&1 & tp=$!
+    local k; for k in $(seq 30); do (exec 3<> /dev/tcp/127.0.0.1/$p) 2> /dev/null && break; sleep 2; done; sleep 3
+    say "Instance ${i:0:8}"
+    sshpass -p 'Docker!' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $p root@127.0.0.1 sh -s \
+      < "$here/instance/gc-check.sh" || say "  couldn't run the check there"
+    kill $tp 2> /dev/null; wait $tp 2> /dev/null || true
+  done
+}
+
 collect() {
   [ -f "$burnin/started" ] || die "not started"
   local out; out=$here/results/$(tr -d ':' < "$burnin/started"); mkdir -p "$out"
@@ -84,5 +99,6 @@ stop() {
 
 case "${1:-}" in
   deploy|status|collect|stop) "$1" ;;
-  *) echo "usage: $0 deploy | status | collect | stop" >&2; exit 2 ;;
+  gc-check) gc_check ;;
+  *) echo "usage: $0 deploy | status | gc-check | collect | stop" >&2; exit 2 ;;
 esac
