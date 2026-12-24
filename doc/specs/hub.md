@@ -981,7 +981,8 @@ The hub and every instance were sampled every 5 minutes. The run started at 02:4
 - **Metaspace on the instances** kept rising, by about 0.8 MB a day over the last 36 hours, while the
   hub's stayed flat. The forced full GC freed only 0.25 MB of it. This run can't tell whether it is the
   shop, Quarkus or the agent, or whether it levels off later: there is no class histogram from the start
-  to compare against. A longer run, with histograms of classes at the start and end, would answer it.
+  to compare against. A longer run, with histograms of classes at the start and end, would answer it:
+  [#520](https://github.com/ddeuchert/logaperture/issues/520).
 - **Running `jcmd` on App Service.** The shop's working folder is on `/home`, an Azure Files share, so
   `jcmd` can't attach until the JVM's attach listener is started with a trigger file in `/tmp` and
   `SIGQUIT`, as `logctl` does on such storage (#468). `burnin.sh gc-check` does this.
@@ -1033,6 +1034,8 @@ Filed from the burn-in (2026-12-24):
 
 - The hub's audit file grows without limit, and the guide doesn't say how to archive it:
   [#519](https://github.com/ddeuchert/logaperture/issues/519), 1.1.0.
+- The instances' metaspace kept rising, about 0.8 MB a day, from a source not yet known:
+  [#520](https://github.com/ddeuchert/logaperture/issues/520), 1.1.0.
 
 Not filed until someone needs them: WebSocket (C2), message text (C13), a locked fleet list (spike
 #16), client certificates (S2.1), signed commands (S2), moving a fleet between hubs (spike #18).
