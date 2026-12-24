@@ -27,7 +27,7 @@ shop_pid() {
       && { echo "${p#/proc/}"; return; }
   done
 }
-[ -s "$csv" ] || echo "time,instance,pid,uptime_s,threads,fds,rss_kb,cpu_ticks,young_gcs,full_gcs,eden_used_kb,old_used_kb,meta_used_kb,demo" > "$csv"
+[ -s "$csv" ] || echo "time,instance,pid,uptime_s,threads,fds,rss_kb,cpu_ticks,young_gcs,full_gcs,eden_used_kb,old_used_kb,meta_used_kb,demo,classes_loaded,classes_unloaded" > "$csv"
 while :; do
   pid=$(shop_pid)
   if [ -n "$pid" ]; then
@@ -46,7 +46,9 @@ while :; do
     cpu=$(awk '{print $14 + $15}' "/proc/$pid/stat")
     # jstat -gc: S0C S1C S0U S1U EC EU OC OU MC MU CCSC CCSU YGC YGCT FGC FGCT ...
     gc=$("$jstat" -gc "$pid" 2> /dev/null | awk 'NR == 2 {printf "%d,%d,%d,%d,%d", $13, $15, $6, $8, $10}')
-    echo "$(date -u +%FT%TZ),$inst,$pid,$up,$threads,$fds,$rss,$cpu,${gc:-,,,,},$demo" >> "$csv"
+    # jstat -class: Loaded Bytes Unloaded Bytes Time. Classes still loading hours in point at what grows metaspace.
+    cls=$("$jstat" -class "$pid" 2> /dev/null | awk 'NR == 2 {printf "%d,%d", $1, $3}')
+    echo "$(date -u +%FT%TZ),$inst,$pid,$up,$threads,$fds,$rss,$cpu,${gc:-,,,,},$demo,${cls:-,}" >> "$csv"
   fi
   sleep "$every"
 done

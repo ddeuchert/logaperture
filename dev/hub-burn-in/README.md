@@ -1,15 +1,21 @@
 # Hub burn-in
 
-48 hours of light load and slow operator changes against a hub with 3 managed instances, to see that
-nothing grows, leaks or drifts over time (issue #518). It runs on the App Service test environment in
+Light load and slow operator changes against a hub with 3 managed instances for 48 hours or more, to see
+that nothing grows, leaks or drifts over time (issues #518, #520). It runs on the App Service test environment in
 [`examples/azure/app-service`](../../examples/azure/app-service/HOW-TO.md), which must be set up first.
 
 ## What runs
 
+- **A control app**, `<shop app>-noagent`, on the same App Service plan: the same shop with the same demo
+  traffic and no agent (`control/startup.sh`). It adds no instances, so it costs nothing more, and the
+  difference between it and the shop is what the agent itself uses. `BURNIN_CONTROL=0` leaves it out.
+- **Every shop JVM**, in both apps, logs the classes it loads and unloads to `/tmp/classload-<pid>.log`
+  (through the `JDK_JAVA_OPTIONS` app setting), which `gc-check` copies out.
+
 - **Each instance** (`instance/`): App Service starts `startup.sh`, which starts `sampler.sh` beside the
   shop. The sampler starts the shop's demo traffic, a steady trickle of mixed-level lines, whenever a new
   JVM appears. Every 5 minutes it writes one line about the shop's JVM (threads, open files, RSS, CPU,
-  GC counts, heap use) to `/home/burnin/instance-<id>.csv`.
+  GC counts, heap and metaspace use, classes loaded and unloaded) to `/home/burnin/instance-<id>.csv`.
 - **The hub's VM** (`hub/`), on two systemd timers:
   - `burnin-sample`, every 5 minutes: the hub's JVM, its storage size and node count go to
     `/var/lib/burnin/hub.csv`, and `logctl hub status --json` goes to `hub-status.jsonl`.
@@ -24,18 +30,23 @@ nothing grows, leaks or drifts over time (issue #518). It runs on the App Servic
 ## Running it
 
 ```sh
-./burnin.sh deploy    # install everything and start the clock (the instances restart)
-./burnin.sh status    # time so far, the hub's latest samples, any failed commands
-./burnin.sh gc-check  # force a full GC on each instance, to tell garbage from a leak (needs sshpass)
-./burnin.sh collect   # copy everything recorded so far into results/<start time>/
-./burnin.sh stop      # stop the timers and put the shop's own startup command back
+BURNIN_HOURS=72 ./burnin.sh deploy  # install everything and start the clock (the instances restart)
+./burnin.sh status            # time so far, the latest samples, any failed commands
+./burnin.sh gc-check start    # after an hour's warm-up: a snapshot of every JVM (needs sshpass)
+./burnin.sh gc-check end      # the same at the end
+./burnin.sh collect           # copy everything recorded so far into results/<start time>/
+./burnin.sh stop              # timers off, the shop's own startup command back, the control app stopped
 ```
 
-Run `gc-check` at the end, before `collect`: old-gen growth with no full GC during the run is
-usually garbage, and the check shows whether it drops back. It reaches each instance through
+`gc-check` records, for each JVM, heap before and after a full GC, `VM.metaspace`, the class loaders
+and a class histogram, and copies its class-load log. Old-gen growth with no full GC during the run is
+usually garbage, and the check shows whether it drops back. Comparing `start` with `end`, and the shop
+with the control app, shows which classes metaspace grew by and whose they are. It reaches each instance through
 `az webapp create-remote-connection` and App Service's own SSH, and works round #468 to attach `jcmd`.
 
-`state/` (the start time) and `results/` are not committed. The findings of the first run are in
+A `deploy` after `stop` is a new run: it moves the hub's last records aside and clears the instances'.
+`state/` (the start time) and `results/` are not committed; `collect` puts the shop's files under
+`agent/` and the control app's under `control/`. The findings of the first run are in
 [`doc/specs/hub.md`](../../doc/specs/hub.md), "Burn-in, 48 hours".
 
 ## Watching it in Log Analytics
