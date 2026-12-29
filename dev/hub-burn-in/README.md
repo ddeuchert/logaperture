@@ -43,6 +43,10 @@ and a class histogram, and copies its class-load log. Old-gen growth with no ful
 usually garbage, and the check shows whether it drops back. Comparing `start` with `end`, and the shop
 with the control app, shows which classes metaspace grew by and whose they are. It reaches each instance through
 `az webapp create-remote-connection` and App Service's own SSH, and works round #468 to attach `jcmd`.
+`stop` restarts every shop JVM, which loses its class-load log in `/tmp` and anything an `end` check
+would have recorded, so `gc-check` exits non-zero if any instance failed: run it again before `collect`
+and `stop`. (Run 2 of #520 lost its end snapshot that way, to a tunnel refused with 403 after this
+computer's address changed; `gc-check` now refreshes the access rules first.)
 
 A `deploy` after `stop` is a new run: it moves the hub's last records aside and clears the instances'.
 `state/` (the start time) and `results/` are not committed; `collect` puts the shop's files under

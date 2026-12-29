@@ -123,8 +123,10 @@ status() {
 
 gc_check() { # <label>. Needs sshpass: App Service's SSH has a fixed password, Docker!, behind a tunnel only Azure opens
   need sshpass
-  local label=${1:-end} app i p=9300 tp k
+  local label=${1:-end} app i p=9300 tp k failed=0
   case $label in *[!a-z0-9-]*|'') die "a label is letters, digits and -" ;; esac
+  # The tunnel goes through each app's deployment site, which refuses (403) an address its rules don't let in
+  follow_ip; control_access
   for app in $(apps); do
     for i in $(azc webapp list-instances -g "$RG" -n "$app" --query "[].name" -o tsv); do
       p=$((p + 1))
@@ -132,10 +134,12 @@ gc_check() { # <label>. Needs sshpass: App Service's SSH has a fixed password, D
       for k in $(seq 30); do (exec 3<> /dev/tcp/127.0.0.1/$p) 2> /dev/null && break; sleep 2; done; sleep 3
       say "$app, instance ${i:0:8}"
       sshpass -p 'Docker!' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $p root@127.0.0.1 \
-        sh -s "$label" < "$here/instance/gc-check.sh" || say "  couldn't run the check there"
+        sh -s "$label" < "$here/instance/gc-check.sh" || { say "  couldn't run the check there"; failed=$((failed + 1)); }
       kill $tp 2> /dev/null; wait $tp 2> /dev/null || true
     done
   done
+  # Fail, so that nothing chained after it (collect, stop) restarts the JVMs before the check is retried
+  [ $failed = 0 ] || die "the check failed on $failed instance(s): see $burnin/tunnel.log, then run it again"
 }
 
 collect() {

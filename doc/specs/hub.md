@@ -982,10 +982,57 @@ The hub and every instance were sampled every 5 minutes. The run started at 02:4
   hub's stayed flat. The forced full GC freed only 0.25 MB of it. This run can't tell whether it is the
   shop, Quarkus or the agent, or whether it levels off later: there is no class histogram from the start
   to compare against. A longer run, with histograms of classes at the start and end, would answer it:
-  [#520](https://github.com/ddeuchert/logaperture/issues/520).
+  [#520](https://github.com/ddeuchert/logaperture/issues/520). It levels off: "Burn-in, metaspace" below.
 - **Running `jcmd` on App Service.** The shop's working folder is on `/home`, an Azure Files share, so
   `jcmd` can't attach until the JVM's attach listener is started with a trigger file in `/tmp` and
   `SIGQUIT`, as `logctl` does on such storage (#468). `burnin.sh gc-check` does this.
+
+### Burn-in, metaspace (2026-12-24 to 2026-12-29)
+
+Issue [#520](https://github.com/ddeuchert/logaperture/issues/520). The same environment, release zip, load
+and operator script as the 48-hour run, with two additions to `dev/hub-burn-in`. A control app ran the
+same shop with no agent, on the same `B1` plan and the same three instances, so whatever the agent adds
+shows as the difference. Every shop JVM logged the classes it loaded and unloaded, and its class count was
+sampled every 5 minutes with the rest. The run started at 04:33 UTC on 12-24 and was stopped after 118
+hours.
+
+- **Two restarts, neither LogAperture's.** At 06:03 UTC on 12-24 Ubuntu's unattended upgrades installed a
+  `libc6` update on the hub's VM and restarted the services using it, the hub among them; the three nodes
+  rejoined within 2 seconds. At 05:45 UTC on 12-25 App Service restarted all six shop JVMs, of both apps,
+  at once. Every agent rejoined by itself, and the hub dropped the three old nodes after 90 seconds, as
+  [#464](https://github.com/ddeuchert/logaperture/issues/464) describes. The figures below are by JVM
+  uptime after that restart, which reached 93 hours.
+- **Metaspace levels off.** Figures are for the three instances of each app:
+
+  | Uptime | Agent: metaspace | Agent: classes | Control: metaspace | Control: classes |
+  |---|---|---|---|---|
+  | 6 h | 31.8–32.0 MB | 6,866–6,876 | 20.1–20.2 MB | 4,656–4,662 |
+  | 24 h | 32.6–32.8 MB | 6,923–6,928 | 20.6 MB | 4,694–4,702 |
+  | 48 h | 33.4–33.5 MB | 6,976–6,981 | 21.1 MB | 4,707–4,715 |
+  | 72 h | 33.5–33.6 MB | 6,987–6,992 | 21.1 MB | 4,707–4,715 |
+  | 93 h | 33.3–33.7 MB | 6,987–6,992 | 21.1–21.2 MB | 4,707–4,715 |
+
+  The control app stopped growing after about 48 hours and the agent's app after about 72, with no class
+  loaded by either in the last 21 hours. Both grew in the hours with no class loads too, most likely the
+  JIT's profiling data, which lives in metaspace. The 48-hour run was stopped before the curve flattened,
+  which is why it read as 0.8 MB a day. One agent instance unloaded 138 classes near the end and its
+  metaspace fell by 0.2 MB. Before the restart the first JVMs had followed the same curve, to 33.3 MB
+  after 24 hours.
+- **What the agent costs.** About 12.5 MB of metaspace and about 2,300 classes a JVM, fixed. In the class-load
+  logs of the first hour, the classes the agent's app loaded and the control didn't were mostly the
+  connection to the hub (`sun.security.*` for TLS, about 590, and `jdk.internal.net` for the HTTP client,
+  about 290), method handles and lambdas (about 380), and LogAperture's own (about 400).
+- **Everything else held.** All 2,056 commands exited 0, 160 of them changes. The hub kept 3 nodes apart
+  from the two restarts. Its RSS stayed at 197–202 MB from 12 hours in, metaspace at 16.3–16.5 MB and old
+  gen at 5.7–7.4 MB with no full GC, and CPU was about 5.4 s an hour. The agent's JVMs ended at 65–78 MB
+  RSS, 29–32 threads and 42–44 open files, the control's at 33–38 MB, 22 threads and 36–37 open files,
+  none of them rising.
+- **No end snapshot.** `gc-check end` failed on every instance: the tunnel to each one was refused with
+  403, most likely because the operator's address had changed and the access rules no longer let it in.
+  The check still exited 0, `collect` and `stop` ran after it, and `stop` restarted the JVMs, which lost
+  the class histograms and the class-load logs of the last four days. The 5-minute samples settle the
+  question without them. `gc-check` now refreshes the access rules first and exits non-zero when any
+  instance fails.
 
 ## Testing
 
@@ -1009,7 +1056,8 @@ The hub and every instance were sampled every 5 minutes. The run started at 02:4
   minutes of polling with quiet periods and Always On both ways); A4–A7 and A11–A12 on AKS; A8 is done
   on the VM (2026-12-02). Done from the ASE, with A8, Q7.5, Q7.10 and A12 on the
   hub's VM: "Slice 7, part 1" above (2026-12-07). Done on AKS: "Slice 7, part 2" above (2026-12-08). A 48-hour burn-in with three App Service instances, light load and
-  slow operator changes: "Burn-in, 48 hours" above (2026-12-24).
+  slow operator changes: "Burn-in, 48 hours" above (2026-12-24). Instance metaspace over 5 days, against a
+  control app with no agent: "Burn-in, metaspace" above (2026-12-29).
   A9 and A10 were settled by review on 2026-12-09. **A9:** the hub refuses `cifs`, `smb*` and `nfs*`
   storage (Q7.4), and Java reported App Service's `/home`, an Azure Files share, as `cifs` (#468), so
   the lock on Azure Files was not run. **A10:** the AKS example has a Role whose members may exec into
@@ -1035,7 +1083,8 @@ Filed from the burn-in (2026-12-24):
 - The hub's audit file grows without limit, and the guide doesn't say how to archive it:
   [#519](https://github.com/ddeuchert/logaperture/issues/519), 1.1.0.
 - The instances' metaspace kept rising, about 0.8 MB a day, from a source not yet known:
-  [#520](https://github.com/ddeuchert/logaperture/issues/520), 1.1.0.
+  [#520](https://github.com/ddeuchert/logaperture/issues/520), 1.1.0. Settled: it levels off after about
+  72 hours ("Burn-in, metaspace" above).
 
 Not filed until someone needs them: WebSocket (C2), message text (C13), a locked fleet list (spike
 #16), client certificates (S2.1), signed commands (S2), moving a fleet between hubs (spike #18).
