@@ -961,7 +961,7 @@ The hub and every instance were sampled every 5 minutes. The run started at 02:4
   CPU was about 7 s an hour, 0.2% of one core. No full GC was needed.
 - **The hub's storage.** The fleet file stayed at 739 bytes: changes that expire leave nothing in it. The
   audit file grew by one line of about 500 bytes per change, to 33 KB, and it is never rotated. The guide
-  doesn't say so, or how to archive it safely: [#519](https://github.com/ddeuchert/logaperture/issues/519).
+  says how to archive it: [#519](https://github.com/ddeuchert/logaperture/issues/519).
 - **The instances.** Each kept one JVM for the whole run. Figures are for the three instances:
 
   | UTC | RSS | Old gen | Metaspace | Threads | Open files |
@@ -1080,8 +1080,11 @@ Filed at the final review (2026-12-09):
 
 Filed from the burn-in (2026-12-24):
 
-- The hub's audit file grows without limit, and the guide doesn't say how to archive it:
-  [#519](https://github.com/ddeuchert/logaperture/issues/519), 1.1.0.
+- The hub's audit file grows without limit, and the guide didn't say how to archive it:
+  [#519](https://github.com/ddeuchert/logaperture/issues/519), 1.1.0. Settled: the guide's "Back up and
+  restore" page says how, while the hub runs: rename the file on the same disk, then append its last 100
+  lines to the new one. No product change: the hub opens the file for each line, and a repair, or a fleet
+  created again after a delete, only needs the highest revision near its end.
 - The instances' metaspace kept rising, about 0.8 MB a day, from a source not yet known:
   [#520](https://github.com/ddeuchert/logaperture/issues/520), 1.1.0. Settled: it levels off after about
   72 hours ("Burn-in, metaspace" above).

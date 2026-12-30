@@ -62,3 +62,42 @@ reason, and which backup it came from.
 
 The [repairs](repair.md) use backups too: restoring the whole backup also writes the fleet list again
 when it is lost.
+
+## Archive the audit files
+
+The hub's [audit files](../reference/audit-log.md#changes-made-through-a-hub), `audit/<fleet>.log` in
+its storage folder, are not in the backup, and they **grow without limit**: the hub only adds to them,
+and keeps a deleted fleet's file. Each change adds one line of about 500 bytes; a `for` setting that
+ends by itself adds none. A fleet with a change or two an hour grows its file by about 6 MB a year, so
+most hubs can leave the files alone. Look at them now and then if scripts change your fleets.
+
+The same lines go to the hub's standard output, after `audit `. If you already collect its journal
+or container log and keep it long enough, you need no archive: only trim the files.
+
+**Don't just delete or empty a file.** The hub numbers each fleet's revisions, and reads the highest
+one back from the last 1 MiB of the audit file when it repairs a fleet, or creates one again that was
+deleted. Without those lines, it could use a revision number a second time. So keep the last 100
+lines. One isn't enough: a deletion can be recorded with revision 0.
+
+You can do this while the hub runs. Move the file to a folder on the **same disk**, outside the
+storage folder, that the hub's account can write to; then put its last lines back:
+
+```sh
+sudo -u logaperture-hub sh -c '
+  set -e
+  cd /var/lib/logaperture-hub/disk
+  mkdir -p audit-archive
+  test ! -e audit-archive/orders-2026-12.log   # stop if this archive exists
+  mv state/audit/orders.log audit-archive/orders-2026-12.log
+  tail -n 100 audit-archive/orders-2026-12.log >> state/audit/orders.log'
+```
+
+- **The same disk**, so that `mv` only renames the file, and no line written meanwhile is lost. Compress
+  the archive or copy it elsewhere afterwards.
+- **`>>`, not `>`**: the hub may already have written a line to the new file.
+- **As the hub's account**, or the hub can't write to the new file. The change is then still saved, and
+  `logctl` says that its audit record couldn't be written.
+- The 100 lines are in both files. Their `request` and `revision` tell you which are the same.
+
+A `logrotate` rule that only renames or empties the files leaves out the last step, so don't use one
+without it. On AKS, run the same `sh -c '…'` through `kubectl exec`, without `sudo`.
