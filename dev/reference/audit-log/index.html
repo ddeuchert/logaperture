@@ -2789,8 +2789,10 @@ standard output, after <code>audit</code>. A change:</p>
 <span class="p">}</span>
 </code></pre></div>
 <p><code>start-empty</code> and <code>delete</code> records have the same fields as a restore, without the backup's. The hub
-only appends to these files. It reads them back only in a repair, for the highest revision a fleet
-reached, so a damaged line can't stop it.</p>
+only appends to these files, so they grow without limit, by about 500 bytes a change. It reads them
+back only when it repairs a fleet, or creates a deleted one again, for the highest revision the fleet
+reached, so a damaged line can't stop it. To trim them safely, see
+<a href="../../fleets/backup-and-restore/#archive-the-audit-files">Archive the audit files</a>.</p>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h2>
 <p>A level change, and its reset:</p>
 <div class="highlight"><pre><span></span><code>[logaperture-audit] 2026-10-09T04:56:22.540201163Z action=MUTATION principal=jboss source=jmx logger=io.undertow.request previous=INFO new=DEBUG reason=

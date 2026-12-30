@@ -1757,6 +1757,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#archive-the-audit-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Archive the audit files
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2632,6 +2643,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#archive-the-audit-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Archive the audit files
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2698,6 +2720,38 @@ Done.
 reason, and which backup it came from.</p>
 <p>The <a href="../repair/">repairs</a> use backups too: restoring the whole backup also writes the fleet list again
 when it is lost.</p>
+<h2 id="archive-the-audit-files">Archive the audit files<a class="headerlink" href="#archive-the-audit-files" title="Permanent link">&para;</a></h2>
+<p>The hub's <a href="../../reference/audit-log/#changes-made-through-a-hub">audit files</a>, <code>audit/&lt;fleet&gt;.log</code> in
+its storage folder, are not in the backup, and they <strong>grow without limit</strong>: the hub only adds to them,
+and keeps a deleted fleet's file. Each change adds one line of about 500 bytes; a <code>for</code> setting that
+ends by itself adds none. A fleet with a change or two an hour grows its file by about 6 MB a year, so
+most hubs can leave the files alone. Look at them now and then if scripts change your fleets.</p>
+<p>The same lines go to the hub's standard output, after <code>audit</code>. If you already collect its journal
+or container log and keep it long enough, you need no archive: only trim the files.</p>
+<p><strong>Don't just delete or empty a file.</strong> The hub numbers each fleet's revisions, and reads the highest
+one back from the last 1 MiB of the audit file when it repairs a fleet, or creates one again that was
+deleted. Without those lines, it could use a revision number a second time. So keep the last 100
+lines. One isn't enough: a deletion can be recorded with revision 0.</p>
+<p>You can do this while the hub runs. Move the file to a folder on the <strong>same disk</strong>, outside the
+storage folder, that the hub's account can write to; then put its last lines back:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>-u<span class="w"> </span>logaperture-hub<span class="w"> </span>sh<span class="w"> </span>-c<span class="w"> </span><span class="s1">'</span>
+<span class="s1">  set -e</span>
+<span class="s1">  cd /var/lib/logaperture-hub/disk</span>
+<span class="s1">  mkdir -p audit-archive</span>
+<span class="s1">  test ! -e audit-archive/orders-2026-12.log   # stop if this archive exists</span>
+<span class="s1">  mv state/audit/orders.log audit-archive/orders-2026-12.log</span>
+<span class="s1">  tail -n 100 audit-archive/orders-2026-12.log &gt;&gt; state/audit/orders.log'</span>
+</code></pre></div>
+<ul>
+<li><strong>The same disk</strong>, so that <code>mv</code> only renames the file, and no line written meanwhile is lost. Compress
+  the archive or copy it elsewhere afterwards.</li>
+<li><strong><code>&gt;&gt;</code>, not <code>&gt;</code></strong>: the hub may already have written a line to the new file.</li>
+<li><strong>As the hub's account</strong>, or the hub can't write to the new file. The change is then still saved, and
+  <code>logctl</code> says that its audit record couldn't be written.</li>
+<li>The 100 lines are in both files. Their <code>request</code> and <code>revision</code> tell you which are the same.</li>
+</ul>
+<p>A <code>logrotate</code> rule that only renames or empties the files leaves out the last step, so don't use one
+without it. On AKS, run the same <code>sh -c '…'</code> through <code>kubectl exec</code>, without <code>sudo</code>.</p>
 
 
 

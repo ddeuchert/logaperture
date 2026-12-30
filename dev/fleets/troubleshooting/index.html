@@ -2777,8 +2777,7 @@ with <code>-Djboss.node.name=&lt;name&gt;</code>, or <code>-Dlogaperture.instanc
 <a href="../managed-instances/#name-each-instance">Name each instance</a>.</p>
 <h2 id="an-instance-stays-out-of-date">An instance stays <code>out of date</code><a class="headerlink" href="#an-instance-stays-out-of-date" title="Permanent link">&para;</a></h2>
 <p>It didn't confirm the change within <code>--wait</code>. If it is disconnected, the row says since when; it takes
-the fleet's settings when it connects again. If it is connected, run <code>logctl --fleet &lt;name&gt; doctor
---node &lt;name&gt;</code>: its <code>hub.connection</code> and <code>hub.settings</code> checks say what it holds and what it couldn't
+the fleet's settings when it connects again. If it is connected, run <code>logctl --fleet &lt;name&gt; doctor --node &lt;name&gt;</code>: its <code>hub.connection</code> and <code>hub.settings</code> checks say what it holds and what it couldn't
 apply (<a href="../../reference/doctor-checks/#hubconnection">Doctor checks</a>).</p>
 <h2 id="a-change-shows-partly">A change shows <code>partly</code><a class="headerlink" href="#a-change-shows-partly" title="Permanent link">&para;</a></h2>
 <p>The instance applied the fleet's other settings, and the row says which one it couldn't, and why:

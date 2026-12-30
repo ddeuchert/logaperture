@@ -2617,8 +2617,7 @@ orders-2  applied
   extension's <code>quarkus.logaperture.hub.url</code>. It connects out to the hub over HTTPS, joins the fleet
   named in the address, and takes the fleet's settings: at once when it starts, and whenever they
   change. It never listens on a port.</li>
-<li><strong><code>logctl</code> on the hub's host</strong> changes a fleet's settings and reads from its nodes: <code>logctl --fleet
-  &lt;name&gt; …</code>. It reaches the hub as it reaches any JVM, so whoever may run commands as the hub's
+<li><strong><code>logctl</code> on the hub's host</strong> changes a fleet's settings and reads from its nodes: <code>logctl --fleet &lt;name&gt; …</code>. It reaches the hub as it reaches any JVM, so whoever may run commands as the hub's
   account may change every fleet.</li>
 </ul>
 <p>Nothing connects to a node: it opens no port, and it sends nothing until the hub has proved, in the TLS
