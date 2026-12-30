@@ -101,8 +101,10 @@ A restore, with `action`, and which backup it came from (`backupOf` names the hu
 ```
 
 `start-empty` and `delete` records have the same fields as a restore, without the backup's. The hub
-only appends to these files. It reads them back only in a repair, for the highest revision a fleet
-reached, so a damaged line can't stop it.
+only appends to these files, so they grow without limit, by about 500 bytes a change. It reads them
+back only when it repairs a fleet, or creates a deleted one again, for the highest revision the fleet
+reached, so a damaged line can't stop it. To trim them safely, see
+[Archive the audit files](../fleets/backup-and-restore.md#archive-the-audit-files).
 
 ## Examples
 

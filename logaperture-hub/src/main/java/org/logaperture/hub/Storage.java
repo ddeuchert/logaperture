@@ -515,7 +515,8 @@ final class Storage {
 
     /**
      * Appends one line to the fleet's audit file, {@code audit/<key>.log} (C17), and syncs it. Only ever appended to:
-     * the hub never reads it back, so a damaged line can't stop it.
+     * the hub reads it back only as text, for {@link #lastRecordedRevision}, so a damaged line can't stop it. Opened
+     * for each line, so an operator can rename it away while the hub runs.
      */
     void appendAudit(String fleetName, String line) throws IOException {
         Path folder = dir.resolve(AUDIT);

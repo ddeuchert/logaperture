@@ -1059,6 +1059,41 @@ class HubTest {
         assertEquals(0, new Storage(dir).readFleet("Search").revision(), "a fleet never seen starts at 0");
     }
 
+    /**
+     * The procedure of guide/fleets/backup-and-restore.md, "Archive the audit files": rename the file while the hub
+     * runs, then append its last lines to the new one. The last line alone wouldn't do: deleting a fleet whose file is
+     * damaged records revision 0.
+     */
+    @Test
+    void anAuditFileArchivedWhileTheHubRunsStillGivesTheLastRevision() throws Exception {
+        Path dir = setUpStorage("state", fleet("Orders", 1, 0), fleet("Billing", 6, 1));
+        Hub hub = hub(dir);
+        await(hub::ready);
+        hub.change("Orders", setLevel("com.acme", "DEBUG", "req-1"));
+        hub.change("Billing", setLevel("com.acme", "DEBUG", "req-2"));
+        hub.close();
+        Files.writeString(dir.resolve("fleets/billing.json"), "damaged");
+        Hub again = hub(dir);
+        again.deleteFleet("Billing", true, "alice", "");
+
+        for (String log : List.of("orders.log", "billing.log")) {
+            Path audit = dir.resolve(Storage.AUDIT).resolve(log);
+            Path archived = dir.resolveSibling("archived-" + log);
+            Files.move(audit, archived);
+            Files.write(audit, Files.readAllLines(archived), java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND);
+        }
+        List<String> billing = Files.readAllLines(dir.resolve(Storage.AUDIT).resolve("billing.log"));
+        assertEquals(0L, org.logaperture.hub.protocol.Json.parseObject(billing.get(billing.size() - 1))
+                .get("revision"), "the last line doesn't hold the last revision");
+        assertEquals(7, new Storage(dir).lastRecordedRevision("Billing"));
+
+        again.change("Orders", setLevel("com.acme", "TRACE", "req-3"));
+        assertEquals(2, Files.readAllLines(dir.resolve(Storage.AUDIT).resolve("orders.log")).size(),
+                "the running hub appends to the new file");
+        assertEquals(1, Files.readAllLines(dir.resolveSibling("archived-orders.log")).size());
+    }
+
     @Test
     void theLastRecordedRevisionReadsOnlyTheEndOfALongAuditFile() throws Exception {
         Path dir = setUpStorage("state", fleet("Orders", 2, 1));
