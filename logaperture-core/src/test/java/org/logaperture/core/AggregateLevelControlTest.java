@@ -831,6 +831,19 @@ class AggregateLevelControlTest {
     }
 
     @Test
+    void verificationSweep_runsWhatItWasGiven_afterTheHandlerLevelInstall() {
+        AggregateLevelControl gated = new AggregateLevelControl(null, Optional::empty, null, () -> true);
+        Ctx ctx = new Ctx("system");
+        gated.register(ctx.control);
+        List<List<String>> installedByThen = new java.util.ArrayList<>();
+        gated.afterVerificationSweep(() -> installedByThen.add(List.copyOf(ctx.adapter.handlerInstallOrder())));
+
+        gated.verificationSweep(Instant.now());
+
+        assertEquals(List.of(List.of("trim", "top", "storm", "pipeline")), installedByThen);
+    }
+
+    @Test
     void installHandlerLevel_aStepThatThrowsDoesNotStopTheRemainingSteps() {
         AggregateLevelControl gated = new AggregateLevelControl(null, Optional::empty, null, () -> true);
         Ctx ctx = new Ctx("system");

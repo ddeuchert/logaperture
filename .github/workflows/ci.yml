@@ -81,11 +81,11 @@ jobs:
         with:
           name: quarkus-${{ matrix.quarkus-version }}
 
-      - name: QuarkusIT and QuarkusExtensionIT on Quarkus ${{ matrix.quarkus-version }}
+      - name: QuarkusIT, QuarkusExtensionIT and ManagedQuarkusIT on Quarkus ${{ matrix.quarkus-version }}
         run: |
           .github/scripts/mvn-retry.sh -B --no-transfer-progress -Pquarkus -Dquarkus.version=${{ matrix.quarkus-version }} \
             -pl logaperture-it -am verify \
-            -Dit.test='Quarkus*IT' -Dfailsafe.failIfNoSpecifiedTests=false \
+            -Dit.test='Quarkus*IT,ManagedQuarkusIT' -Dfailsafe.failIfNoSpecifiedTests=false \
             -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: Upload failure surefire/failsafe reports

@@ -22,6 +22,7 @@ import org.logaperture.api.HandlerLevelMode;
 import org.logaperture.api.HandlerLevelOverride;
 import org.logaperture.api.HandlerRef;
 import org.logaperture.api.Level;
+import org.logaperture.api.LevelOverride;
 import org.logaperture.api.PersistenceTier;
 import org.logaperture.api.SetHandlerLevelOptions;
 import org.logaperture.api.SetLevelOptions;
@@ -94,6 +95,30 @@ class DefaultHandlersFollowTest {
 
     private Optional<HandlerLevelOverride> handlerOverride(HandlerRef ref) {
         return handlerOverrides.get(ref);
+    }
+
+    /** #525: a managed node asks again after every sweep, for handlers the framework attaches late. */
+    @Test
+    void aHandlerAttachedAfterTheChangeFollowsWhenAskedAgain_andAskingOnceMoreChangesNothing() {
+        adapter = new FakeLoggingAdapter(Level.INFO); // no handler yet
+        adapter.addKnownLogger(APP);
+        wire(CapabilityPolicy.allowAll());
+        assertTrue(set(APP, Level.DEBUG, forMinutes(30)).following().isEmpty());
+        adapter.addHandler(CONSOLE, Level.INFO, APP);
+        adapter.attachToRoot(CONSOLE);
+        List<LevelOverride> changes = List.of(overrides.get(APP).orElseThrow());
+
+        handlers.follow(changes, true);
+
+        assertEquals(Optional.of(Level.DEBUG), adapter.handlerLevel(CONSOLE));
+        assertEquals(List.of(APP), handlerOverride(CONSOLE).orElseThrow().follows());
+        var tracked = handlerOverrides.all();
+        var audited = List.copyOf(auditLog.records());
+
+        handlers.follow(changes, true);
+
+        assertEquals(tracked, handlerOverrides.all());
+        assertEquals(audited, auditLog.records());
     }
 
     @Test

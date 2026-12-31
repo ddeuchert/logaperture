@@ -198,6 +198,12 @@ or `JAVA_OPTS`, which the JVM itself doesn't read), never in `JAVA_TOOL_OPTIONS`
   the handlers can't follow (H7, H13), the setting is still applied, and the node's row says why, as `set logger`
   says it on one JVM. Missing until [#478](https://github.com/ddeuchert/logaperture/issues/478): the console
   stayed at its own level.
+- A node can join, and apply the fleet's levels, before the framework has set up its handlers: the agent on
+  Quarkus, on a small machine. So the default handlers are checked again after every verification sweep, the
+  early one at the end of Quarkus's logging setup included, and those that should follow and don't yet, do. One
+  that follows already isn't touched or audited again. Missing until
+  [#525](https://github.com/ddeuchert/logaperture/issues/525): after a restart the logger was at the fleet's
+  level, and the console dropped its records.
 
 ### `logctl` on the hub host
 

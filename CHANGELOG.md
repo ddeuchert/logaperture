@@ -103,6 +103,9 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Fixed
 
+- **After a restart, a Quarkus node's console follows the fleet's levels again.** With the agent, a node
+  that joined its fleet before Quarkus had set up its logging had the logger at the fleet's level, but the
+  console stayed at its own and dropped the records (issue #525; `doc/specs/hub.md`).
 - **`--target` from Windows passes a `"` intact.** A `--reason` (or any argument) containing a double
   quote arrived split or without its quotes when `logctl` ran on Windows, for App Service and Kubernetes
   alike; listing a Kubernetes workload's pods was affected too. App Service now sends the command on
