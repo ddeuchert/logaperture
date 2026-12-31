@@ -115,6 +115,12 @@ or an application using the package, attaches rules normally).
 already cut its startup volume to two records. A default file, rolling and an `Audit` line in
 `logctl env` can come back as a separate change.
 
+A log service that sets a line's level from its stream shows the audit trail, and LogAperture's other
+messages, as errors: Azure App Service does. That is expected for now (2026-12-30), and the guide's
+audit log page says so. It is taken up with the work to write them through the application's logging:
+[#328](https://github.com/ddeuchert/logaperture/issues/328) for the audit trail,
+[#124](https://github.com/ddeuchert/logaperture/issues/124) for the rest.
+
 ### Q7 — Every message through one writer; default level WARN
 
 **Agreed:** `core`'s ~40 and the JUL adapter's direct `System.err` prints go through `Diagnostics`
