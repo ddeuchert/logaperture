@@ -88,8 +88,9 @@ The Azure subscription and the Kubernetes context are whatever `az` and `kubectl
 `--target` doesn't add its own: the operator switches them with `az account set` and
 `kubectl config use-context`, as for any other `az` or `kubectl` command.
 
-`--instance <name>[,<name>…]` keeps only the named instances. Names are those `logctl env` shows
-(#260): the App Service instance id, or the pod name. An unknown name is an error before anything
+`--instance <name>[,<name>…]` keeps only the named instances. Names are the
+platform's own: the App Service instance id, or its first characters when one instance has them
+([`instance-identity.md`](instance-identity.md) I11, #524), or the pod name. An unknown name is an error before anything
 runs (exit 2), so a typo can't silently skip an instance.
 
 ### Listing the instances

@@ -63,6 +63,11 @@ package org.logaperture.api;
  *                          "agent"} or {@code "extension"} (the Quarkus
  *                          extension, doc/specs/quarkus-extension.md #7), or
  *                          {@code null} if unknown
+ * @param instance          which instance of a clustered application this is,
+ *                          or {@code null} -- doc/specs/instance-identity.md
+ * @param instanceSource    where {@code instance} came from, or {@code null}
+ * @param instanceId        the App Service instance id, or {@code null} on
+ *                          any other platform
  */
 public record EnvironmentReport(
         String agentVersion,
@@ -81,16 +86,17 @@ public record EnvironmentReport(
         String vendorDefaultsStatus,
         String delivery,
         String instance,
-        String instanceSource) {
+        String instanceSource,
+        String instanceId) {
 
-    /** Every field but the instance pair -- the shape before doc/specs/instance-identity.md. */
+    /** Every field but the instance's own -- the shape before doc/specs/instance-identity.md. */
     public EnvironmentReport(String agentVersion, String javaVersion, String javaVendor, String osName,
             String osVersion, String osArch, String backendName, String backendVersion, String containerName,
             String containerVersion, String diagnosticsLevel, String stateFilePath, String vendorDefaultsPath,
             String vendorDefaultsStatus, String delivery) {
         this(agentVersion, javaVersion, javaVendor, osName, osVersion, osArch, backendName, backendVersion,
                 containerName, containerVersion, diagnosticsLevel, stateFilePath, vendorDefaultsPath,
-                vendorDefaultsStatus, delivery, null, null);
+                vendorDefaultsStatus, delivery, null, null, null);
     }
 
     /** Every field but {@code delivery} -- the shape before doc/specs/quarkus-extension.md. */

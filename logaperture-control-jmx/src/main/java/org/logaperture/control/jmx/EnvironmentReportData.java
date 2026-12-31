@@ -45,19 +45,22 @@ public final class EnvironmentReportData {
     private final String delivery;
     private final String instance;
     private final String instanceSource;
+    private final String instanceId;
 
     /**
-     * Every field, including the instance pair (doc/specs/instance-identity.md I3); the narrower
+     * Every field, including the instance's own (doc/specs/instance-identity.md I3, I10); the narrower
      * constructors below stay annotated for older agents' data (logaperture-spec.md §11.1).
      */
     @ConstructorProperties({"agentVersion", "javaVersion", "javaVendor", "osName", "osVersion", "osArch",
             "backendName", "backendVersion", "containerName", "containerVersion", "diagnosticsLevel",
             "stateFilePath", "vendorDefaultsPath", "vendorDefaultsStatus", "delivery", "instance",
-            "instanceSource"})
+            "instanceSource", "instanceId"})
     public EnvironmentReportData(String agentVersion, String javaVersion, String javaVendor, String osName,
             String osVersion, String osArch, String backendName, String backendVersion, String containerName,
             String containerVersion, String diagnosticsLevel, String stateFilePath, String vendorDefaultsPath,
-            String vendorDefaultsStatus, String delivery, String instance, String instanceSource) {
+            String vendorDefaultsStatus, String delivery, String instance, String instanceSource,
+            String instanceId) {
+        this.instanceId = instanceId;
         this.instance = instance;
         this.instanceSource = instanceSource;
         this.delivery = delivery;
@@ -77,7 +80,21 @@ public final class EnvironmentReportData {
         this.stateFilePath = stateFilePath;
     }
 
-    /** Every field but the instance pair: an agent from before doc/specs/instance-identity.md. */
+    /** Every field but {@code instanceId}: a 1.1.0 alpha, which names an App Service instance by its id. */
+    @ConstructorProperties({"agentVersion", "javaVersion", "javaVendor", "osName", "osVersion", "osArch",
+            "backendName", "backendVersion", "containerName", "containerVersion", "diagnosticsLevel",
+            "stateFilePath", "vendorDefaultsPath", "vendorDefaultsStatus", "delivery", "instance",
+            "instanceSource"})
+    public EnvironmentReportData(String agentVersion, String javaVersion, String javaVendor, String osName,
+            String osVersion, String osArch, String backendName, String backendVersion, String containerName,
+            String containerVersion, String diagnosticsLevel, String stateFilePath, String vendorDefaultsPath,
+            String vendorDefaultsStatus, String delivery, String instance, String instanceSource) {
+        this(agentVersion, javaVersion, javaVendor, osName, osVersion, osArch, backendName, backendVersion,
+                containerName, containerVersion, diagnosticsLevel, stateFilePath, vendorDefaultsPath,
+                vendorDefaultsStatus, delivery, instance, instanceSource, null);
+    }
+
+    /** Every field but the instance's own: an agent from before doc/specs/instance-identity.md. */
     @ConstructorProperties({"agentVersion", "javaVersion", "javaVendor", "osName", "osVersion", "osArch",
             "backendName", "backendVersion", "containerName", "containerVersion", "diagnosticsLevel",
             "stateFilePath", "vendorDefaultsPath", "vendorDefaultsStatus", "delivery"})
@@ -141,11 +158,12 @@ public final class EnvironmentReportData {
                 report.vendorDefaultsStatus(),
                 report.delivery(),
                 report.instance(),
-                report.instanceSource());
+                report.instanceSource(),
+                report.instanceId());
     }
 
     /**
-     * Which instance of a clustered application this is: the App Service instance id, the Kubernetes
+     * Which instance of a clustered application this is: the App Service host name, the Kubernetes
      * pod name, or {@code logaperture.instanceId} (doc/specs/instance-identity.md); {@code null} when
      * there is none, or from an agent older than that spec.
      */
@@ -156,6 +174,11 @@ public final class EnvironmentReportData {
     /** {@code "azure-app-service"}, {@code "kubernetes"} or {@code "configured"}; {@code null} with no instance. */
     public String getInstanceSource() {
         return instanceSource;
+    }
+
+    /** The App Service instance id, which {@code az} takes; {@code null} on any other platform, or from an older agent. */
+    public String getInstanceId() {
+        return instanceId;
     }
 
     /**

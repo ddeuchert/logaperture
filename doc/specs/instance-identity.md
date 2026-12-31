@@ -1,6 +1,10 @@
 # Instance identity: which instance `logctl` is talking to
 
 Status: **signed off 2026-11-28, decisions I1 to I7 all agreed.** Implemented. Release `1.1.0` (moved from 1.2.0 on 2026-11-28).
+**Amended 2026-12-30:** on App Service the name is the host name, not the instance id
+(["The host name on App Service"](#amendment-the-host-name-on-app-service-524),
+[#524](https://github.com/ddeuchert/logaperture/issues/524)). Decisions I8 to I13 all agreed. Where I2 names the
+instance id, I8 replaces it.
 Issue: [#260](https://github.com/ddeuchert/logaperture/issues/260).
 Parent spec: [`doc/logaperture-spec.md`](../logaperture-spec.md) §9.7 (audit), §11.1 (component
 versioning: the MXBean and `--json` surface is additive-only within a major), §18.6 (the container
@@ -69,10 +73,10 @@ it once, here, is the agreed first step (#429 Q7).
 
 Worked out once at start, in this order. The first that gives a name wins:
 
-1. **Azure App Service:** the `WEBSITE_INSTANCE_ID` environment variable. This is the value
-   `az webapp list-instances` reports and `az webapp ssh --instance` takes, so the name `logctl`
-   shows is the one an operator types to reach that instance (to confirm on the ASE before
-   implementation).
+1. **Azure App Service**, when `WEBSITE_INSTANCE_ID` is set: the `COMPUTERNAME` environment variable, or
+   `WEBSITE_INSTANCE_ID` itself when that isn't set (I8). `WEBSITE_INSTANCE_ID` is the value
+   `az webapp list-instances` reports and `az webapp ssh --instance` takes, so it is kept and shown
+   beside the name (I9).
 2. **Kubernetes:** when `KUBERNETES_SERVICE_HOST` is set, the `HOSTNAME` environment variable, or
    `COMPUTERNAME` when `HOSTNAME` is not set (a Windows container sets only `COMPUTERNAME`). In a pod
    that is the pod name, unless the pod spec sets its own `hostname`.
@@ -97,17 +101,18 @@ exactly as given: this changes only how the name is shown.
 One more row, after `Framework/container`, only when there is a name:
 
 ```
-Instance             5c9d1e…a07f  (Azure App Service)
+Instance             lw0sdlwk00044I  (Azure App Service, id 5c9d1e…a07f)
 ```
 
-The full name is shown, not shortened, so it can be copied into `az webapp ssh --instance`. (The
+The full id is shown, not shortened, so it can be copied into `az webapp ssh --instance`. (The
 example is shortened only here.)
 
-`--json` gains two fields, `null` when there is no name:
+`--json` gains three fields, `null` when there is no name; `instanceId` is also `null` off App Service:
 
 ```json
-"instance": "5c9d1e…a07f",
-"instanceSource": "azure-app-service"
+"instance": "lw0sdlwk00044I",
+"instanceSource": "azure-app-service",
+"instanceId": "5c9d1e…a07f"
 ```
 
 ### `logctl status`
@@ -115,11 +120,11 @@ example is shortened only here.)
 The first line, before the vendor defaults and storm detection lines, only when there is a name:
 
 ```
-Instance: 5c9d1e…a07f (Azure App Service)
+Instance: lw0sdlwk00044I (Azure App Service, id 5c9d1e…a07f)
 ```
 
 Followed by a blank line, as the vendor defaults and storm detection lines are. It goes first because it says what everything below it applies to. `--json` gains the same
-`instance` and `instanceSource` fields as `env`.
+`instance`, `instanceSource` and `instanceId` fields as `env`.
 
 ### The audit line (I4)
 
@@ -136,7 +141,7 @@ existing field still matches. A parser that read everything after `reason=` as t
 
 ### On the control surface (I3)
 
-The name and its source are two more fields on `EnvironmentReportData`, added with a new
+The name, its source and the App Service id are three more fields on `EnvironmentReportData`, added with a new
 `@ConstructorProperties` constructor as `delivery` was. `status` already reads
 `environmentReport()`, so no operation is added. Against an agent older than this release the fields
 are absent, and `logctl` prints neither line.
@@ -174,3 +179,103 @@ are absent, and `logctl` prints neither line.
 - A Kubernetes namespace next to the pod name (read from the service account's mounted namespace
   file) would make the name unique across namespaces. Left out of this release; #429 and #428 know
   the namespace from their own selector.
+
+## Amendment: the host name on App Service (#524)
+
+### Functional summary
+
+After this change, the user will be able to:
+
+- See each Azure App Service instance under its short host name, such as `lw0sdlwk00044I`, in
+  `logctl status`, `logctl env`, everything `--fleet` prints, and the audit line.
+- Match a LogAperture row or audit line to the application's logs in Log Analytics, whose `Host` column
+  holds the same name.
+- Still read the full instance id in `status` and `env`, to paste into `az webapp ssh --instance`.
+- Name an instance in `--target … --instance` by the first characters of its id, not all 64.
+
+Kubernetes, a configured name and a single server are unchanged.
+
+Guide pages changed: [audit log](../../guide/reference/audit-log.md),
+[JSON output](../../guide/reference/json-output.md), [agent options](../../guide/reference/agent-options.md),
+[`logctl` reference](../../guide/reference/logctl.md) (generated),
+[Run a command on several instances](../../guide/how-to/several-instances.md),
+[Start managed instances](../../guide/fleets/managed-instances.md).
+
+### Why
+
+The instance id was chosen (I2) because it is what `az` takes. In use, it is 64 characters that match
+nothing the operator is looking at: Log Analytics names the instance by its host. Found while testing
+1.1.0 on App Service, 2026-12-30.
+
+### What App Service provides
+
+Measured on a 3-instance Linux B1 app with the built-in Java image, 2026-12-30, in the environment of
+the application's own JVM:
+
+| Variable | Example | |
+|---|---|---|
+| `WEBSITE_INSTANCE_ID` | `59ed24a7…3dca08` (64 characters) | What `az webapp list-instances` reports. |
+| `COMPUTERNAME` | `lw0sdlwk00044I` | Equal to `Host` in `AppServiceConsoleLogs`, on all 3 instances. |
+| `HOSTNAME` | `37f67d784cbe` | The container's id. Not usable. |
+
+In 11 to 16 days of that app's logs, across several restarts, each instance id was always logged with the
+same `Host`. A move to a new worker wasn't seen; both are expected to change then.
+`az webapp list-instances` returned no host name.
+
+### Behaviour
+
+- **The name.** When `WEBSITE_INSTANCE_ID` is set, the name is `COMPUTERNAME`, or the instance id when
+  `COMPUTERNAME` isn't set. The source stays `azure-app-service`. I6 applies to both values.
+- **`status` and `env`** add the id, in full, when it isn't the name itself:
+
+  ```
+  Instance: lw0sdlwk00044I (Azure App Service, id 59ed24a751a8dba3cf959441dad07d639780fe42583f0d1502d1e74f4e3dca08)
+  ```
+
+- **`--json`** and `EnvironmentReportData`: `instance` holds the host name, and a new `instanceId`
+  holds the App Service id, `null` elsewhere.
+- **The audit line**: `instance=lw0sdlwk00044I`.
+- **A fleet**: a node joins its hub under the host name, so headings, results and `list` show it. Its
+  node id, which tells apart nodes with one name (#463), is unchanged. A node that hasn't been
+  updated keeps its old name until it is.
+- **State files** (#259) keep the instance id in their name, so nothing is lost on an update.
+- **`--target`** lists instances with `az`, before it has reached any, so its headings still show the
+  id; the `Instance:` line in each `status` below gives both. `--instance` takes an id or the first
+  characters of one, when only one instance matches. More than one, or none, is an error before
+  anything runs (exit 2), naming the matches. Kubernetes names must still be given in full.
+
+Two apps on one App Service plan can run on the same worker, and then share a host name, as they share
+an instance id today.
+
+### Decisions
+
+All agreed 2026-12-30, option (a) each.
+
+| # | Decision | Options | Recommendation |
+|---|---|---|---|
+| I8 | The name on App Service | (a) The host name, falling back to the id. (b) The id, with a property to choose the host name. (c) The host name, with a property to choose the id. | **(a).** It is the name the logs use, and the id stays visible, so nobody needs a switch. Amends I2. |
+| I9 | Where the id is shown | (a) In `status`, `env` and `--json`. (b) (a) and the audit line, as `instanceId=`. | **(a).** The host name already tells instances apart in the audit, and 64 characters more on every line is what this change removes. |
+| I10 | `--json` | (a) `instance` becomes the host name, and `instanceId` is new. (b) `instance` stays the id, and `instanceHost` is new. | **(a).** `instance` stays the same name everywhere. It changes a value only alphas of 1.1 have had. After 1.1.0 it would have to be (b). |
+| I11 | What `--target … --instance` takes | (a) An id, or its first characters. (b) (a) and the host name. (c) The full id only, as now. | **(a).** `logctl` could learn the host names only by opening a tunnel to every instance first, several seconds each, before it could run anything. (b) can follow if someone needs it. |
+| I12 | State file names | (a) Keep the id. (b) Use the host name. | **(a).** (b) would lose `sticky` changes on the update, for nothing the user sees. |
+| I13 | The sample shop (`examples/azure/app-service`), which logs the id's first 8 characters | (a) Log the host name instead. (b) Leave it. | **(a).** Its log lines then match LogAperture's name and `Host`. |
+
+### Testing
+
+- **Unit (core):** the host name with both variables set; the id when `COMPUTERNAME` is missing or blank;
+  `COMPUTERNAME` alone gives no name; the state file's name is unchanged by `COMPUTERNAME`.
+- **Unit (CLI):** the `status` and `env` lines with an id, and with the id as the name; `instanceId` in
+  `--json`; an agent without the field; `--instance` by prefix: one match, several, none, a full id.
+- **Integration:** an instance with both variables shows the host name and the id in `logctl env --json`, and
+  its state file's name has the id (I12).
+- **By hand, on the App Service test environment (2026-12-30, Linux B1):** `--fleet` headings, `status`, `env`
+  and `--json` showed the host name and the id on all 3 instances; every audit line's `instance=` was equal to
+  its `Host` in Log Analytics; `--target … --instance 59ed` reached that one instance, which refused as a
+  managed node does, and an unknown id was an error before anything ran. Managed nodes keep no state file, so
+  I12 is covered by the integration test only.
+
+### Open questions
+
+- What an App Service Environment, a custom container and a Windows app set. Where `COMPUTERNAME` is
+  missing, the name falls back to the id. Where it is set but isn't the `Host` in the logs, the name is
+  still short, but doesn't match them.

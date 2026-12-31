@@ -229,7 +229,7 @@ class JsonTest {
                         + "\"containerVersion\":\"34.0.1.Final\",\"diagnosticsLevel\":\"INFO\","
                         + "\"stateFilePath\":\"/home/alice/.logaperture/instances/abc123-app.state.yaml\","
                         + "\"vendorDefaultsPath\":null,\"vendorDefaultsStatus\":null,\"delivery\":\"agent\","
-                        + "\"instance\":null,\"instanceSource\":null}",
+                        + "\"instance\":null,\"instanceSource\":null,\"instanceId\":null}",
                 Json.env(report, "0.1.0-alpha.2"));
     }
 
@@ -253,7 +253,16 @@ class JsonTest {
                 "agent", "orders-7d9f6c5b8-x2lqp", "kubernetes");
 
         assertTrue(Json.env(pod, "1.2.0").endsWith(
-                ",\"instance\":\"orders-7d9f6c5b8-x2lqp\",\"instanceSource\":\"kubernetes\"}"), Json.env(pod, "1.2.0"));
+                ",\"instance\":\"orders-7d9f6c5b8-x2lqp\",\"instanceSource\":\"kubernetes\",\"instanceId\":null}"), Json.env(pod, "1.2.0"));
+
+        EnvironmentReportData appService = new EnvironmentReportData(
+                "1.2.0", "21.0.4", "Eclipse Adoptium", "Linux", "6.10.3", "x86_64",
+                "JBoss LogManager", "3.2.2.Final", "Quarkus", "3.39.5", null, null, null, "not configured",
+                "agent", "lw0sdlwk00044I", "azure-app-service", "59ed24a751");
+        String fields = ",\"instance\":\"lw0sdlwk00044I\",\"instanceSource\":\"azure-app-service\",\"instanceId\":\"59ed24a751\"}";
+        assertTrue(Json.env(appService, "1.2.0").endsWith(fields), Json.env(appService, "1.2.0"));
+        String status = Json.status(java.util.List.of(), java.util.List.of(), appService);
+        assertTrue(status.endsWith(fields), status);
     }
 
     @Test

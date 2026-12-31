@@ -34,7 +34,9 @@ logctl status --target appservice:orders-rg/orders
 
 `logctl` lists the instances with `az webapp list-instances`. For each one, it opens a tunnel to the
 instance's SSH server with `az webapp create-remote-connection`, runs `logctl` there over `ssh` as
-`root`, and closes the tunnel. Each instance is named by its instance id, as `logctl env` shows it.
+`root`, and closes the tunnel. Each result is headed by the instance's id, which is how `az` names it.
+`logctl status` and `logctl env` show the id next to the instance's host name, the `Host` in Log
+Analytics.
 
 What it needs:
 
@@ -225,7 +227,13 @@ org.acme.orders  —           DEBUG      FOR, reverts 05:07:33 (in 29m) — "in
 1 of 1 instance done.
 ```
 
-A name that isn't one of the target's instances is an error, and nothing runs.
+On App Service, the first characters of an id are enough when only one instance has them:
+
+```sh
+logctl status --target appservice:orders-rg/orders --instance 59ed24a7
+```
+
+A name that isn't one of the target's instances, or that fits several, is an error, and nothing runs.
 
 ## When some instances fail
 

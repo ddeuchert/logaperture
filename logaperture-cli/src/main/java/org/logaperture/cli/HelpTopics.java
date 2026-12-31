@@ -370,7 +370,8 @@ final class HelpTopics {
                                     + "can be another rule on another one: `reset` and `alter rule` without an id list each "
                                     + "rule once and name the instances in the commands. A pod that isn't `Running` is "
                                     + "skipped and listed as such."),
-                    List.of(new Option("--instance <names>", "Only these instances, comma-separated."),
+                    List.of(new Option("--instance <names>", "Only these instances, comma-separated. "
+                                    + "On App Service, the first characters of an instance's id are enough."),
                             new Option("--parallel <n>", "How many instances run at once. Default 8."),
                             new Option("--instance-timeout <duration>", "How long each instance has to answer. "
                                     + "Default `2m`."),

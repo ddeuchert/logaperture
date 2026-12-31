@@ -148,7 +148,8 @@ logctl status --json
     "expiresAt": null
   },
   "instance": null,
-  "instanceSource": null
+  "instanceSource": null,
+  "instanceId": null
 }
 ```
 
@@ -567,15 +568,17 @@ reports `agent` for it. From the extension on Quarkus:
   "vendorDefaultsStatus": "not configured",
   "delivery": "extension",
   "instance": null,
-  "instanceSource": null
+  "instanceSource": null,
+  "instanceId": null
 }
 ```
 
-From 1.1 the object ends with `instance` and `instanceSource`: which instance of a clustered
-application this is, and where the name came from. `instanceSource` is `azure-app-service` (the
-App Service instance id), `kubernetes` (the pod name) or `configured`
-([`-Dlogaperture.instanceId`](agent-options.md#system-properties)). Both are `null` on a server
-with no instance name, and from an agent older than 1.1. From a Logback application in a
+From 1.1 the object ends with `instance`, `instanceSource` and `instanceId`: which instance of a
+clustered application this is, where the name came from, and its id. `instanceSource` is
+`azure-app-service` (the App Service host name), `kubernetes` (the pod name) or `configured`
+([`-Dlogaperture.instanceId`](agent-options.md#system-properties)). `instanceId` is the App Service
+instance id, which `az webapp ssh --instance` takes, and `null` anywhere else. All three are `null` on
+a server with no instance name, and from an agent older than 1.1. From a Logback application in a
 Kubernetes pod:
 
 ```json
@@ -597,7 +600,8 @@ Kubernetes pod:
   "vendorDefaultsStatus": "not configured",
   "delivery": "agent",
   "instance": "orders-7d9f6c5b8-x2lqp",
-  "instanceSource": "kubernetes"
+  "instanceSource": "kubernetes",
+  "instanceId": null
 }
 ```
 

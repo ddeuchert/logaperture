@@ -126,7 +126,7 @@ final class TargetMode extends Mode implements AutoCloseable {
         List<String> options = new ArrayList<>(request.modeOptions());
         List<String> only = line.instances() != null ? line.instances()
                 : request.instances().isEmpty() ? null
-                : listing.instances().stream().filter(request.instances()::contains).toList();
+                : listing.instances(); // already cut down to --instance, with the names in full
         if (only != null) {
             options.add("--instance");
             options.add(String.join(",", only));

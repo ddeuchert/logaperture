@@ -1899,6 +1899,33 @@ class CommandsTest {
                 text);
     }
 
+    /** doc/specs/instance-identity.md I8, I9: the host name, and the id unless it is the name itself. */
+    @Test
+    void anAppServiceInstance_isShownByItsHostNameWithItsId() {
+        mbean.environmentReport = appService("lw0sdlwk00044I", "59ed24a751");
+        assertEquals(CliError.OK, run(Commands.env(false)));
+        assertEquals(CliError.OK, run(Commands.status(false)));
+        String text = output();
+        assertTrue(text.contains("lw0sdlwk00044I  (Azure App Service, id 59ed24a751)"), text);
+        assertTrue(text.contains("Instance: lw0sdlwk00044I (Azure App Service, id 59ed24a751)"), text);
+    }
+
+    @Test
+    void anAppServiceInstanceNamedByItsId_showsItOnce() {
+        for (String id : new String[] {"59ed24a751", null}) { // null: an agent from before instanceId
+            mbean.environmentReport = appService("59ed24a751", id);
+            assertEquals(CliError.OK, run(Commands.status(false)));
+            assertFalse(output().contains(", id "), output());
+            assertTrue(output().contains("Instance: 59ed24a751 (Azure App Service)"), output());
+        }
+    }
+
+    private static org.logaperture.control.jmx.EnvironmentReportData appService(String name, String id) {
+        return new org.logaperture.control.jmx.EnvironmentReportData(
+                "1.1.0", "21.0.4", "Eclipse Adoptium", "Linux", "6.10.3", "x86_64",
+                null, null, null, null, null, null, null, "not configured", "agent", name, "azure-app-service", id);
+    }
+
     @Test
     void env_json_isAFlatObjectIncludingLogctlsOwnVersion() {
         mbean.environmentReport = new org.logaperture.control.jmx.EnvironmentReportData(

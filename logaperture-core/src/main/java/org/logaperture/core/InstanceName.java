@@ -24,7 +24,7 @@ import java.util.function.UnaryOperator;
  * {@code logctl status}, {@code logctl env} and the audit line; worked out once when the agent or the
  * Quarkus extension starts (I7).
  *
- * <p>Order (I1, I2): the Azure App Service instance id, then the Kubernetes pod name ({@code HOSTNAME},
+ * <p>Order (I1, I2, I8): on Azure App Service the host name, or the instance id when there is none, then the Kubernetes pod name ({@code HOSTNAME},
  * or {@code COMPUTERNAME} in a Windows container), then the
  * {@code logaperture.instanceId} system property, which otherwise only names the state file
  * ({@link InstanceIdentity}). A platform name wins over the property because the property is often the
@@ -33,8 +33,10 @@ import java.util.function.UnaryOperator;
  * @param name   the name as shown: whitespace and control characters replaced by {@code _}, at most
  *               {@value #MAX_LENGTH} characters (I6)
  * @param source {@link #AZURE_APP_SERVICE}, {@link #KUBERNETES} or {@link #CONFIGURED}
+ * @param id     the App Service instance id, which {@code az} takes, shown as {@code name} is (I9); the same as
+ *               {@code name} when there is no host name, and {@code null} for any other source
  */
-public record InstanceName(String name, String source) {
+public record InstanceName(String name, String source, String id) {
 
     public static final String AZURE_APP_SERVICE = "azure-app-service";
     public static final String KUBERNETES = "kubernetes";
@@ -46,12 +48,20 @@ public record InstanceName(String name, String source) {
     static final String APP_SERVICE_VARIABLE = "WEBSITE_INSTANCE_ID";
     static final String KUBERNETES_MARKER_VARIABLE = "KUBERNETES_SERVICE_HOST";
     static final String HOSTNAME_VARIABLE = "HOSTNAME";
-    /** What a Windows container sets in place of {@code HOSTNAME}: the pod name on a Windows node. */
-    static final String WINDOWS_HOSTNAME_VARIABLE = "COMPUTERNAME";
+    /**
+     * What a Windows container sets in place of {@code HOSTNAME}: the pod name on a Windows node. App Service sets it
+     * too, on Linux as well: the host name its logs carry, where {@code HOSTNAME} is only the container's id (I8).
+     */
+    static final String COMPUTER_NAME_VARIABLE = "COMPUTERNAME";
 
     public InstanceName {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(source, "source");
+    }
+
+    /** A name from anywhere but App Service. */
+    public InstanceName(String name, String source) {
+        this(name, source, null);
     }
 
     /** This JVM's instance name, from its environment variables and system properties. */
@@ -66,12 +76,14 @@ public record InstanceName(String name, String source) {
     static Optional<InstanceName> resolve(UnaryOperator<String> environment, UnaryOperator<String> properties) {
         String appService = environment.apply(APP_SERVICE_VARIABLE);
         if (present(appService)) {
-            return Optional.of(new InstanceName(display(appService), AZURE_APP_SERVICE));
+            String host = environment.apply(COMPUTER_NAME_VARIABLE);
+            return Optional.of(new InstanceName(display(present(host) ? host : appService), AZURE_APP_SERVICE,
+                    display(appService)));
         }
         if (present(environment.apply(KUBERNETES_MARKER_VARIABLE))) {
             String hostname = environment.apply(HOSTNAME_VARIABLE);
             if (!present(hostname)) {
-                hostname = environment.apply(WINDOWS_HOSTNAME_VARIABLE);
+                hostname = environment.apply(COMPUTER_NAME_VARIABLE);
             }
             if (present(hostname)) {
                 return Optional.of(new InstanceName(display(hostname), KUBERNETES));

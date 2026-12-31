@@ -80,8 +80,8 @@ argument is skipped with a warning in the log; the agent still starts.
     already part of its state file's name.
 
     It also names the instance in `logctl status`, `logctl env` and the [audit trail](audit-log.md),
-    but only where the platform gives no name of its own. On Azure App Service the instance id
-    (`WEBSITE_INSTANCE_ID`) is used, and in a Kubernetes pod the pod name (`HOSTNAME`, or
+    but only where the platform gives no name of its own. On Azure App Service the host name
+    (`COMPUTERNAME`) is used, or the instance id when there is none, and in a Kubernetes pod the pod name (`HOSTNAME`, or
     `COMPUTERNAME` in a Windows container); both win over this option, which is often set the same on
     every instance. A pod spec that sets its own `hostname` shows that instead of the pod name. Spaces,
     control characters and invisible characters in the name are shown as `_`.

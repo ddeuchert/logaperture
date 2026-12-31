@@ -26,7 +26,7 @@ One line per change:
 | `previous`, `new` | The value before and after. For a rule, its id, action and options. `<inherited>` means the logger has no level of its own. |
 | `reason` | The `--reason` given, or empty. |
 | `origin` | Only on a change made by a recipe (which one), or on a default handler that started following a `set logger` (`follows <logger>`). |
-| `instance` | Only when the instance has a name: which instance the change was made on. The Azure App Service instance id, the Kubernetes pod name, or [`-Dlogaperture.instanceId`](agent-options.md#system-properties) when it is set, on a single server too. Always last on the line. |
+| `instance` | Only when the instance has a name: which instance the change was made on. The Azure App Service host name (the `Host` in Log Analytics), the Kubernetes pod name, or [`-Dlogaperture.instanceId`](agent-options.md#system-properties) when it is set, on a single server too. Always last on the line. |
 
 The target labels let you search for one kind of change: `grep 'handler='` finds every handler
 change without matching a logger that happens to share a name.

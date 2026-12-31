@@ -90,7 +90,7 @@ The fleet's settings stay when the server's logging is changed under them, as on
 
 ## Name each instance
 
-Each instance shows under a name: the App Service instance id, the Kubernetes pod name, or
+Each instance shows under a name: the App Service host name, the Kubernetes pod name, or
 `-Dlogaperture.instanceId` when you set it; on WildFly, then `jboss.node.name`; otherwise the host's
 name. Instances that share a host need `-Dlogaperture.instanceId` to be told apart, or, on WildFly,
 their own `-Djboss.node.name`.
