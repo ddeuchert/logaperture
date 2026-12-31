@@ -6,17 +6,18 @@
     not a promise.
 
 1.0 supports WildFly and Logback. 1.1 is about reaching the applications that aren't there yet, and about
-trying LogAperture without committing to it first. The first 1.1.0 pre-release, **1.1.0-alpha.1**, came out on
-30 November 2026, and 1.1.0 itself follows it. Its release notes say exactly what it carries. This guide stays on
+trying LogAperture without committing to it first. The latest 1.1.0 pre-release, **1.1.0-alpha.2**, came out on
+31 December 2026, and 1.1.0 itself follows it. Its release notes say exactly what it carries. This guide stays on
 1.0 until 1.1.0 is out.
 
 !!! tip "Try it early"
-    You don't have to wait for 1.1.0. **1.1.0-alpha.1** is out: download it from its
-    [GitHub release](https://github.com/ddeuchert/logaperture/releases/tag/v1.1.0-alpha.1), or take
-    `org.logaperture:logaperture-agent:1.1.0-alpha.1` and `logaperture-cli` from Maven Central. Its guide is at
+    You don't have to wait for 1.1.0. **1.1.0-alpha.2** is out: download it from its
+    [GitHub release](https://github.com/ddeuchert/logaperture/releases/tag/v1.1.0-alpha.2), or take
+    `org.logaperture:logaperture-agent:1.1.0-alpha.2` and `logaperture-cli` from Maven Central. Its guide is at
     [logaperture.org/1.1](https://logaperture.org/1.1/), also in this guide's version menu. It is a pre-release:
-    try it, but not in production. Tell us how it went in
-    [Discussions](https://github.com/ddeuchert/logaperture/discussions).
+    try it, but not in production. New in it is LogAperture Hub, which
+    [manages the logging of a whole fleet](https://logaperture.org/1.1/fleets/) of instances from one place.
+    Tell us how it went in [Discussions](https://github.com/ddeuchert/logaperture/discussions).
 
     The in-progress guide for what comes after it is at [logaperture.org/dev](https://logaperture.org/dev/), and
     changes as work lands.
