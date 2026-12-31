@@ -2059,8 +2059,7 @@ the console is readable again.</p>
 <div class="highlight"><pre><span></span><code>r3   org.logaperture.sample.work.Worker → trim   (FOR, reverts 05:27:09 local — in 3h 59m)
 </code></pre></div>
 <p>Each matching <code>IOException</code> is still logged, with its top three frames and a marker saying how many
-were cut. Without <code>--frames</code>, the exception is one line. A <code>trim</code> rule needs no matcher: <code>logctl add
-rule trim com.acme.Worker --below WARN</code> shortens every trace from that logger below <code>WARN</code>.</p>
+were cut. Without <code>--frames</code>, the exception is one line. A <code>trim</code> rule needs no matcher: <code>logctl add rule trim com.acme.Worker --below WARN</code> shortens every trace from that logger below <code>WARN</code>.</p>
 <p>The <code>'*.Worker'</code> pattern adds one rule to every logger now matching it. On a terminal, <code>logctl</code> lists
 them to pick from; <code>--yes</code> takes all of them.</p>
 <h2 id="matching-on-the-exception">Matching on the exception<a class="headerlink" href="#matching-on-the-exception" title="Permanent link">&para;</a></h2>

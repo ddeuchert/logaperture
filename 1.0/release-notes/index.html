@@ -2690,8 +2690,10 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 <h2 id="unreleased"><a href="https://github.com/ddeuchert/logaperture/compare/v1.0.0...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong><code>--json</code> no longer asks a question.</strong> On a terminal, <code>logctl set logger '&lt;pattern&gt;' &lt;level&gt;
-  --json</code> listed the matching loggers and asked which to change, printing the questions ahead of the
+<li><strong>Storm detection counts each record once on <code>java.util.logging</code> and WildFly.</strong> A record that reached
+  several handlers was counted once for each, and twice for a file handler, so a console and a file handler
+  made one record three events: storms were found sooner and reported larger than they were (issue #500).</li>
+<li><strong><code>--json</code> no longer asks a question.</strong> On a terminal, <code>logctl set logger '&lt;pattern&gt;' &lt;level&gt; --json</code> listed the matching loggers and asked which to change, printing the questions ahead of the
   JSON. It now fails with exit code 2 and asks for <code>--yes</code>, as it already did off a terminal and as
   the guide describes. A script that adds <code>--yes</code> is unaffected (issue #422).</li>
 <li><strong>WildFly: <code>logctl handler</code> and <code>logctl set default-handler</code> no longer accept a handler's
@@ -2874,8 +2876,7 @@ renames from the 1.0 review of commands and <code>--json</code> output.</p>
 </li>
 <li>
 <p><strong><code>logctl set logger &lt;name&gt; &lt;level&gt; --force</code></strong> also sets the loggers under <code>&lt;name&gt;</code> that have a
-  level of their own, which the logging framework never lets inherit. After <code>set logger com.acme
-  TRACE</code>, <code>com.acme.other</code> configured at <code>INFO</code> stays at <code>INFO</code>. With <code>--force</code> it goes to <code>TRACE</code>
+  level of their own, which the logging framework never lets inherit. After <code>set logger com.acme TRACE</code>, <code>com.acme.other</code> configured at <code>INFO</code> stays at <code>INFO</code>. With <code>--force</code> it goes to <code>TRACE</code>
   too, and <code>reset logger com.acme</code> puts it back to <code>INFO</code>. A logger you set yourself is kept, and so
   is anything changed since the force. Without <code>--force</code>, <code>set logger</code> now ends with a note naming
   the loggers that didn't follow and the command that sets them too. Guided <code>set logger</code> asks.
@@ -2902,8 +2903,7 @@ renames from the 1.0 review of commands and <code>--json</code> output.</p>
   came from. Applying it again replaces its rules rather than adding them twice (issue #92).</li>
 <li><strong><code>logctl reset recipe &lt;id&gt;</code></strong> — switch it off: puts back every change that still carries the
   recipe, leaving anything changed by hand since alone; sticky ones need <code>--include-sticky</code>. Works
-  for a recipe whose library has since been undeployed. On a terminal, <code>logctl apply</code> and <code>logctl
-  reset recipe</code> alone pick from a list (issue #92).</li>
+  for a recipe whose library has since been undeployed. On a terminal, <code>logctl apply</code> and <code>logctl reset recipe</code> alone pick from a list (issue #92).</li>
 <li><strong>Vendor defaults file: <code>namespace:</code> and <code>recipes:</code></strong>, and multi-line text written as YAML's
   <code>key: |</code> block text (issue #92). <code>logctl export vendor-defaults</code> carries both sections over.</li>
 </ul>
@@ -2919,8 +2919,7 @@ renames from the 1.0 review of commands and <code>--json</code> output.</p>
 </li>
 <li>
 <p><strong><code>logctl --help</code> is a one-screen overview</strong>: every command form, the options every command
-  takes, and how tiers work. The per-command options and explanations moved to <code>logctl help
-  &lt;command&gt;</code>. A usage error now shows only the forms of the command you typed, not the whole help
+  takes, and how tiers work. The per-command options and explanations moved to <code>logctl help &lt;command&gt;</code>. A usage error now shows only the forms of the command you typed, not the whole help
   (issue #159).</p>
 </li>
 <li>
@@ -2936,8 +2935,7 @@ renames from the 1.0 review of commands and <code>--json</code> output.</p>
   still print <code>logger=</code>. If you grep the audit log for <code>logger=</code> to find handler changes, grep
   <code>handler=</code> instead.</li>
 <li><strong>Much quieter startup and drop summaries</strong> (issue #123; <code>doc/specs/quieter-output.md</code>). A start
-  prints one line, <code>[logaperture] LogAperture &lt;version&gt; active (WildFly): vendor defaults &lt;file&gt;
-  (…); N sticky settings restored</code>, in place of several INFO lines. Loading a vendor defaults file
+  prints one line, <code>[logaperture] LogAperture &lt;version&gt; active (WildFly): vendor defaults &lt;file&gt; (…); N sticky settings restored</code>, in place of several INFO lines. Loading a vendor defaults file
   is audited once, with the file's SHA-256, and a restart's resume once, with counts -- no longer
   one record per entry. Drop summaries are one line for every rule, every 10 minutes
   (<code>-Dlogaperture.drop.summaryInterval</code>), none during the first interval; on WildFly they go
@@ -2980,12 +2978,10 @@ renames from the 1.0 review of commands and <code>--json</code> output.</p>
   the timestamp (issue #171).</li>
 <li><strong><code>--message-contains</code> matches the message as logged on WildFly.</strong> For JBoss Logging's
   printf-style messages (<code>debugf</code>, <code>infof</code>, message loggers), <code>drop</code> and <code>trim</code> rules matched the
-  message template instead: <code>--message-contains "/health"</code> never matched <code>Matched default handler
-  path /health</code>, and <code>--message-contains "path %s"</code> matched every path. Plain <code>java.util.logging</code>
+  message template instead: <code>--message-contains "/health"</code> never matched <code>Matched default handler path /health</code>, and <code>--message-contains "path %s"</code> matched every path. Plain <code>java.util.logging</code>
   messages were unaffected (issue #173).</li>
 <li><strong><code>logctl storms</code> shows each storm's sample with its message as logged, and says which event it
-  is.</strong> The event shown under a storm had its message as a template (<code>Matched default handler path
-  %s</code> rather than <code>… path /x997</code>) for JBoss Logging's printf-style messages on WildFly, and was
+  is.</strong> The event shown under a storm had its message as a template (<code>Matched default handler path %s</code> rather than <code>… path /x997</code>) for JBoss Logging's printf-style messages on WildFly, and was
   labelled the first occurrence although it is the event that crossed the storm threshold, timed
   after the storm's start. It is now labelled <code>sample (event #1,000, when the storm was detected)</code>,
   and <code>--json</code> adds <code>sampleEventNumber</code> beside <code>firstOccurrence</code> (issue #169).</li>
@@ -3059,8 +3055,7 @@ formats may still change between builds without a migration path.</p>
   delayed. <code>logctl doctor</code> adds a one-line pointer while a storm is ongoing (issue #26;
   <code>doc/specs/storm-detection.md</code>).</li>
 <li><strong><code>logctl add rule drop &lt;logger&gt; …</code></strong> — stop a known-noisy message from being logged without
-  touching its logger's level, e.g. <code>add rule drop com.acme.batch.Worker --message-contains "This
-  happens a lot"</code>. Match on the log message (<code>--message-contains</code>, <code>--message-contains-ignore-case</code>),
+  touching its logger's level, e.g. <code>add rule drop com.acme.batch.Worker --message-contains "This happens a lot"</code>. Match on the log message (<code>--message-contains</code>, <code>--message-contains-ignore-case</code>),
   the exception (<code>--throwable</code>, <code>--throwable-message-contains</code>, <code>--any-cause</code>), or both; at least one
   is required. Only events below <code>--below</code> (default <code>ERROR</code>) are dropped, and FATAL never is. One
   full event is let through every 5 minutes (<code>--sample-full &lt;duration&gt;</code>, or <code>--no-sample-full</code>),
@@ -3093,10 +3088,8 @@ formats may still change between builds without a migration path.</p>
   defaults until restart; a plain <code>reset</code> puts the vendor default back (issue #94;
   <code>doc/specs/reset-to-native.md</code>). The layers and terms (native configuration, vendor defaults,
   baseline, override, effective level) are now defined in one place, spec §6.6.</li>
-<li><strong><code>logctl alter rule &lt;id&gt;</code></strong> — change a rule in place, giving only what changes: <code>alter rule r3
-  --below WARN</code>, <code>alter rule r3 --message-contains green</code>. It keeps its id; the <code>--no-</code> options
-  (<code>--no-throwable</code>, <code>--no-message-contains</code>, …) remove an optional part, and a tier (<code>alter rule
-  r3 sticky</code>) changes how long it lasts. The hit count starts over when what the rule matches
+<li><strong><code>logctl alter rule &lt;id&gt;</code></strong> — change a rule in place, giving only what changes: <code>alter rule r3 --below WARN</code>, <code>alter rule r3 --message-contains green</code>. It keeps its id; the <code>--no-</code> options
+  (<code>--no-throwable</code>, <code>--no-message-contains</code>, …) remove an optional part, and a tier (<code>alter rule r3 sticky</code>) changes how long it lasts. The hit count starts over when what the rule matches
   changes. A vendor rule can be altered too: <code>reset rule vendor:&lt;id&gt;</code> puts the vendor's definition
   back, and <code>reset rule vendor:&lt;id&gt; --to-native</code> switches it off until restart (issue #96;
   <code>doc/specs/alter-rule.md</code>).</li>
@@ -3111,8 +3104,7 @@ formats may still change between builds without a migration path.</p>
   log lists what was handed over. Exported entries carry a <code>stateId:</code> line for this (issue #107;
   <code>doc/specs/export-round-trip.md</code>).</li>
 <li><strong><code>logctl list rules --verbose</code></strong> — adds an <code>EXPRESSION</code> column: each rule's defining options,
-  written as <code>add rule drop|trim</code> takes them (e.g. <code>--message-contains "Can't connect"
-  --throwable java.net.ConnectException --below WARN --sample-full 5m</code>), with every default spelled
+  written as <code>add rule drop|trim</code> takes them (e.g. <code>--message-contains "Can't connect" --throwable java.net.ConnectException --below WARN --sample-full 5m</code>), with every default spelled
   out and shell-safe quoting. <code>list rules --json</code> always includes it as <code>expression</code> (issue #98;
   <code>doc/specs/list-rules-verbose.md</code>).</li>
 <li><strong>Guided <code>logctl add rule</code></strong> — on a terminal, leave out anything <code>add rule</code> needs and it asks.
@@ -3132,8 +3124,7 @@ formats may still change between builds without a migration path.</p>
   array (issue #104).</li>
 <li><strong>Guided <code>logctl list</code> and <code>logctl set</code></strong> — on a terminal, <code>logctl list</code> alone asks whether to
   list loggers, handlers or rules; for loggers, typing a name such as <code>Deployer</code> finds every
-  matching logger, not only overridden ones. <code>logctl set</code> alone, <code>set logger Deployer</code>, <code>set
-  handler</code> and <code>set default-handler</code> ask for whatever is missing. Loggers and handlers are picked
+  matching logger, not only overridden ones. <code>logctl set</code> alone, <code>set logger Deployer</code>, <code>set handler</code> and <code>set default-handler</code> ask for whatever is missing. Loggers and handlers are picked
   from a numbered list that shows each one's current level, and the equivalent one-line command is
   printed before anything changes. Scripts, <code>--yes</code> and <code>--json</code> never prompt (issue #116;
   <code>doc/specs/guided-commands.md</code>).</li>
