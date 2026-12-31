@@ -91,7 +91,7 @@ AppServiceConsoleLogs
          Target = coalesce(extract(@"logger=(\S+)", 1, ResultDescription), strcat("handler ", extract(@"handler=(\S+)", 1, ResultDescription))),
          Change = strcat(extract(@"previous=(\S+)", 1, ResultDescription), " -> ", extract(@"new=(\S+)", 1, ResultDescription)),
          Reason = extract(@"reason=(.*?)( fleet=| instance=|$)", 1, ResultDescription),
-         Instance = substring(extract(@"instance=(\S+)", 1, ResultDescription), 0, 8)
+         Instance = extract(@"instance=(\S+)", 1, ResultDescription)
 | summarize Instances = make_set(Instance) by bin(TimeGenerated, 1m), Action, Source, Target, Change, Reason
 | order by TimeGenerated desc
 ```
@@ -117,7 +117,7 @@ recent times.
 ```kusto
 AppServiceConsoleLogs
 | where TimeGenerated > ago(15m)
-| parse ResultDescription with * " " * " " Node " " *
-| where Node matches regex "^[0-9a-f]{8}$"
+| extend Node = extract(@"^\d{4}-\d\d-\d\d [0-9:,]+ (\S+) +[A-Z]+ +\[", 1, ResultDescription)
+| where isnotempty(Node)
 | summarize LastLine = max(TimeGenerated), Lines = count() by Node, Host
 ```
