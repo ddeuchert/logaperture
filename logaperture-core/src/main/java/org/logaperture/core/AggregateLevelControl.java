@@ -1774,6 +1774,8 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
      * is the mechanism that re-wraps a handler a framework silently replaced,
      * the same floor level-control overrides already rely on here.
      *
+     * <p>Then runs what {@link #afterVerificationSweep} was given.
+     *
      * @return total overrides re-applied across all contexts, loggers and handlers alike
      */
     public int verificationSweep(Instant now) {
@@ -1786,7 +1788,18 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
                 handlerLevelInstalled = true;
             }
         }
+        afterVerificationSweep.run();
         return reapplied;
+    }
+
+    private volatile Runnable afterVerificationSweep = () -> { };
+
+    /**
+     * What to run at the end of every verification sweep, on its thread, holding no lock: the framework may have set up
+     * its handlers since the last one (doc/specs/hub.md "Settings on a managed node", #525). Must not throw.
+     */
+    public void afterVerificationSweep(Runnable task) {
+        this.afterVerificationSweep = java.util.Objects.requireNonNull(task, "task");
     }
 
     /**

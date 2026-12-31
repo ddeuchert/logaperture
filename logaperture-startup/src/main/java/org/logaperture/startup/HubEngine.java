@@ -26,6 +26,7 @@ import org.logaperture.api.RuleAttachOptions;
 import org.logaperture.api.SampleFullPolicy;
 import org.logaperture.api.SetLevelOptions;
 import org.logaperture.api.SetLevelResult;
+import org.logaperture.bridge.Diagnostics;
 import org.logaperture.core.AggregateLevelControl;
 import org.logaperture.core.CallOrigin;
 import org.logaperture.core.CapabilityDeniedException;
@@ -85,6 +86,8 @@ final class HubEngine implements NodeEngine {
      * when a handler setting ends (doc/specs/hub-more-commands.md M5).
      */
     private final java.util.Set<String> followingLoggers = ConcurrentHashMap.newKeySet();
+    /** The fleet revision last applied here, for what a sweep makes follow. */
+    private volatile long appliedRevision;
     /** The agent's control surface, as an MXBean registered nowhere: reads run against it (slice 4). */
     private final StandardMBean surface;
     /** The link's findings for the read running now; reads run one at a time, on the link's read thread. */
@@ -97,6 +100,26 @@ final class HubEngine implements NodeEngine {
         this.containerId = containerId;
         this.surface = surface(new LevelControlMXBeanImpl(engine, engine, engine, engine, engine, engine, engine,
                 engine, org.logaperture.core.RecipeOperations.none()));
+        engine.afterVerificationSweep(this::followWhatIsThereNow);
+    }
+
+    /**
+     * The fleet's levels can be applied before the framework has set up its handlers: a node that joins while Quarkus
+     * starts (#525). So every sweep, the early one included, has the default handlers follow that don't yet; one that
+     * follows already is left as it is. Never throws: {@link #run} turns a failure into an outcome.
+     */
+    private synchronized void followWhatIsThereNow() {
+        if (followingLoggers.isEmpty()) {
+            return;
+        }
+        Supplier<Outcome> followThem = () -> {
+            followAgain();
+            return Outcome.applied();
+        };
+        Outcome outcome = run(appliedRevision, null, null, followThem);
+        if (outcome.result() != Result.APPLIED) {
+            Diagnostics.debug("the default handlers couldn't follow the fleet's levels: " + outcome.message());
+        }
     }
 
     /**
@@ -222,7 +245,8 @@ final class HubEngine implements NodeEngine {
     }
 
     @Override
-    public Outcome apply(Setting setting, Duration timeLeft, long revision) {
+    public synchronized Outcome apply(Setting setting, Duration timeLeft, long revision) {
+        appliedRevision = revision;
         if (engine.contextCount() == 0) {
             return Outcome.waiting("No logging context yet.");
         }
@@ -418,7 +442,7 @@ final class HubEngine implements NodeEngine {
     }
 
     @Override
-    public Outcome remove(Setting setting, long revision, String request, String operator) {
+    public synchronized Outcome remove(Setting setting, long revision, String request, String operator) {
         Supplier<Outcome> removeIt = () -> {
             if (setting.kind() == Setting.Kind.LEVEL) {
                 engine.resetLogger(setting.logger(), true);
@@ -457,7 +481,7 @@ final class HubEngine implements NodeEngine {
      * fleet still raises has its default handlers follow again.
      */
     @Override
-    public void ended(Setting setting, long revision) {
+    public synchronized void ended(Setting setting, long revision) {
         if (setting.kind() == Setting.Kind.STORMS) {
             Supplier<Outcome> asStarted = () -> {
                 stormsAsStarted();

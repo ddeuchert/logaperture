@@ -20,7 +20,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -31,6 +34,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -109,6 +114,53 @@ class ManagedQuarkusIT {
         app.destroy(); // SIGTERM: Quarkus runs the extension's stop, which stops the client first (Q9)
         assertTrue(app.waitFor(30, TimeUnit.SECONDS), output());
         await(() -> testHub.hub.nodes().connected("orders") == 0, "the goodbye ends the session (C9)");
+    }
+
+    /**
+     * #525: on a small machine the agent joins, and takes the fleet's level, before Quarkus has set up its handlers.
+     * The console follows the level once they are there, audited once. Quarkus is held up here by a configuration
+     * source that answers only when the node has joined.
+     */
+    @Test
+    void aNodeThatJoinsBeforeQuarkusLoggingIsReady_hasTheConsoleFollowTheFleetsLevel() throws Exception {
+        String agent = "-javaagent:" + System.getProperty("logaperture.agent.jar") + "=--hub=" + testHub.url("Orders")
+                + ",--hub-pin=" + testHub.pin + ",--hub-token-file=" + tokenFile;
+        String console = "-Dquarkus.log.console.level=INFO";
+        app = startApp(List.of(agent), console);
+        await(() -> testHub.hub.nodes().connected("orders") == 1, "the node joins");
+        String self = Long.toString(ProcessHandle.current().pid());
+        Ran set = logctl("--pid", self, "--fleet", "Orders", "set", "logger", WORKER, "TRACE", "sticky");
+        assertEquals(0, set.exitCode(), set.stdout() + set.stderr());
+        app.destroy();
+        assertTrue(app.waitFor(30, TimeUnit.SECONDS), output());
+        await(() -> testHub.hub.nodes().connected("orders") == 0, "the node leaves");
+
+        AtomicBoolean joinedFirst = new AtomicBoolean();
+        HttpServer slowConfig = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        HttpHandler answerOnceJoined = exchange -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!output().contains("connected to fleet Orders") && System.nanoTime() < deadline) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            }
+            joinedFirst.set(output().contains("connected to fleet Orders"));
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        };
+        slowConfig.createContext("/", answerOnceJoined);
+        slowConfig.start();
+        try {
+            app = startApp(List.of(agent), console, "-Dquarkus.config.locations=http://127.0.0.1:"
+                    + slowConfig.getAddress().getPort() + "/slow.properties");
+            assertTrue(joinedFirst.get(), "the node joined before Quarkus had its configuration: " + output());
+            await(() -> output().contains("follows " + WORKER), "the console follows");
+            Thread.sleep(1_500); // several of the startup sweeps, every 250 ms
+        } finally {
+            slowConfig.stop(0);
+        }
+        assertEquals(1, output().lines().filter(line -> line.contains("handler=console")
+                && line.contains("follows " + WORKER)).count(), output());
+        assertTrue(get("/log?tag=again").contains("trace=true"), "TRACE reaches the application");
+        await(() -> output().contains("again"), "and the console");
     }
 
     /**
