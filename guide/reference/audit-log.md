@@ -8,6 +8,26 @@ The audit trail goes to the JVM's standard error, so on WildFly it appears on th
 to a file of its own with `-Dlogaperture.audit.file=<path>`; LogAperture appends to the file.
 Rules can't drop audit lines: they don't go through the application's logging.
 
+### Audit lines can show as errors
+
+An audit line has no level of its own. A log service that sets the level from the stream a line came
+from shows audit lines as errors, because they are on standard error. Azure App Service does: in Log
+Analytics, their `Level` in `AppServiceConsoleLogs` is `Error`, and the application's own lines on
+standard output are `Informational`. LogAperture's other messages, which start with `[logaperture]`,
+show as errors too, routine ones such as `connected to fleet orders` included. This is expected, and
+doesn't mean that anything went wrong.
+
+If you count errors or alert on them, leave these lines out. In Log Analytics, for example:
+
+```
+AppServiceConsoleLogs
+| where Level == "Error"
+| where not(ResultDescription startswith "[logaperture-audit]")
+| where not(ResultDescription startswith "[logaperture]") or ResultDescription startswith "[logaperture] WARN" or ResultDescription startswith "[logaperture] ERROR"
+```
+
+This keeps LogAperture's own warnings and errors. Or send the audit trail to a file, as above.
+
 ## Format
 
 One line per change:

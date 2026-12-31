@@ -76,8 +76,9 @@ install_shop() {
   wait_fleet 120
 }
 queries() {
-  # App Service records every console line as "Informational", one row a line. So the level, logger and instance come from
-  # the line. A stack trace's lines have only Azure's Host, so theirs comes from the other lines of the same Host.
+  # App Service sets a console line's level from its stream: "Informational" for stdout, "Error" for stderr, one row a
+  # line. So the level, logger and instance come from the line. A stack trace's lines have only Azure's Host, so theirs
+  # comes from the other lines of the same Host.
   query shop_logs "0. shop_logs (function the others use)" 'let lines = AppServiceConsoleLogs
 | extend P = extract_all(@"^\d{4}-\d\d-\d\d [0-9:,]+ (\S+) +([A-Z]+) +\[([^\]]+)\] \([^)]*\) (.*)$", ResultDescription)[0]
 | extend Node = tostring(P[0]), LogLevel = tostring(P[1]), Logger = tostring(P[2]), Message = tostring(P[3]);
