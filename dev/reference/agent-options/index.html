@@ -2722,8 +2722,8 @@ started from; two JVMs started from the same directory need different names, or 
 can't keep <code>sticky</code> changes. On Azure App Service you don't need it for this: each instance's id is
 already part of its state file's name.</p>
 <p>It also names the instance in <code>logctl status</code>, <code>logctl env</code> and the <a href="../audit-log/">audit trail</a>,
-but only where the platform gives no name of its own. On Azure App Service the instance id
-(<code>WEBSITE_INSTANCE_ID</code>) is used, and in a Kubernetes pod the pod name (<code>HOSTNAME</code>, or
+but only where the platform gives no name of its own. On Azure App Service the host name
+(<code>COMPUTERNAME</code>) is used, or the instance id when there is none, and in a Kubernetes pod the pod name (<code>HOSTNAME</code>, or
 <code>COMPUTERNAME</code> in a Windows container); both win over this option, which is often set the same on
 every instance. A pod spec that sets its own <code>hostname</code> shows that instead of the pod name. Spaces,
 control characters and invisible characters in the name are shown as <code>_</code>.</p>

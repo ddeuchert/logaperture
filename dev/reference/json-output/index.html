@@ -3498,7 +3498,8 @@ vendor defaults file if any, and storm detection's state.</p>
 <span class="w">    </span><span class="nt">"expiresAt"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
 <span class="w">  </span><span class="p">},</span>
 <span class="w">  </span><span class="nt">"instance"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
+<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instanceId"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
 <span class="p">}</span>
 </code></pre></div>
 <p><code>instance</code> and <code>instanceSource</code> name the instance of a clustered application, as in
@@ -3836,14 +3837,16 @@ reports <code>agent</code> for it. From the extension on Quarkus:</p>
 <span class="w">  </span><span class="nt">"vendorDefaultsStatus"</span><span class="p">:</span><span class="w"> </span><span class="s2">"not configured"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"delivery"</span><span class="p">:</span><span class="w"> </span><span class="s2">"extension"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"instance"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
+<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instanceId"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
 <span class="p">}</span>
 </code></pre></div>
-<p>From 1.1 the object ends with <code>instance</code> and <code>instanceSource</code>: which instance of a clustered
-application this is, and where the name came from. <code>instanceSource</code> is <code>azure-app-service</code> (the
-App Service instance id), <code>kubernetes</code> (the pod name) or <code>configured</code>
-(<a href="../agent-options/#system-properties"><code>-Dlogaperture.instanceId</code></a>). Both are <code>null</code> on a server
-with no instance name, and from an agent older than 1.1. From a Logback application in a
+<p>From 1.1 the object ends with <code>instance</code>, <code>instanceSource</code> and <code>instanceId</code>: which instance of a
+clustered application this is, where the name came from, and its id. <code>instanceSource</code> is
+<code>azure-app-service</code> (the App Service host name), <code>kubernetes</code> (the pod name) or <code>configured</code>
+(<a href="../agent-options/#system-properties"><code>-Dlogaperture.instanceId</code></a>). <code>instanceId</code> is the App Service
+instance id, which <code>az webapp ssh --instance</code> takes, and <code>null</code> anywhere else. All three are <code>null</code> on
+a server with no instance name, and from an agent older than 1.1. From a Logback application in a
 Kubernetes pod:</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
 <span class="w">  </span><span class="nt">"agentVersion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.1.0-alpha.1"</span><span class="p">,</span>
@@ -3863,7 +3866,8 @@ Kubernetes pod:</p>
 <span class="w">  </span><span class="nt">"vendorDefaultsStatus"</span><span class="p">:</span><span class="w"> </span><span class="s2">"not configured"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"delivery"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"instance"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orders-7d9f6c5b8-x2lqp"</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="s2">"kubernetes"</span>
+<span class="w">  </span><span class="nt">"instanceSource"</span><span class="p">:</span><span class="w"> </span><span class="s2">"kubernetes"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"instanceId"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span>
 <span class="p">}</span>
 </code></pre></div>
 <h2 id="several-instances">Several instances<a class="headerlink" href="#several-instances" title="Permanent link">&para;</a></h2>

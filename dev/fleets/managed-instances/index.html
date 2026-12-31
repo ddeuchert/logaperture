@@ -2782,7 +2782,7 @@ handler follow, so the lines show on the console as well as in <code>server.log<
 <li><strong><code>:shutdown</code></strong> says goodbye to the hub; on the next start the server takes the fleet's settings again.</li>
 </ul>
 <h2 id="name-each-instance">Name each instance<a class="headerlink" href="#name-each-instance" title="Permanent link">&para;</a></h2>
-<p>Each instance shows under a name: the App Service instance id, the Kubernetes pod name, or
+<p>Each instance shows under a name: the App Service host name, the Kubernetes pod name, or
 <code>-Dlogaperture.instanceId</code> when you set it; on WildFly, then <code>jboss.node.name</code>; otherwise the host's
 name. Instances that share a host need <code>-Dlogaperture.instanceId</code> to be told apart, or, on WildFly,
 their own <code>-Djboss.node.name</code>.</p>

@@ -2807,7 +2807,9 @@ a deployment slot. The subscription is <code>az</code>'s current one; switch it 
     ssh -- "through the tunnel" --&gt; scm --&gt; sshd</code></pre>
 <p><code>logctl</code> lists the instances with <code>az webapp list-instances</code>. For each one, it opens a tunnel to the
 instance's SSH server with <code>az webapp create-remote-connection</code>, runs <code>logctl</code> there over <code>ssh</code> as
-<code>root</code>, and closes the tunnel. Each instance is named by its instance id, as <code>logctl env</code> shows it.</p>
+<code>root</code>, and closes the tunnel. Each result is headed by the instance's id, which is how <code>az</code> names it.
+<code>logctl status</code> and <code>logctl env</code> show the id next to the instance's host name, the <code>Host</code> in Log
+Analytics.</p>
 <p>What it needs:</p>
 <ul>
 <li><strong>Linux App Service</strong>, with SSH: the built-in Java stack has it; a custom container needs
@@ -2975,7 +2977,10 @@ org.acme.orders  —           DEBUG      FOR, reverts 05:07:33 (in 29m) — "in
 
 1 of 1 instance done.
 </code></pre></div>
-<p>A name that isn't one of the target's instances is an error, and nothing runs.</p>
+<p>On App Service, the first characters of an id are enough when only one instance has them:</p>
+<div class="highlight"><pre><span></span><code>logctl<span class="w"> </span>status<span class="w"> </span>--target<span class="w"> </span>appservice:orders-rg/orders<span class="w"> </span>--instance<span class="w"> </span>59ed24a7
+</code></pre></div>
+<p>A name that isn't one of the target's instances, or that fits several, is an error, and nothing runs.</p>
 <h2 id="when-some-instances-fail">When some instances fail<a class="headerlink" href="#when-some-instances-fail" title="Permanent link">&para;</a></h2>
 <p>Each instance succeeds or fails on its own. A failed one is shown with its message, and the others
 carry on. The exit code says how it went:</p>
