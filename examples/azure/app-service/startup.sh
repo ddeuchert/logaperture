@@ -14,10 +14,10 @@
 # limitations under the License.
 
 # App Service's startup command. The agent goes on the application's own command, not in JAVA_TOOL_OPTIONS, and reads the
-# join token from the app setting (guide: Start managed instances). Each instance's name on the hub is WEBSITE_INSTANCE_ID.
+# join token from the app setting (guide: Start managed instances). Each instance's name on the hub is COMPUTERNAME, the host name.
 set -eu
 cd "$(dirname "$0")"
-SHOP_NODE=$(printf '%.8s' "${WEBSITE_INSTANCE_ID:-local}"); export SHOP_NODE
+SHOP_NODE="${COMPUTERNAME:-$(printf '%.8s' "${WEBSITE_INSTANCE_ID:-local}")}"; export SHOP_NODE
 export SHOP_SHARED="${SHOP_SHARED:-/home/shop-commands}"
 agent="--hub=$SHOP_HUB_URL,--hub-pin=$SHOP_HUB_PIN,--hub-pin=$SHOP_HUB_SPARE_PIN,--hub-token-env=SHOP_JOIN_TOKEN"
 exec java "-javaagent:logaperture-agent.jar=$agent" "-Dquarkus.http.port=${PORT:-80}" -jar quarkus-run.jar

@@ -96,16 +96,19 @@ class InstanceIdentityIT {
     }
 
     @Test
-    void anAppServiceInstance_isNamedInFull() throws Exception {
+    void anAppServiceInstance_isNamedByItsHost_andKeepsItsId() throws Exception {
         Path output = scratch.resolve("fixture.out");
-        app = startFixture(output, Map.of("WEBSITE_INSTANCE_ID", APP_SERVICE_INSTANCE));
+        app = startFixture(output, Map.of("WEBSITE_INSTANCE_ID", APP_SERVICE_INSTANCE,
+                "COMPUTERNAME", "lw0sdlwk00044I"));
         awaitOutput(output, "fixture-started");
 
         Result env = logctl("env", "--json", "--pid", Long.toString(app.pid()));
 
         assertEquals(0, env.exitCode(), env.stderr());
-        assertTrue(env.stdout().contains("\"instance\":\"" + APP_SERVICE_INSTANCE + "\",\"instanceSource\":\"azure-app-service\""),
-                env.stdout());
+        assertTrue(env.stdout().contains("\"instance\":\"lw0sdlwk00044I\",\"instanceSource\":\"azure-app-service\","
+                + "\"instanceId\":\"" + APP_SERVICE_INSTANCE + "\""), env.stdout());
+        assertTrue(env.stdout().contains("-" + APP_SERVICE_INSTANCE.substring(0, 8) + ".state.yaml"),
+                "I12: the state file keeps the id: " + env.stdout());
     }
 
     /**
@@ -196,7 +199,8 @@ class InstanceIdentityIT {
                 "-cp", classes + File.pathSeparator + classPath, "InstanceFixture")
                 .redirectErrorStream(true).redirectOutput(output.toFile());
         // Whatever machine runs the build, only the variables this test sets describe the platform.
-        builder.environment().keySet().removeAll(List.of("WEBSITE_INSTANCE_ID", "KUBERNETES_SERVICE_HOST"));
+        builder.environment().keySet().removeAll(List.of("WEBSITE_INSTANCE_ID", "KUBERNETES_SERVICE_HOST",
+                "COMPUTERNAME"));
         builder.environment().putAll(platform);
         return builder.start();
     }

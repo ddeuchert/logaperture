@@ -280,6 +280,39 @@ class FanOutTest {
         assertTrue(platform.ran.isEmpty());
     }
 
+    /** doc/specs/instance-identity.md I11. */
+    @Test
+    void onAppServiceTheFirstCharactersOfAnIdAreEnough() {
+        FakePlatform platform = new FakePlatform().reply("0646918ae0", ok("")).reply("59ed24a751", ok(""))
+                .reply("59aa00", ok(""));
+
+        assertEquals(0, run(platform, "--target", "appservice:rg/shop", "--instance", "59ed,0646918ae0", "status"));
+        assertTrue(out().startsWith("=== 0646918ae0 ===\n\n=== 59ed24a751 ===\n"), out());
+        assertEquals(2, platform.ran.size());
+
+        assertEquals(CliError.USAGE, run(platform, "--target", "appservice:rg/shop", "--instance", "59", "status"));
+        assertTrue(err().contains("59 matches 2 instances of appservice:rg/shop: 59ed24a751, 59aa00."), err());
+        assertEquals(CliError.USAGE, run(platform, "--target", "appservice:rg/shop", "--instance", "ff", "status"));
+        assertTrue(err().contains("has no instance named ff."), err());
+        assertEquals(2, platform.ran.size(), "nothing ran");
+    }
+
+    @Test
+    void aFullIdWinsOverALongerOneThatStartsWithIt() {
+        FakePlatform platform = new FakePlatform().reply("59ed", ok("")).reply("59ed24", ok(""));
+
+        assertEquals(0, run(platform, "--target", "appservice:rg/shop", "--instance", "59ed", "status"));
+        assertEquals(1, platform.ran.size());
+    }
+
+    @Test
+    void aPodMustBeNamedInFull() {
+        FakePlatform platform = new FakePlatform().reply("orders-a", ok(""));
+
+        assertEquals(CliError.USAGE, run(platform, "--target", "k8s:deploy/orders", "--instance", "orders", "status"));
+        assertTrue(platform.ran.isEmpty());
+    }
+
     @Test
     void listingFailureIsExit8() {
         FakePlatform platform = new FakePlatform();

@@ -61,7 +61,8 @@ sudo -u logaperture-hub logctl --fleet shop reset rules
 ```
 
 - To run one command without logging in: `./ssh.sh sudo -u logaperture-hub logctl --fleet shop status`.
-- An instance's name is App Service's long instance id. Its first 8 characters are its name in the shop's answers and logs.
+- An instance's name is its host name, such as `lw0sdlwk00044I`: the same on the hub, in the shop's answers and logs, and in
+  Log Analytics' `Host` column. `status` also shows the long instance id that `az` takes.
 - The hub's own log: `sudo journalctl -u logaperture-hub -f`.
 - For about 90 seconds after the app restarts, `list fleets` also counts the instances that were replaced: App Service
   doesn't let them say goodbye. A change's results can show them as disconnected for up to an hour.

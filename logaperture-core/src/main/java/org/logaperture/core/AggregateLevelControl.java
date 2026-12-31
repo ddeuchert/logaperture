@@ -1158,7 +1158,8 @@ public final class AggregateLevelControl implements LevelControlOperations, Hand
                 vendorDefaultsStatusLine(),
                 System.getProperty(DELIVERY_PROPERTY),
                 instance == null ? null : instance.name(),
-                instance == null ? null : instance.source());
+                instance == null ? null : instance.source(),
+                instance == null ? null : instance.id());
     }
 
     /**

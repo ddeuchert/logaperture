@@ -17,6 +17,6 @@
 # on the same App Service plan, but with no agent. Its metaspace is what the shop and Quarkus use alone.
 set -eu
 cd "$(dirname "$0")"
-SHOP_NODE=$(printf '%.8s' "${WEBSITE_INSTANCE_ID:-local}"); export SHOP_NODE
+SHOP_NODE="${COMPUTERNAME:-$(printf '%.8s' "${WEBSITE_INSTANCE_ID:-local}")}"; export SHOP_NODE
 export SHOP_SHARED="${SHOP_SHARED:-/home/shop-commands}"
 exec java "-Dquarkus.http.port=${PORT:-80}" -jar quarkus-run.jar

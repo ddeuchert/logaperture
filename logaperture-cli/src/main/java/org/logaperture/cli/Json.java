@@ -240,7 +240,8 @@ final class Json {
                 .raw("vendorDefaults", vendorDefaults)
                 .raw("stormDetection", storms)
                 .str("instance", report.getInstance())
-                .str("instanceSource", report.getInstanceSource()).toString();
+                .str("instanceSource", report.getInstanceSource())
+                .str("instanceId", report.getInstanceId()).toString();
     }
 
     private static Obj statusObj(List<LoggerInfoData> loggerOverrides, List<HandlerLevelOverrideData> handlerOverrides) {
@@ -755,6 +756,7 @@ final class Json {
                 .str("delivery", Commands.delivery(report))
                 .str("instance", report.getInstance())
                 .str("instanceSource", report.getInstanceSource())
+                .str("instanceId", report.getInstanceId())
                 .toString();
     }
 

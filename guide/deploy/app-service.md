@@ -150,21 +150,21 @@ logctl status --target appservice:orders-rg/orders
 
 ```
 === 0646918ae03050dd0b9ed42db27755d4afa6b1a1872f51de8292a644b3381cd5 ===
-Instance: 0646918ae03050dd0b9ed42db27755d4afa6b1a1872f51de8292a644b3381cd5 (Azure App Service)
+Instance: lw1sdlwk0003YX (Azure App Service, id 0646918ae03050dd0b9ed42db27755d4afa6b1a1872f51de8292a644b3381cd5)
 
 Storm detection: disabled
 
 No active overrides.
 
 === 59ed24a751a8dba3cf959441dad07d639780fe42583f0d1502d1e74f4e3dca08 ===
-Instance: 59ed24a751a8dba3cf959441dad07d639780fe42583f0d1502d1e74f4e3dca08 (Azure App Service)
+Instance: lw0sdlwk00044I (Azure App Service, id 59ed24a751a8dba3cf959441dad07d639780fe42583f0d1502d1e74f4e3dca08)
 
 Storm detection: disabled
 
 No active overrides.
 
 === b9972c7b5014a11146e04035fe1b8e55b22384befd7977a509e8dc0bac9e644f ===
-Instance: b9972c7b5014a11146e04035fe1b8e55b22384befd7977a509e8dc0bac9e644f (Azure App Service)
+Instance: lw1sdlwk0004E6 (Azure App Service, id b9972c7b5014a11146e04035fe1b8e55b22384befd7977a509e8dc0bac9e644f)
 
 Storm detection: disabled
 

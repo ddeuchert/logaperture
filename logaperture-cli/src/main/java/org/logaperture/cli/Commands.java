@@ -947,8 +947,8 @@ final class Commands {
                 rows.add(List.of("Framework/container",
                         nameAndVersion(report.getContainerName(), report.getContainerVersion())));
             }
-            // doc/specs/instance-identity.md: only when there is a name, shown in full so it can be
-            // pasted into `az webapp ssh --instance`.
+            // doc/specs/instance-identity.md: only when there is a name; an App Service id in full, so it
+            // can be pasted into `az webapp ssh --instance`.
             if (report.getInstance() != null) {
                 rows.add(List.of("Instance", report.getInstance() + "  (" + instanceSourceLabel(report) + ")"));
             }
@@ -970,8 +970,16 @@ final class Commands {
         };
     }
 
-    /** How {@code status} and {@code env} name where an instance name came from (doc/specs/instance-identity.md). */
+    /**
+     * How {@code status} and {@code env} name where an instance name came from, with the App Service id when it isn't
+     * the name itself (doc/specs/instance-identity.md I9).
+     */
     static String instanceSourceLabel(EnvironmentReportData report) {
+        String id = report.getInstanceId();
+        return sourceLabel(report) + (id == null || id.equals(report.getInstance()) ? "" : ", id " + id);
+    }
+
+    private static String sourceLabel(EnvironmentReportData report) {
         String source = report.getInstanceSource();
         if (source == null) {
             return "unknown source";

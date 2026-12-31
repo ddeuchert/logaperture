@@ -30,9 +30,19 @@ class InstanceNameTest {
     }
 
     @Test
-    void appService_givesItsInstanceId() {
-        assertEquals(Optional.of(new InstanceName("5c9d1ea07f", InstanceName.AZURE_APP_SERVICE)),
+    void appServiceWithoutAHostName_givesItsInstanceId() {
+        assertEquals(Optional.of(new InstanceName("5c9d1ea07f", InstanceName.AZURE_APP_SERVICE, "5c9d1ea07f")),
                 resolve(Map.of("WEBSITE_INSTANCE_ID", "5c9d1ea07f"), Map.of()));
+        assertEquals("5c9d1ea07f", resolve(Map.of("WEBSITE_INSTANCE_ID", "5c9d1ea07f", "COMPUTERNAME", " "), Map.of())
+                .orElseThrow().name(), "a blank host name is none");
+    }
+
+    /** I8: the host name, as Log Analytics has it; HOSTNAME there is only the container's id. */
+    @Test
+    void appService_givesItsHostNameAndKeepsTheId() {
+        assertEquals(Optional.of(new InstanceName("lw0sdlwk00044I", InstanceName.AZURE_APP_SERVICE, "5c9d1ea07f")),
+                resolve(Map.of("WEBSITE_INSTANCE_ID", "5c9d1ea07f", "COMPUTERNAME", "lw0sdlwk00044I",
+                        "HOSTNAME", "37f67d784cbe"), Map.of()));
     }
 
     @Test

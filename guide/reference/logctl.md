@@ -576,7 +576,7 @@ On a terminal, commands ask for anything left out, as on one JVM. The lists to p
 **Options**
 
 `--instance <names>`
-:   Only these instances, comma-separated.
+:   Only these instances, comma-separated. On App Service, the first characters of an instance's id are enough.
 
 `--parallel <n>`
 :   How many instances run at once. Default 8.

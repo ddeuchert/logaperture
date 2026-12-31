@@ -18,6 +18,7 @@ package org.logaperture.cli;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -153,25 +154,50 @@ final class FanOut {
         return exitCode;
     }
 
-    /** The listing cut down to {@code --instance}; an unknown name is a usage error before anything runs. */
+    /**
+     * The listing cut down to {@code --instance}; an unknown name is a usage error before anything runs. An App Service
+     * instance id can be cut to its first characters, when one instance has them (doc/specs/instance-identity.md I11).
+     */
     static FanOutPlatform.Listing chosen(FanOutPlatform.Listing listing, FanOutRequest request) {
         if (request.instances().isEmpty()) {
             return listing;
         }
-        Set<String> known = new HashSet<>(listing.instances());
-        listing.skipped().forEach(skipped -> known.add(skipped.instance()));
-        List<String> unknown = request.instances().stream().filter(name -> !known.contains(name)).sorted().toList();
+        List<String> all = new ArrayList<>(listing.instances());
+        listing.skipped().forEach(skipped -> all.add(skipped.instance()));
+        Set<String> wanted = new HashSet<>();
+        List<String> unknown = new ArrayList<>();
+        for (String name : request.instances()) {
+            List<String> matches = matches(name, all, request.target());
+            if (matches.size() > 1) {
+                throw new CliError(CliError.USAGE, "logctl: " + name + " matches " + matches.size() + " instances of "
+                        + request.target().text() + ": " + String.join(", ", matches)
+                        + ". Give more of the id. Nothing ran.");
+            }
+            if (matches.isEmpty()) {
+                unknown.add(name);
+            }
+            wanted.addAll(matches);
+        }
         if (!unknown.isEmpty()) {
-            List<String> all = new ArrayList<>(listing.instances());
-            listing.skipped().forEach(skipped -> all.add(skipped.instance()));
+            Collections.sort(unknown);
             throw new CliError(CliError.USAGE, "logctl: " + request.target().text() + " has no instance named "
                     + String.join(", ", unknown) + ". Its instances: "
                     + (all.isEmpty() ? "none" : String.join(", ", all)) + ". Nothing ran.");
         }
         return new FanOutPlatform.Listing(
-                listing.instances().stream().filter(request.instances()::contains).toList(),
-                listing.skipped().stream().filter(skipped -> request.instances().contains(skipped.instance()))
-                        .toList());
+                listing.instances().stream().filter(wanted::contains).toList(),
+                listing.skipped().stream().filter(skipped -> wanted.contains(skipped.instance())).toList());
+    }
+
+    /** The instance of that name, else, on App Service, those whose id starts with it. */
+    private static List<String> matches(String name, List<String> all, FanOutTarget target) {
+        if (all.contains(name)) {
+            return List.of(name);
+        }
+        if (!target.platform().equals(FanOutTarget.APP_SERVICE)) {
+            return List.of();
+        }
+        return all.stream().filter(id -> id.startsWith(name)).toList();
     }
 
     private static boolean confirm(FanOutRequest request, FanOutPlatform.Listing listing, Prompter prompter) {
