@@ -2879,7 +2879,7 @@ empty. <code>name</code> is how <code>logctl</code> tells hubs apart, and how in
 <p>Run it as the hub's account, in the foreground; it logs to standard output:</p>
 <div class="highlight"><pre><span></span><code>/opt/logaperture/bin/logaperture-hub<span class="w"> </span>--config<span class="w"> </span>/etc/logaperture-hub/hub.conf
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>2026-12-06T05:44:46.610727614Z logaperture-hub: hub 'prod-hub' 1.1.0-alpha.2-SNAPSHOT listening on 0.0.0.0:8443; key pin sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
+<div class="highlight"><pre><span></span><code>2026-12-06T05:44:46.610727614Z logaperture-hub: hub 'prod-hub' 1.1.0-alpha.2 listening on 0.0.0.0:8443; key pin sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
 </code></pre></div>
 <p>Keep it running with your service manager, restarting it when it exits. It exits by itself when it
 can no longer trust its storage (a disk that stops answering, another hub using the same folder), so
@@ -2908,7 +2908,7 @@ are hidden from it: keep the hub's Java, its keystore and its storage outside th
 <p>A new hub starts in <strong>maintenance</strong>: it doesn't answer instances until its storage is set up.</p>
 <div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>-u<span class="w"> </span>logaperture-hub<span class="w"> </span>logctl<span class="w"> </span>hub<span class="w"> </span>status
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: maintenance, not answering nodes
+<div class="highlight"><pre><span></span><code>Hub prod-hub 1.1.0-alpha.2: maintenance, not answering nodes
 Started 2026-12-05 23:44, listening on 0.0.0.0:8443
 Key pin: sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
 Storage: /var/lib/logaperture-hub/disk/state on /dev/sdb2 (ext4), 528.6 GB free

@@ -2534,7 +2534,18 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Unreleased">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#110-alpha2-2026-12-31" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1.0-alpha.2 — 2026-12-31
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1.1.0-alpha.2 — 2026-12-31">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -3029,7 +3040,18 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Unreleased">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#110-alpha2-2026-12-31" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1.0-alpha.2 — 2026-12-31
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1.1.0-alpha.2 — 2026-12-31">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -3506,7 +3528,12 @@
 <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>, and this project aims
 follows <a href="https://semver.org/spec/v2.0.0.html">Semantic Versioning</a> from 1.0.0. Pre-1.0 alpha builds are numbered <code>0.1.0-alpha.N</code>; the betas and release
 candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code>.</p>
-<h2 id="unreleased"><a href="https://github.com/ddeuchert/logaperture/compare/v1.1.0-alpha.1...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h2 id="unreleased"><a href="https://github.com/ddeuchert/logaperture/compare/v1.1.0-alpha.2...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h2 id="110-alpha2-2026-12-31"><a href="https://github.com/ddeuchert/logaperture/releases/tag/v1.1.0-alpha.2">1.1.0-alpha.2</a> — 2026-12-31<a class="headerlink" href="#110-alpha2-2026-12-31" title="Permanent link">&para;</a></h2>
+<p>The second build of 1.1.0 to try. It adds LogAperture Hub, which manages the logging of a whole fleet of
+instances from one place, on Quarkus, WildFly and a plain JVM; <code>--target</code>, which runs one <code>logctl</code> command on every
+instance of an Azure App Service app or a Kubernetes workload, with no hub; and a Deploy section in the
+guide. Pre-release: not for production.</p>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Deploy with your tools.</strong> A new Deploy section in the guide shows, step by step, how to put the
@@ -3580,6 +3607,9 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>An App Service instance is named by its host name</strong>, as in Log Analytics' <code>Host</code>: in <code>logctl status</code> and
+  <code>env</code>, the audit trail, and a fleet's nodes. 1.1.0-alpha.1 named it by its 64-character instance id, which
+  <code>status</code> and <code>env</code> still show beside the name (issue #524; <code>doc/specs/instance-identity.md</code>).</li>
 <li><strong>The recent-loggers list shows each logger's current level.</strong> Typing <code>?</code> at <code>Which logger?</code> in a
   guided <code>set logger</code> lists each recent logger with its level and where it comes from, <code>(INFO, native)</code> or <code>(TRACE, override)</code>, as the lists of matching loggers do. A recent logger the JVM doesn't
   have now is left out (it stays in the history), and a package name says how many loggers are under
@@ -3642,11 +3672,10 @@ agent. Pre-release: not for production.</p>
 <ul>
 <li><strong>Which instance <code>logctl</code> is talking to.</strong> In a clustered application, <code>logctl status</code> opens with the
   instance it applies to, <code>logctl env</code> shows it, and every audit line ends with <code>instance=</code>: the Azure App
-  Service host name, as in Log Analytics (<code>status</code> and <code>env</code> add the instance id that <code>az</code> takes), the
-  Kubernetes pod name, or <code>-Dlogaperture.instanceId</code> where the platform gives none. On a single server nothing changes unless <code>-Dlogaperture.instanceId</code> is set: if it is, it now
+  Service instance id, the Kubernetes pod name, or <code>-Dlogaperture.instanceId</code> where the platform gives
+  none. On a single server nothing changes unless <code>-Dlogaperture.instanceId</code> is set: if it is, it now
   names the instance too, so <code>status</code> opens with an <code>Instance:</code> line and audit lines end with
-  <code>instance=</code>. The 1.1.0 alphas named an App Service instance by its id (issues #260 and #524;
-  <code>doc/specs/instance-identity.md</code>).</li>
+  <code>instance=</code> (issue #260; <code>doc/specs/instance-identity.md</code>).</li>
 <li><strong>An application can keep its own <code>LogManager</code>.</strong> On a plain JVM, an application that set
   <code>java.util.logging.manager</code> in its code could get Java's default manager once the agent was added. Start it
   with <code>-javaagent:logaperture-agent.jar=--wait-for-log-manager=on</code> and the agent opens the connection

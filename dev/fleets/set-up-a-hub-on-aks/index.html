@@ -2910,7 +2910,7 @@ logaperture-hub-0   0/1     Running   0          31s
 question:</p>
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>logaperture-hub<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>logaperture-hub-0<span class="w"> </span>--<span class="w"> </span>logctl<span class="w"> </span>hub<span class="w"> </span>status
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: maintenance, not answering nodes
+<div class="highlight"><pre><span></span><code>Hub prod-hub 1.1.0-alpha.2: maintenance, not answering nodes
 Started 2026-12-08 06:13, listening on 0.0.0.0:8443
 Key pin: sha256/xVFcY0us4XP4N0QHK+u5qjebAEsh8dqBgO+iPmTTLQM=
 Storage: /var/lib/logaperture-hub/disk/state
@@ -2946,7 +2946,7 @@ kubectl<span class="w"> </span>-n<span class="w"> </span>orders<span class="w"> 
 kubectl<span class="w"> </span>apply<span class="w"> </span>-k<span class="w"> </span>examples/hub/aks/example-node
 </code></pre></div>
 <p>Each pod joins under its own name:</p>
-<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub logaperture-hub.logaperture-hub.svc:8443, fleet orders
+<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.2 active (JVM): managed by hub logaperture-hub.logaperture-hub.svc:8443, fleet orders
 [logaperture] connected to fleet orders on hub prod-hub at logaperture-hub.logaperture-hub.svc:8443
 </code></pre></div>
 <p>See <a href="../managed-instances/">Start managed instances</a> for the settings, and for the Quarkus extension.</p>

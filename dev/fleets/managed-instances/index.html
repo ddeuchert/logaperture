@@ -2739,7 +2739,7 @@ where the agent goes in an image or a Kubernetes workload.</p>
 </ul>
 <p>All the options are on <a href="../../reference/agent-options/">Agent options</a>.</p>
 <p>The instance says on standard error that it is managed, and when it connects:</p>
-<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
+<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.2 active (JVM): managed by hub 10.1.0.4:8443, fleet orders
 [logaperture] connected to fleet orders on hub prod-hub at 10.1.0.4:8443
 </code></pre></div>
 <p>On the hub, <code>logctl list fleets</code> shows it:</p>
@@ -2761,7 +2761,7 @@ orders  0         0         2      available
 <div class="highlight"><pre><span></span><code><span class="nv">JAVA_OPTS</span><span class="o">=</span><span class="s2">"</span><span class="nv">$JAVA_OPTS</span><span class="s2"> -javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hub=https://10.1.0.4:8443/?fleet=orders,--hub-pin=sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=,--hub-pin=sha256/&lt;spare&gt;,--hub-token-file=/run/secrets/logaperture-join"</span>
 </code></pre></div>
 <p>The server says it is managed when it starts:</p>
-<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (WildFly): managed by hub 10.1.0.4:8443, fleet orders
+<div class="highlight"><pre><span></span><code>[logaperture] LogAperture 1.1.0-alpha.2 active (WildFly): managed by hub 10.1.0.4:8443, fleet orders
 [logaperture] connected to fleet orders on hub prod-hub at 10.1.0.4:8443
 </code></pre></div>
 <p>Only standalone servers can be managed, as only they run the agent.</p>
