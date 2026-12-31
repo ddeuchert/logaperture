@@ -3598,6 +3598,9 @@ candidates before 1.0.0 are <code>1.0.0-beta.N</code> and <code>1.0.0-rc.N</code
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>After a restart, a Quarkus node's console follows the fleet's levels again.</strong> With the agent, a node
+  that joined its fleet before Quarkus had set up its logging had the logger at the fleet's level, but the
+  console stayed at its own and dropped the records (issue #525; <code>doc/specs/hub.md</code>).</li>
 <li><strong><code>--target</code> from Windows passes a <code>"</code> intact.</strong> A <code>--reason</code> (or any argument) containing a double
   quote arrived split or without its quotes when <code>logctl</code> ran on Windows, for App Service and Kubernetes
   alike; listing a Kubernetes workload's pods was affected too. App Service now sends the command on
