@@ -63,9 +63,6 @@ cd app-service        # or: cd aks
 It shows what it will create and the cost, and asks. Type `yes`. It takes about 15 minutes, and ends with the addresses
 you need. If it stops partway, run it again: it carries on from the step that failed.
 
-> **Until 1.1.0-alpha.2 is released**, run `./setup.sh --from-source` instead. It builds LogAperture from the files you
-> cloned, because no earlier release has the hub.
-
 ### 3. See what you have
 
 ```sh

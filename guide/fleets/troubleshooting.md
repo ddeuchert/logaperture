@@ -8,7 +8,7 @@ connection changes.
 **Wrong pin.** The instance refuses the hub before sending it the token:
 
 ```
-[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] LogAperture 1.1.0-alpha.2 active (JVM): managed by hub 10.1.0.4:8443, fleet orders
 [logaperture] not connected to hub 10.1.0.4:8443: The hub's key (sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=) isn't one of the pinned keys. Keeping the current settings and trying again.
 ```
 
@@ -18,7 +18,7 @@ need the new key's pin, unless it was the spare they already pin.
 **Wrong or old token.** The hub refuses the instance:
 
 ```
-[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] LogAperture 1.1.0-alpha.2 active (JVM): managed by hub 10.1.0.4:8443, fleet orders
 [logaperture] not connected to hub 10.1.0.4:8443: The join token isn't one hub prod-hub accepts. (bad-token). Keeping the current settings and trying again.
 ```
 
@@ -33,7 +33,7 @@ Check the instance's token file or variable against the hub's token file.
 **The hub can't be reached.** The line says what happened:
 
 ```
-[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] LogAperture 1.1.0-alpha.2 active (JVM): managed by hub 10.1.0.4:8443, fleet orders
 [logaperture] not connected to hub 10.1.0.4:8443: the hub isn't accepting connections. Keeping the current settings and trying again.
 ```
 

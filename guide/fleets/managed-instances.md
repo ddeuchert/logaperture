@@ -27,7 +27,7 @@ All the options are on [Agent options](../reference/agent-options.md).
 The instance says on standard error that it is managed, and when it connects:
 
 ```
-[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] LogAperture 1.1.0-alpha.2 active (JVM): managed by hub 10.1.0.4:8443, fleet orders
 [logaperture] connected to fleet orders on hub prod-hub at 10.1.0.4:8443
 ```
 
@@ -64,7 +64,7 @@ JAVA_OPTS="$JAVA_OPTS -javaagent:/opt/logaperture/lib/logaperture-agent.jar=--hu
 The server says it is managed when it starts:
 
 ```
-[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (WildFly): managed by hub 10.1.0.4:8443, fleet orders
+[logaperture] LogAperture 1.1.0-alpha.2 active (WildFly): managed by hub 10.1.0.4:8443, fleet orders
 [logaperture] connected to fleet orders on hub prod-hub at 10.1.0.4:8443
 ```
 

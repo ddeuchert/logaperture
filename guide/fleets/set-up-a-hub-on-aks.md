@@ -88,7 +88,7 @@ kubectl -n logaperture-hub exec logaperture-hub-0 -- logctl hub status
 ```
 
 ```
-Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: maintenance, not answering nodes
+Hub prod-hub 1.1.0-alpha.2: maintenance, not answering nodes
 Started 2026-12-08 06:13, listening on 0.0.0.0:8443
 Key pin: sha256/xVFcY0us4XP4N0QHK+u5qjebAEsh8dqBgO+iPmTTLQM=
 Storage: /var/lib/logaperture-hub/disk/state
@@ -138,7 +138,7 @@ kubectl apply -k examples/hub/aks/example-node
 Each pod joins under its own name:
 
 ```
-[logaperture] LogAperture 1.1.0-alpha.2-SNAPSHOT active (JVM): managed by hub logaperture-hub.logaperture-hub.svc:8443, fleet orders
+[logaperture] LogAperture 1.1.0-alpha.2 active (JVM): managed by hub logaperture-hub.logaperture-hub.svc:8443, fleet orders
 [logaperture] connected to fleet orders on hub prod-hub at logaperture-hub.logaperture-hub.svc:8443
 ```
 

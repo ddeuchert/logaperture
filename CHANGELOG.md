@@ -7,6 +7,13 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ## [Unreleased]
 
+## [1.1.0-alpha.2] — 2026-12-31
+
+The second build of 1.1.0 to try. It adds LogAperture Hub, which manages the logging of a whole fleet of
+instances from one place, on Quarkus, WildFly and a plain JVM; `--target`, which runs one `logctl` command on every
+instance of an Azure App Service app or a Kubernetes workload, with no hub; and a Deploy section in the
+guide. Pre-release: not for production.
+
 ### Added
 
 - **Deploy with your tools.** A new Deploy section in the guide shows, step by step, how to put the
@@ -84,6 +91,9 @@ candidates before 1.0.0 are `1.0.0-beta.N` and `1.0.0-rc.N`.
 
 ### Changed
 
+- **An App Service instance is named by its host name**, as in Log Analytics' `Host`: in `logctl status` and
+  `env`, the audit trail, and a fleet's nodes. 1.1.0-alpha.1 named it by its 64-character instance id, which
+  `status` and `env` still show beside the name (issue #524; `doc/specs/instance-identity.md`).
 - **The recent-loggers list shows each logger's current level.** Typing `?` at `Which logger?` in a
   guided `set logger` lists each recent logger with its level and where it comes from, `(INFO,
   native)` or `(TRACE, override)`, as the lists of matching loggers do. A recent logger the JVM doesn't
@@ -150,11 +160,10 @@ agent. Pre-release: not for production.
 
 - **Which instance `logctl` is talking to.** In a clustered application, `logctl status` opens with the
   instance it applies to, `logctl env` shows it, and every audit line ends with `instance=`: the Azure App
-  Service host name, as in Log Analytics (`status` and `env` add the instance id that `az` takes), the
-  Kubernetes pod name, or `-Dlogaperture.instanceId` where the platform gives none. On a single server nothing changes unless `-Dlogaperture.instanceId` is set: if it is, it now
+  Service instance id, the Kubernetes pod name, or `-Dlogaperture.instanceId` where the platform gives
+  none. On a single server nothing changes unless `-Dlogaperture.instanceId` is set: if it is, it now
   names the instance too, so `status` opens with an `Instance:` line and audit lines end with
-  `instance=`. The 1.1.0 alphas named an App Service instance by its id (issues #260 and #524;
-  `doc/specs/instance-identity.md`).
+  `instance=` (issue #260; `doc/specs/instance-identity.md`).
 - **An application can keep its own `LogManager`.** On a plain JVM, an application that set
   `java.util.logging.manager` in its code could get Java's default manager once the agent was added. Start it
   with `-javaagent:logaperture-agent.jar=--wait-for-log-manager=on` and the agent opens the connection
@@ -876,7 +885,8 @@ store's on-disk format may still change between builds without a migration path.
   `/subsystem=logging` reconfiguration
   ([#31](https://github.com/ddeuchert/logaperture/issues/31)).
 
-[Unreleased]: https://github.com/ddeuchert/logaperture/compare/v1.1.0-alpha.1...HEAD
+[Unreleased]: https://github.com/ddeuchert/logaperture/compare/v1.1.0-alpha.2...HEAD
+[1.1.0-alpha.2]: https://github.com/ddeuchert/logaperture/releases/tag/v1.1.0-alpha.2
 [1.1.0-alpha.1]: https://github.com/ddeuchert/logaperture/releases/tag/v1.1.0-alpha.1
 [1.0.0]: https://github.com/ddeuchert/logaperture/releases/tag/v1.0.0
 [1.0.0-beta.4]: https://github.com/ddeuchert/logaperture/releases/tag/v1.0.0-beta.4
