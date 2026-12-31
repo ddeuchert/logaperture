@@ -551,8 +551,8 @@ reports `agent` for it. From the extension on Quarkus:
 
 ```json
 {
-  "agentVersion": "1.1.0-alpha.1",
-  "cliVersion": "1.1.0-alpha.1",
+  "agentVersion": "1.1.0-alpha.2",
+  "cliVersion": "1.1.0-alpha.2",
   "javaVersion": "21.0.12",
   "javaVendor": "Eclipse Adoptium",
   "osName": "Linux",
@@ -583,8 +583,8 @@ Kubernetes pod:
 
 ```json
 {
-  "agentVersion": "1.1.0-alpha.1",
-  "cliVersion": "1.1.0-alpha.1",
+  "agentVersion": "1.1.0-alpha.2",
+  "cliVersion": "1.1.0-alpha.2",
   "javaVersion": "21.0.12",
   "javaVendor": "Eclipse Adoptium",
   "osName": "Linux",
@@ -793,7 +793,7 @@ logctl --json hub status
 ```json
 {
   "name": "prod-hub",
-  "version": "1.1.0-alpha.2-SNAPSHOT",
+  "version": "1.1.0-alpha.2",
   "state": "serving",
   "waitingForServe": false,
   "problems": [],

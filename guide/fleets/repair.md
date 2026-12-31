@@ -19,7 +19,7 @@ Start the hub with `--maintenance` to look at restored storage before any instan
 ## A fleet is unavailable
 
 ```
-Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: serving
+Hub prod-hub 1.1.0-alpha.2: serving
 Started 2026-12-05 23:45, listening on 0.0.0.0:8443
 Key pin: sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
 Storage: /var/lib/logaperture-hub/disk/state on /dev/sdb2 (ext4), 528.6 GB free
@@ -77,7 +77,7 @@ Fleet orders is available (revision 7), so its settings aren't lost. To clear th
 ## The fleet list is missing or damaged
 
 ```
-Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: maintenance, not answering nodes
+Hub prod-hub 1.1.0-alpha.2: maintenance, not answering nodes
 Started 2026-12-05 23:45, listening on 0.0.0.0:8443
 Key pin: sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
 Storage: /var/lib/logaperture-hub/disk/state on /dev/sdb2 (ext4), 528.6 GB free

@@ -114,7 +114,7 @@ Run it as the hub's account, in the foreground; it logs to standard output:
 ```
 
 ```
-2026-12-06T05:44:46.610727614Z logaperture-hub: hub 'prod-hub' 1.1.0-alpha.2-SNAPSHOT listening on 0.0.0.0:8443; key pin sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
+2026-12-06T05:44:46.610727614Z logaperture-hub: hub 'prod-hub' 1.1.0-alpha.2 listening on 0.0.0.0:8443; key pin sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
 ```
 
 Keep it running with your service manager, restarting it when it exits. It exits by itself when it
@@ -153,7 +153,7 @@ sudo -u logaperture-hub logctl hub status
 ```
 
 ```
-Hub prod-hub 1.1.0-alpha.2-SNAPSHOT: maintenance, not answering nodes
+Hub prod-hub 1.1.0-alpha.2: maintenance, not answering nodes
 Started 2026-12-05 23:44, listening on 0.0.0.0:8443
 Key pin: sha256/ZGQGxOfEJYQX9tmBXPnjLZWihRy17XIHgiDORq4h69I=
 Storage: /var/lib/logaperture-hub/disk/state on /dev/sdb2 (ext4), 528.6 GB free

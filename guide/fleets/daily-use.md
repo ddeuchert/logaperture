@@ -351,7 +351,7 @@ JVM. Name the instance with `--node`; on a terminal, `logctl` lists them to pick
 
 ```
 $ logctl --fleet shop export vendor-defaults --node shop-1
-# Exported by logctl export vendor-defaults, 2026-12-16T00:42:33Z, agent 1.1.0-alpha.2-SNAPSHOT
+# Exported by logctl export vendor-defaults, 2026-12-16T00:42:33Z, agent 1.1.0-alpha.2
 # Started from: no vendor defaults file
 schemaVersion: 1
 loggers:
