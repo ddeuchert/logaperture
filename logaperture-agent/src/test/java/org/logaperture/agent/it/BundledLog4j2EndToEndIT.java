@@ -219,6 +219,7 @@ class BundledLog4j2EndToEndIT {
 
         var trimRows = proxy.diagnose().stream().filter(f -> "log4j2.trim".equals(f.getCheck())).toList();
         if (trimExpectedOff()) {
+            awaitJulContext(proxy);
             // 2.25.0 to 2.25.3 (A4): trim can't cut a trace in the application's Log4j. The JVM's own JUL context can,
             // so the rule is accepted and says where it does nothing (doc/specs/rules-need-support.md R3, issue #440);
             // doctor says why twice over (M8-6, R7).
@@ -314,6 +315,7 @@ class BundledLog4j2EndToEndIT {
         LevelControlMXBean proxy = LevelControlEndToEndIT.pollForMxBeanProxy(
                 LevelControlEndToEndIT.attachAndConnect(app.pid()));
         pollForLogger(proxy, WORKER);
+        awaitJulContext(proxy);
         proxy.addRuleTrim(WORKER, "TRIMME", false, null, null, false, null, 1, false, "e2e", "SESSION", 60);
 
         int count = 400;
@@ -382,6 +384,21 @@ class BundledLog4j2EndToEndIT {
                 "a class at the jar's root could be loaded by the system class loader");
         assertEquals(List.of(), entries.stream().filter(name -> name.startsWith("org/apache/logging/log4j/")).toList(),
                 "the agent must never bundle a logging framework");
+    }
+
+    /**
+     * Waits for the JVM's own {@code java.util.logging} context, which the test's JMX connection brings up a moment after
+     * the Log4j one. Before it is there, a trim rule is refused on 2.25.0 to 2.25.3: no context can apply it
+     * (doc/specs/rules-need-support.md R2).
+     */
+    private static void awaitJulContext(LevelControlMXBean proxy) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (proxy.listLoggers("").stream().noneMatch(l -> "system".equals(l.getContext()))) {
+            if (System.nanoTime() > deadline) {
+                fail("the java.util.logging context never came up; the agent lists: " + describeListing(proxy));
+            }
+            Thread.sleep(50);
+        }
     }
 
     private static List<LoggerInfoData> pollForLogger(LevelControlMXBean proxy, String name) throws Exception {
