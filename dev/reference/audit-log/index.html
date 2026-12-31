@@ -2444,6 +2444,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#audit-lines-can-show-as-errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Audit lines can show as errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#format" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2600,6 +2611,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#audit-lines-can-show-as-errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Audit lines can show as errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#format" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2659,6 +2681,20 @@ as well as the change, so the trail shows when a change ended, not just when it 
 <p>The audit trail goes to the JVM's standard error, so on WildFly it appears on the console. Send it
 to a file of its own with <code>-Dlogaperture.audit.file=&lt;path&gt;</code>; LogAperture appends to the file.
 Rules can't drop audit lines: they don't go through the application's logging.</p>
+<h3 id="audit-lines-can-show-as-errors">Audit lines can show as errors<a class="headerlink" href="#audit-lines-can-show-as-errors" title="Permanent link">&para;</a></h3>
+<p>An audit line has no level of its own. A log service that sets the level from the stream a line came
+from shows audit lines as errors, because they are on standard error. Azure App Service does: in Log
+Analytics, their <code>Level</code> in <code>AppServiceConsoleLogs</code> is <code>Error</code>, and the application's own lines on
+standard output are <code>Informational</code>. LogAperture's other messages, which start with <code>[logaperture]</code>,
+show as errors too, routine ones such as <code>connected to fleet orders</code> included. This is expected, and
+doesn't mean that anything went wrong.</p>
+<p>If you count errors or alert on them, leave these lines out. In Log Analytics, for example:</p>
+<div class="highlight"><pre><span></span><code>AppServiceConsoleLogs
+| where Level == "Error"
+| where not(ResultDescription startswith "[logaperture-audit]")
+| where not(ResultDescription startswith "[logaperture]") or ResultDescription startswith "[logaperture] WARN" or ResultDescription startswith "[logaperture] ERROR"
+</code></pre></div>
+<p>This keeps LogAperture's own warnings and errors. Or send the audit trail to a file, as above.</p>
 <h2 id="format">Format<a class="headerlink" href="#format" title="Permanent link">&para;</a></h2>
 <p>One line per change:</p>
 <div class="highlight"><pre><span></span><code>[logaperture-audit] 2026-10-09T05:12:26.576398427Z action=MUTATION principal=jboss source=jmx handler=CONSOLE previous=INFO new=DEBUG reason=
